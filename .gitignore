@@ -1,0 +1,26 @@
+# Artefatos de build local e empacotamento de release
+/dist/
+/release/
+
+# Rust / Cargo
+/src/snowleopard-settings/target/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C / C++ objetos e binários soltos
+*.o
+*.obj
+*.so
+*.so.*
+*.a
+
+# Editores / sistema
+.DS_Store
+*.swp
+*.swo
+*~
+.vscode/
+.idea/

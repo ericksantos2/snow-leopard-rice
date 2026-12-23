@@ -1,0 +1,19 @@
+#custom-launcher:hover, widget:hover > #custom-launcher,
+#custom-app-name:hover, widget:hover > #custom-app-name,
+#custom-menu-file:hover, widget:hover > #custom-menu-file,
+#custom-menu-edit:hover, widget:hover > #custom-menu-edit,
+#custom-menu-view:hover, widget:hover > #custom-menu-view,
+#custom-menu-window:hover, widget:hover > #custom-menu-window,
+#custom-ws1.active, #custom-ws2.active, #custom-ws3.active, #custom-ws4.active {
+    background: linear-gradient(to bottom, #70aef2 0%, #3f92ee 48%, #2080eb 52%, #1a69c1 100%);
+    border-color: rgba(32, 128, 235, 0.45);
+    color: #ffffff;
+    text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.26);
+}
+#custom-app-name.empty:hover, widget:hover > #custom-app-name.empty,
+#custom-menu-file.empty:hover, widget:hover > #custom-menu-file.empty,
+#custom-menu-edit.empty:hover, widget:hover > #custom-menu-edit.empty,
+#custom-menu-view.empty:hover, widget:hover > #custom-menu-view.empty,
+#custom-menu-window.empty:hover, widget:hover > #custom-menu-window.empty {
+    background: transparent;
+}

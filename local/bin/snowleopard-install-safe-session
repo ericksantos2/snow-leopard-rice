@@ -1,0 +1,4 @@
+#!/bin/bash
+set -e
+sudo install -m 644 ${HOME}/.local/share/wayfire-safe.desktop /usr/share/wayland-sessions/wayfire-safe.desktop
+echo "Sessão 'Wayfire Segurança' instalada com sucesso no SDDM!"

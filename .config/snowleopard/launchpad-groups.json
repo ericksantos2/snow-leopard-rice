@@ -1,0 +1,18 @@
+[
+  {
+    "name": "Sistema",
+    "apps": ["wcm", "xgps", "jconsole-java-openjdk", "jshell-java-openjdk", "cmake-gui", "org.pulseaudio.pavucontrol", "lstopo", "jshell-java17-openjdk", "jconsole-java17-openjdk", "xfce4-about", "qvidcap", "qv4l2", "vim", "xgpsspeed", "btop"]
+  },
+  {
+    "name": "Utilitários",
+    "apps": ["snowleopard-settings", "com.github.tchx84.flatseal", "com.github.wwmm.easyeffects", "org.gnome.baobab", "org.gnome.diskutility", "org.gnome.seahorse.application", "fr.handbrake.ghb", "com.obsproject.studio", "noiser", "vlc"]
+  },
+  {
+    "name": "LibreOffice",
+    "apps": ["libreoffice-base", "libreoffice-calc", "libreoffice-writer", "libreoffice-impress", "libreoffice-math", "libreoffice-draw", "libreoffice-startcenter"]
+  },
+  {
+    "name": "KDE Connect",
+    "apps": ["org.kde.kdeconnect.nonplasma", "org.kde.kdeconnect.app", "org.kde.kdeconnect.sms"]
+  }
+]

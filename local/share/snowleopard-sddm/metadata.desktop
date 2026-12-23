@@ -1,0 +1,12 @@
+[SddmGreeterTheme]
+Name=Snow Leopard Modernized
+Description=macOS Snow Leopard 10.6 Modernized frosted glass theme for SDDM (Qt6)
+Author=Erick Santos
+License=MIT
+Type=sddm-theme
+Version=1.0
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=snowleopard
+Theme-API=2.0
+QtVersion=6

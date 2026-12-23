@@ -1,0 +1,10 @@
+#!/bin/bash
+# Wayfire Segurança — usa apenas plugins oficiais (/usr/lib/wayfire) e config mínima
+export WAYFIRE_PLUGIN_PATH="/usr/lib/wayfire"
+
+SAFE_CFG="${HOME}/.config/wayfire-safe.ini"
+if [ -s "/tmp/wayfire-safe.ini" ]; then
+    cp -f "/tmp/wayfire-safe.ini" "$SAFE_CFG" 2>/dev/null || SAFE_CFG="/tmp/wayfire-safe.ini"
+fi
+
+exec /usr/bin/wayfire -c "$SAFE_CFG" "$@"

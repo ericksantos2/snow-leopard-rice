@@ -1,0 +1,146 @@
+{
+    "layer": "top",
+    "position": "top",
+    "height": 30,
+    "margin-top": 0,
+    "margin-left": 0,
+    "margin-right": 0,
+    "spacing": 0,
+    "modules-left": [
+        "custom/launcher",
+        "custom/app-name",
+        "custom/menu-file",
+        "custom/menu-edit",
+        "custom/menu-view",
+        "custom/menu-window"
+    ],
+    "modules-center": [
+        "custom/ws1",
+        "custom/ws2",
+        "custom/ws3",
+        "custom/ws4"
+    ],
+    "modules-right": [
+        "tray",
+        "wireplumber",
+        "clock",
+        "custom/search",
+        "custom/notifications"
+    ],
+    "custom/launcher": {
+        "format": "󰣇",
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.config/waybar/scripts/arch-menu.py"
+    },
+    "custom/app-name": {
+        "exec": "__HOME__/.local/bin/wf-menubar watch app",
+        "return-type": "json",
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.config/waybar/scripts/app-menu.py app"
+    },
+    "custom/menu-file": {
+        "exec": "__HOME__/.local/bin/wf-menubar watch file",
+        "return-type": "json",
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.config/waybar/scripts/app-menu.py file"
+    },
+    "custom/menu-edit": {
+        "exec": "__HOME__/.local/bin/wf-menubar watch edit",
+        "return-type": "json",
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.config/waybar/scripts/app-menu.py edit"
+    },
+    "custom/menu-view": {
+        "exec": "__HOME__/.local/bin/wf-menubar watch view",
+        "return-type": "json",
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.config/waybar/scripts/app-menu.py view"
+    },
+    "custom/menu-window": {
+        "exec": "__HOME__/.local/bin/wf-menubar watch window",
+        "return-type": "json",
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.config/waybar/scripts/app-menu.py window"
+    },
+    "custom/ws1": {
+        "exec": "__HOME__/.local/bin/wf-ws watch 1",
+        "return-type": "json",
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.local/bin/wf-ws goto 1",
+        "on-scroll-up": "__HOME__/.local/bin/wf-ws prev",
+        "on-scroll-down": "__HOME__/.local/bin/wf-ws next"
+    },
+    "custom/ws2": {
+        "exec": "__HOME__/.local/bin/wf-ws watch 2",
+        "return-type": "json",
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.local/bin/wf-ws goto 2",
+        "on-scroll-up": "__HOME__/.local/bin/wf-ws prev",
+        "on-scroll-down": "__HOME__/.local/bin/wf-ws next"
+    },
+    "custom/ws3": {
+        "exec": "__HOME__/.local/bin/wf-ws watch 3",
+        "return-type": "json",
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.local/bin/wf-ws goto 3",
+        "on-scroll-up": "__HOME__/.local/bin/wf-ws prev",
+        "on-scroll-down": "__HOME__/.local/bin/wf-ws next"
+    },
+    "custom/ws4": {
+        "exec": "__HOME__/.local/bin/wf-ws watch 4",
+        "return-type": "json",
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.local/bin/wf-ws goto 4",
+        "on-scroll-up": "__HOME__/.local/bin/wf-ws prev",
+        "on-scroll-down": "__HOME__/.local/bin/wf-ws next"
+    },
+    "tray": {
+        "icon-size": 16,
+        "spacing": 15,
+        "tooltip": false
+    },
+    "wireplumber": {
+        "format": "{icon}",
+        "format-muted": "󰖁",
+        "format-icons": [
+            "󰕿",
+            "󰖀",
+            "󰕾"
+        ],
+        "cursor": false,
+        "tooltip": false,
+        "on-click": "__HOME__/.config/waybar/scripts/volume-popover.py",
+        "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+        "on-scroll-up": "wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+",
+        "on-scroll-down": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"
+    },
+    "clock": {
+        "locale": "pt_BR.UTF-8",
+        "format": "{:L%a %H:%M}",
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.config/waybar/scripts/calendar-popover.py"
+    },
+    "custom/search": {
+        "format": "󰍉",
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.local/bin/snowleopard-spotlight"
+    },
+    "custom/notifications": {
+        "format": "",
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.config/hypr/scripts/snowleopard-notifications.py --toggle"
+    }
+}

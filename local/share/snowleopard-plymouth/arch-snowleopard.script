@@ -1,0 +1,90 @@
+# Arch Snow Leopard — Clean macOS-style Plymouth Boot Splash
+Window.SetBackgroundTopColor(0.0, 0.0, 0.0);
+Window.SetBackgroundBottomColor(0.0, 0.0, 0.0);
+
+screen_w = Window.GetWidth();
+screen_h = Window.GetHeight();
+
+# Centered crisp white Arch Linux logo
+logo_img = Image("logo.png");
+logo_sprite = Sprite(logo_img);
+logo_x = (screen_w - logo_img.GetWidth()) / 2;
+logo_y = (screen_h - logo_img.GetHeight()) / 2 - 28;
+logo_sprite.SetPosition(logo_x, logo_y, 10);
+logo_sprite.SetOpacity(0.0);
+
+# Sleek macOS-style horizontal progress bar below the logo
+box_img = Image("progress_box.png");
+box_sprite = Sprite(box_img);
+box_x = (screen_w - box_img.GetWidth()) / 2;
+box_y = logo_y + logo_img.GetHeight() + 44;
+box_sprite.SetPosition(box_x, box_y, 10);
+box_sprite.SetOpacity(0.0);
+
+bar_full = Image("progress_bar.png");
+bar_sprite = Sprite();
+bar_sprite.SetPosition(box_x, box_y, 11);
+bar_sprite.SetOpacity(0.0);
+
+# Smooth visual state
+fade_t = 0.0;
+target_prog = 0.06;
+cur_prog = 0.0;
+tick_count = 0;
+
+fun update_bar(p) {
+    if (p < 0.02) p = 0.02;
+    if (p > 1.0) p = 1.0;
+    w = Math.Int(bar_full.GetWidth() * p);
+    if (w < 6) w = 6;
+    cropped = bar_full.Crop(0, 0, w, bar_full.GetHeight());
+    bar_sprite.SetImage(cropped);
+}
+
+fun refresh_callback() {
+    tick_count++;
+    if (fade_t < 1.0) {
+        fade_t += 0.08;
+        if (fade_t > 1.0) fade_t = 1.0;
+        logo_sprite.SetOpacity(fade_t);
+        box_sprite.SetOpacity(fade_t);
+        bar_sprite.SetOpacity(fade_t);
+    }
+
+    # Gentle baseline creep so the bar always feels alive like macOS
+    creep = 0.06 + (tick_count / 320.0);
+    if (creep > 0.90) creep = 0.90;
+    goal = target_prog;
+    if (creep > goal) goal = creep;
+
+    cur_prog += (goal - cur_prog) * 0.14;
+    update_bar(cur_prog);
+}
+Plymouth.SetRefreshFunction(refresh_callback);
+
+fun boot_progress_callback(duration, progress) {
+    if (progress > target_prog) {
+        target_prog = progress;
+    }
+}
+Plymouth.SetBootProgressFunction(boot_progress_callback);
+
+fun quit_callback() {
+    cur_prog = 1.0;
+    update_bar(1.0);
+}
+Plymouth.SetQuitFunction(quit_callback);
+
+# Subtle status message if needed (e.g. fsck)
+msg_sprite = Sprite();
+fun message_callback(text) {
+    if (text == "") {
+        msg_sprite.SetOpacity(0);
+    } else {
+        img = Image.Text(text, 0.72, 0.76, 0.84, 1.0, "Inter 11");
+        msg_sprite.SetImage(img);
+        msg_sprite.SetPosition((screen_w - img.GetWidth()) / 2, box_y + 28, 12);
+        msg_sprite.SetOpacity(0.85);
+    }
+}
+Plymouth.SetMessageFunction(message_callback);

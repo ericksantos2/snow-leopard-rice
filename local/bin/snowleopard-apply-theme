@@ -1,0 +1,977 @@
+#!/usr/bin/env python3
+"""Apply ~/.config/snowleopard/settings.json live across the entire Wayfire Snow Leopard desktop."""
+
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.expanduser("~/.config/snowleopard"))
+from theme_lib import accent_palette, get_locale_code, load_settings
+
+SETTINGS_PATH = Path.home() / ".config" / "snowleopard" / "settings.json"
+WAYFIRE_INI = Path.home() / ".config" / "wayfire.ini"
+WAYBAR_DIR = Path.home() / ".config" / "waybar"
+RT_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+TOOLTIP_GUARD_SO = str(Path.home() / ".local" / "lib" / "waybar-tooltip-guard.so")
+
+
+def update_gtk_ini(path: Path, dark: bool, icon_theme: str) -> None:
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("[Settings]\n", encoding="utf-8")
+    lines = path.read_text(encoding="utf-8").splitlines()
+    found_dark = False
+    found_icon = False
+    out = []
+    for line in lines:
+        if line.startswith("gtk-application-prefer-dark-theme="):
+            out.append(f"gtk-application-prefer-dark-theme={'1' if dark else '0'}")
+            found_dark = True
+        elif line.startswith("gtk-icon-theme-name="):
+            out.append(f"gtk-icon-theme-name={icon_theme}")
+            found_icon = True
+        else:
+            out.append(line)
+    if not found_dark:
+        out.append(f"gtk-application-prefer-dark-theme={'1' if dark else '0'}")
+    if not found_icon:
+        out.append(f"gtk-icon-theme-name={icon_theme}")
+    path.write_text("\n".join(out) + "\n", encoding="utf-8")
+
+
+def write_thunar_css(app_dark: bool) -> None:
+    gtk3_css = Path.home() / ".config" / "gtk-3.0" / "gtk.css"
+    gtk3_css.parent.mkdir(parents=True, exist_ok=True)
+    existing = gtk3_css.read_text(encoding="utf-8") if gtk3_css.exists() else ""
+
+    if app_dark:
+        bg_main = "#1e1e1e"
+        bg_side = "#252525"
+        bg_bar = "#282828"
+        bg_hdr = "#232323"
+        bg_entry = "rgba(255, 255, 255, 0.06)"
+        bg_entry_focus = "rgba(255, 255, 255, 0.09)"
+        bg_hover = "rgba(255, 255, 255, 0.08)"
+        bg_active = "rgba(255, 255, 255, 0.14)"
+        border_col = "rgba(255, 255, 255, 0.08)"
+        fg_main = "#e8e8e8"
+        fg_muted = "#9c9c9c"
+        scroll_col = "rgba(255, 255, 255, 0.22)"
+        scroll_hover = "rgba(255, 255, 255, 0.38)"
+    else:
+        bg_main = "#ffffff"
+        bg_side = "#f2f2f2"
+        bg_bar = "#f6f6f6"
+        bg_hdr = "#f8f8f8"
+        bg_entry = "rgba(0, 0, 0, 0.045)"
+        bg_entry_focus = "#ffffff"
+        bg_hover = "rgba(0, 0, 0, 0.06)"
+        bg_active = "rgba(0, 0, 0, 0.11)"
+        border_col = "rgba(0, 0, 0, 0.09)"
+        fg_main = "#1f1f1f"
+        fg_muted = "#6e6e6e"
+        scroll_col = "rgba(0, 0, 0, 0.22)"
+        scroll_hover = "rgba(0, 0, 0, 0.38)"
+
+    css = f"""window.thunar {{
+    background-color: {bg_main};
+    color: {fg_main};
+}}
+
+window.thunar menubar {{
+    background-color: {bg_bar};
+    color: {fg_main};
+    border-bottom: 1px solid {border_col};
+    padding: 2px 6px;
+    box-shadow: none;
+}}
+
+window.thunar menubar > menuitem {{
+    padding: 3px 9px;
+    border-radius: 5px;
+}}
+
+window.thunar menubar > menuitem:hover {{
+    background-color: {bg_hover};
+}}
+
+window.thunar toolbar {{
+    background-color: {bg_bar};
+    border-bottom: 1px solid {border_col};
+    padding: 5px 8px;
+    box-shadow: none;
+}}
+
+window.thunar toolbar button,
+window.thunar .location-bar button {{
+    background-image: none;
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    box-shadow: none;
+    color: {fg_main};
+    padding: 4px 7px;
+    min-height: 26px;
+    transition: background-color 120ms ease;
+}}
+
+window.thunar toolbar button:hover,
+window.thunar .location-bar button:hover {{
+    background-color: {bg_hover};
+}}
+
+window.thunar toolbar button:active,
+window.thunar toolbar button:checked,
+window.thunar .location-bar button:active,
+window.thunar .location-bar button:checked {{
+    background-color: {bg_active};
+}}
+
+window.thunar toolbar entry,
+window.thunar .location-bar entry {{
+    background-image: none;
+    background-color: {bg_entry};
+    color: {fg_main};
+    border: 1px solid {border_col};
+    border-radius: 7px;
+    box-shadow: none;
+    padding: 3px 10px;
+    min-height: 26px;
+}}
+
+window.thunar toolbar entry:focus,
+window.thunar .location-bar entry:focus {{
+    background-color: {bg_entry_focus};
+    border-color: alpha(@accent_bg_color, 0.80);
+    box-shadow: 0 0 0 2px alpha(@accent_bg_color, 0.22);
+}}
+
+window.thunar paned > separator {{
+    background-color: {border_col};
+    min-width: 1px;
+    min-height: 1px;
+}}
+
+window.thunar .shortcuts-pane,
+window.thunar .shortcuts-pane scrolledwindow,
+window.thunar .shortcuts-pane treeview.view,
+window.thunar .sidebar,
+window.thunar .sidebar treeview.view {{
+    background-color: {bg_side};
+    color: {fg_main};
+}}
+
+window.thunar .shortcuts-pane treeview.view,
+window.thunar .sidebar treeview.view {{
+    padding: 4px 8px;
+}}
+
+window.thunar .shortcuts-pane treeview.view:hover,
+window.thunar .sidebar treeview.view:hover {{
+    background-color: {bg_hover};
+}}
+
+window.thunar .shortcuts-pane treeview.view:selected,
+window.thunar .sidebar treeview.view:selected {{
+    background-color: @accent_bg_color;
+    color: #ffffff;
+}}
+
+window.thunar .standard-view,
+window.thunar .standard-view treeview.view,
+window.thunar .standard-view iconview {{
+    background-color: {bg_main};
+    color: {fg_main};
+}}
+
+window.thunar .standard-view treeview.view {{
+    padding: 3px 6px;
+}}
+
+window.thunar .standard-view treeview.view:selected,
+window.thunar .standard-view iconview:selected {{
+    background-color: @accent_bg_color;
+    color: #ffffff;
+}}
+
+window.thunar .standard-view treeview header button {{
+    background-image: none;
+    background-color: {bg_hdr};
+    color: {fg_muted};
+    border: none;
+    border-bottom: 1px solid {border_col};
+    border-right: 1px solid {border_col};
+    box-shadow: none;
+    padding: 5px 8px;
+    font-weight: 600;
+    font-size: 0.92em;
+}}
+
+window.thunar .standard-view treeview header button:last-child {{
+    border-right: none;
+}}
+
+window.thunar .standard-view treeview header button:hover {{
+    background-color: {bg_hover};
+    color: {fg_main};
+}}
+
+window.thunar notebook > header {{
+    background-color: {bg_bar};
+    border-bottom: 1px solid {border_col};
+}}
+
+window.thunar notebook > header tab {{
+    background-image: none;
+    background-color: transparent;
+    border: none;
+    border-radius: 6px;
+    margin: 3px 4px;
+    padding: 3px 10px;
+    color: {fg_muted};
+}}
+
+window.thunar notebook > header tab:checked {{
+    background-color: {bg_active};
+    color: {fg_main};
+}}
+
+window.thunar statusbar {{
+    background-color: {bg_hdr};
+    color: {fg_muted};
+    border-top: 1px solid {border_col};
+    padding: 2px 8px;
+    font-size: 0.92em;
+}}
+
+window.thunar scrollbar {{
+    background-color: transparent;
+    border: none;
+}}
+
+window.thunar scrollbar slider {{
+    background-color: {scroll_col};
+    border-radius: 999px;
+    min-width: 6px;
+    min-height: 6px;
+    margin: 2px;
+}}
+
+window.thunar scrollbar slider:hover {{
+    background-color: {scroll_hover};
+}}
+"""
+
+    marker_start = "/* SNOWLEOPARD_THUNAR_START */"
+    marker_end = "/* SNOWLEOPARD_THUNAR_END */"
+    block = f"{marker_start}\n{css}{marker_end}\n"
+    if marker_start in existing and marker_end in existing:
+        new_txt = re.sub(
+            re.escape(marker_start) + r".*?" + re.escape(marker_end) + r"\n?",
+            block,
+            existing,
+            flags=re.DOTALL,
+        )
+    else:
+        new_txt = existing + ("\n" if existing and not existing.endswith("\n") else "") + block
+    gtk3_css.write_text(new_txt, encoding="utf-8")
+
+
+def write_gtk_accent_css(accent: str) -> None:
+    css = f"@define-color accent_bg_color {accent};\n@define-color accent_color {accent};\n"
+    for d in (Path.home() / ".config" / "gtk-3.0", Path.home() / ".config" / "gtk-4.0"):
+        d.mkdir(parents=True, exist_ok=True)
+        p = d / "gtk.css"
+        existing = p.read_text(encoding="utf-8") if p.exists() else ""
+        marker_start = "/* SNOWLEOPARD_ACCENT_START */"
+        marker_end = "/* SNOWLEOPARD_ACCENT_END */"
+        block = f"{marker_start}\n{css}{marker_end}\n"
+        if marker_start in existing and marker_end in existing:
+            new_txt = re.sub(
+                re.escape(marker_start) + r".*?" + re.escape(marker_end) + r"\n?",
+                block,
+                existing,
+                flags=re.DOTALL,
+            )
+        else:
+            new_txt = existing + ("\n" if existing and not existing.endswith("\n") else "") + block
+        p.write_text(new_txt, encoding="utf-8")
+
+
+def build_waybar_overrides(dark: bool, pal: dict[str, str]) -> tuple[str, str]:
+    tb = "/* classic snow leopard topbar */\n"
+
+    ac = (
+        f"widget:hover #custom-launcher, #custom-launcher:hover, #custom-launcher.sl-hover,\n"
+        f"widget:hover #custom-app-name, #custom-app-name:hover, #custom-app-name.sl-hover,\n"
+        f"widget:hover #custom-menu-file, #custom-menu-file:hover, #custom-menu-file.sl-hover,\n"
+        f"widget:hover #custom-menu-edit, #custom-menu-edit:hover, #custom-menu-edit.sl-hover,\n"
+        f"widget:hover #custom-menu-view, #custom-menu-view:hover, #custom-menu-view.sl-hover,\n"
+        f"widget:hover #custom-menu-window, #custom-menu-window:hover, #custom-menu-window.sl-hover,\n"
+        f"#custom-ws1.active, #custom-ws2.active, #custom-ws3.active, #custom-ws4.active,\n"
+        f"widget:hover #custom-ws1.active, #custom-ws1.active:hover, #custom-ws1.active.sl-hover,\n"
+        f"widget:hover #custom-ws2.active, #custom-ws2.active:hover, #custom-ws2.active.sl-hover,\n"
+        f"widget:hover #custom-ws3.active, #custom-ws3.active:hover, #custom-ws3.active.sl-hover,\n"
+        f"widget:hover #custom-ws4.active, #custom-ws4.active:hover, #custom-ws4.active.sl-hover {{\n"
+        f"    background: linear-gradient(to bottom, {pal['light']} 0%, {pal['mid']} 48%, {pal['base']} 52%, {pal['dark']} 100%);\n"
+        f"    border-color: {pal['rgba_45']};\n"
+        f"    color: #ffffff;\n"
+        f"    text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.26);\n"
+        f"}}\n"
+        f"widget:hover #custom-app-name.empty, #custom-app-name.empty:hover, #custom-app-name.empty.sl-hover,\n"
+        f"widget:hover #custom-menu-file.empty, #custom-menu-file.empty:hover, #custom-menu-file.empty.sl-hover,\n"
+        f"widget:hover #custom-menu-edit.empty, #custom-menu-edit.empty:hover, #custom-menu-edit.empty.sl-hover,\n"
+        f"widget:hover #custom-menu-view.empty, #custom-menu-view.empty:hover, #custom-menu-view.empty.sl-hover,\n"
+        f"widget:hover #custom-menu-window.empty, #custom-menu-window.empty:hover, #custom-menu-window.empty.sl-hover {{\n"
+        f"    background: transparent;\n"
+        f"}}\n"
+    )
+    return tb, ac
+
+
+def sync_waybar_locale(lang_code: str) -> bool:
+    cfg_path = WAYBAR_DIR / "config.jsonc"
+    if not cfg_path.exists():
+        return False
+    raw = cfg_path.read_text(encoding="utf-8")
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return False
+
+    is_pt = lang_code.startswith("pt")
+    target_locale = "pt_BR.UTF-8" if is_pt else "en_US.UTF-8"
+
+    changed = False
+    if data.get("clock", {}).get("locale") != target_locale:
+        data.setdefault("clock", {})["locale"] = target_locale
+        changed = True
+    for mod in ("clock", "custom/launcher", "custom/search", "custom/notifications", "wireplumber", "tray"):
+        if mod in data and isinstance(data[mod], dict):
+            if "tooltip-format" in data[mod]:
+                del data[mod]["tooltip-format"]
+                changed = True
+            if data[mod].get("tooltip") is not False:
+                data[mod]["tooltip"] = False
+                changed = True
+
+    if changed:
+        cfg_path.write_text(json.dumps(data, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
+    return changed
+
+
+def apply_wallpaper(wp_path: str) -> None:
+    if not wp_path or not os.path.isfile(wp_path):
+        return
+    if WAYFIRE_INI.exists():
+        txt = WAYFIRE_INI.read_text(encoding="utf-8")
+        wp_bin = str(Path.home() / ".local" / "bin" / "snowleopard-wallpaper")
+        new_line = f'wallpaper = {wp_bin} "{wp_path}"'
+        if re.search(r"^wallpaper\s*=.*$", txt, flags=re.MULTILINE):
+            txt2 = re.sub(r"^wallpaper\s*=.*$", new_line, txt, flags=re.MULTILINE)
+            if txt2 != txt:
+                WAYFIRE_INI.write_text(txt2, encoding="utf-8")
+
+    subprocess.run(["systemctl", "--user", "stop", "snowleopard-wallpaper.service"], stderr=subprocess.DEVNULL)
+    subprocess.run(["systemctl", "--user", "reset-failed", "snowleopard-wallpaper.service"], stderr=subprocess.DEVNULL)
+    subprocess.run(["pkill", "-x", "snowleopard-wal"], stderr=subprocess.DEVNULL)
+    subprocess.run(["pkill", "-f", f"^{Path.home()}/.local/bin/snowleopard-wallpaper"], stderr=subprocess.DEVNULL)
+
+    wdisp = os.environ.get("WAYLAND_DISPLAY", "wayland-1")
+    subprocess.Popen(
+        [
+            "systemd-run",
+            "--user",
+            "--unit=snowleopard-wallpaper",
+            f"--setenv=WAYLAND_DISPLAY={wdisp}",
+            str(Path.home() / ".local" / "bin" / "snowleopard-wallpaper"),
+            wp_path,
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def signal_pidfile(path: Path, sig: int) -> None:
+    if path.exists():
+        try:
+            pid = int(path.read_text().strip())
+            os.kill(pid, sig)
+        except Exception:
+            pass
+
+
+def send_dgram(sock_name: str, msg: bytes) -> None:
+    sp = RT_DIR / sock_name
+    if sp.exists():
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        try:
+            s.sendto(msg, str(sp))
+        except OSError:
+            pass
+        finally:
+            s.close()
+
+
+def restart_waybar(lang_code: str) -> None:
+    lc = "pt_BR.UTF-8" if lang_code.startswith("pt") else "en_US.UTF-8"
+    wdisp = os.environ.get("WAYLAND_DISPLAY", "wayland-1")
+    wsock = os.environ.get("WAYFIRE_SOCKET", "")
+    subprocess.run(["systemctl", "--user", "stop", "snowleopard-waybar.service"], stderr=subprocess.DEVNULL)
+    subprocess.run(["systemctl", "--user", "reset-failed", "snowleopard-waybar.service"], stderr=subprocess.DEVNULL)
+    subprocess.run(["pkill", "-x", "waybar"], stderr=subprocess.DEVNULL)
+    cmd = [
+        "systemd-run",
+        "--user",
+        "--unit=snowleopard-waybar",
+        f"--setenv=WAYLAND_DISPLAY={wdisp}",
+        f"--setenv=LC_TIME={lc}",
+    ]
+    if os.path.isfile(TOOLTIP_GUARD_SO):
+        cmd.append(f"--setenv=LD_PRELOAD={TOOLTIP_GUARD_SO}")
+    if wsock:
+        cmd.append(f"--setenv=WAYFIRE_SOCKET={wsock}")
+    cmd.append("/usr/bin/waybar")
+    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _get_display_name() -> str:
+    try:
+        import pwd
+        gecos = pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0].strip()
+        if gecos:
+            return gecos
+    except Exception:
+        pass
+    return os.environ.get("USER", "User")
+
+def sync_sddm_and_hyprlock(cfg: dict, dark: bool, pal: dict, lang_code: str) -> None:
+    import shutil
+
+    wp_path = str(cfg.get("wallpaper", "") or "")
+    if not wp_path or not os.path.isfile(wp_path):
+        wp_path = str(Path.home() / ".local" / "share" / "snowleopard-sddm" / "wallpaper.jpg")
+    accent_hex = pal.get("base", "#2080eb")
+    accent_rgb = accent_hex.lstrip("#")
+    is_pt = lang_code.startswith("pt")
+
+    # 1. Sync SDDM theme.conf + wallpaper.jpg (local staging + installed /usr/share/sddm/themes/snowleopard if writable)
+    sddm_conf = (
+        "[General]\n"
+        "background=wallpaper.jpg\n"
+        f"darkMode={'true' if dark else 'false'}\n"
+        f"accentColor={accent_hex}\n"
+        f"displayName={_get_display_name()}\n"
+        f"locale={'pt_BR' if is_pt else 'en_US'}\n"
+    )
+    for tdir in (
+        Path.home() / ".local" / "share" / "snowleopard-sddm",
+        Path("/usr/share/sddm/themes/snowleopard"),
+    ):
+        if not tdir.is_dir():
+            continue
+        conf_p = tdir / "theme.conf"
+        wp_dst = tdir / "wallpaper.jpg"
+        try:
+            if not conf_p.exists() or os.access(conf_p, os.W_OK):
+                conf_p.write_text(sddm_conf, encoding="utf-8")
+        except OSError:
+            pass
+        try:
+            if os.path.isfile(wp_path) and (not wp_dst.exists() or os.access(wp_dst, os.W_OK)):
+                shutil.copyfile(wp_path, wp_dst)
+        except OSError:
+            pass
+
+    # 2. Generate matching Snow Leopard 10.6 Modernized ~/.config/hypr/hyprlock.conf
+    hypr_dir = Path.home() / ".config" / "hypr"
+    hypr_dir.mkdir(parents=True, exist_ok=True)
+    face_path = Path.home() / ".face"
+    has_face = face_path.is_file()
+
+    if dark:
+        bar_bg = "rgba(32, 36, 44, 0.84)"
+        bar_fg = "rgb(240, 244, 250)"
+        card_bg = "rgba(34, 38, 48, 0.90)"
+        card_border = "rgba(255, 255, 255, 0.20)"
+        ring_border = "rgba(255, 255, 255, 0.35)"
+        title_fg = "rgb(242, 245, 251)"
+        sub_fg = "rgb(154, 166, 186)"
+        inp_bg = "rgba(20, 24, 32, 0.86)"
+        inp_fg = "rgb(243, 246, 252)"
+        ph_col = "rgb(118, 130, 152)"
+        fail_col = "rgb(255, 118, 118)"
+        sep_col = "rgba(255, 255, 255, 0.14)"
+        btn_bg = "rgba(255, 255, 255, 0.12)"
+        btn_border = "rgba(255, 255, 255, 0.22)"
+        btn_fg = "rgb(235, 240, 248)"
+        bg_bright = "0.72"
+    else:
+        bar_bg = "rgba(240, 244, 251, 0.92)"
+        bar_fg = "rgb(24, 29, 38)"
+        card_bg = "rgba(241, 246, 252, 0.90)"
+        card_border = "rgba(255, 255, 255, 0.85)"
+        ring_border = "rgba(255, 255, 255, 0.92)"
+        title_fg = "rgb(21, 27, 38)"
+        sub_fg = "rgb(92, 104, 124)"
+        inp_bg = "rgba(255, 255, 255, 0.96)"
+        inp_fg = "rgb(20, 25, 35)"
+        ph_col = "rgb(135, 148, 168)"
+        fail_col = "rgb(198, 40, 40)"
+        sep_col = "rgba(0, 0, 0, 0.11)"
+        btn_bg = "rgba(255, 255, 255, 0.86)"
+        btn_border = "rgba(80, 96, 122, 0.24)"
+        btn_fg = "rgb(32, 42, 60)"
+        bg_bright = "0.86"
+
+    sub_txt = "Arch Linux  •  Sessão Bloqueada" if is_pt else "Arch Linux  •  Session Locked"
+    ph_txt = "Digite sua senha..." if is_pt else "Enter password..."
+    fail_txt = "Senha incorreta ($ATTEMPTS)" if is_pt else "Incorrect password ($ATTEMPTS)"
+    check_txt = "Verificando..." if is_pt else "Checking..."
+    hint_txt = "Pressione Enter para desbloquear" if is_pt else "Press Enter to unlock"
+    lbl_sleep = '<span font="JetBrainsMono Nerd Font Propo">󰤄</span>  Suspender' if is_pt else '<span font="JetBrainsMono Nerd Font Propo">󰤄</span>  Sleep'
+    lbl_reboot = '<span font="JetBrainsMono Nerd Font Propo">󰜉</span>  Reiniciar' if is_pt else '<span font="JetBrainsMono Nerd Font Propo">󰜉</span>  Restart'
+    lbl_power = '<span font="JetBrainsMono Nerd Font Propo">󰐥</span>  Desligar' if is_pt else '<span font="JetBrainsMono Nerd Font Propo">󰐥</span>  Shut Down'
+    clock_cmd = (
+        "LC_TIME=pt_BR.UTF-8 date '+%a, %d %b   %H:%M'"
+        if is_pt
+        else "LC_TIME=en_US.UTF-8 date '+%a, %b %d   %H:%M'"
+    )
+
+    if has_face:
+        avatar_block = f"""image {{
+    monitor = DP-3
+    path = {face_path}
+    size = 90
+    rounding = -1
+    border_size = 3
+    border_color = {ring_border}
+    position = 0, 126
+    halign = center
+    valign = center
+    zindex = 3
+}}"""
+    else:
+        avatar_block = f"""shape {{
+    monitor = DP-3
+    size = 90, 90
+    color = rgb({accent_rgb})
+    rounding = -1
+    border_size = 3
+    border_color = {ring_border}
+    position = 0, 126
+    halign = center
+    valign = center
+    shadow_passes = 1
+    shadow_size = 6
+    shadow_color = rgba(0, 0, 0, 0.25)
+    zindex = 3
+}}
+
+label {{
+    monitor = DP-3
+    text = E
+    color = rgb(255, 255, 255)
+    font_size = 36
+    font_family = Inter SemiBold
+    position = 0, 126
+    halign = center
+    valign = center
+    zindex = 4
+}}"""
+
+    hyprlock_txt = f"""# =========================================================
+# Snow Leopard Modernized — Hyprlock (auto-synced by snowleopard-apply-theme)
+# =========================================================
+
+general {{
+    hide_cursor = false
+    ignore_empty_input = true
+    immediate_render = true
+}}
+
+animations {{
+    enabled = true
+    bezier = easeOut, 0.16, 1, 0.3, 1
+    animation = fadeIn, 1, 3, easeOut
+    animation = fadeOut, 1, 2, easeOut
+    animation = inputFieldColors, 1, 2, easeOut
+}}
+
+# Blurred current wallpaper on ALL monitors (DP-3 + HDMI-A-1)
+background {{
+    monitor =
+    path = {wp_path}
+    color = rgba(16, 22, 34, 1.0)
+    blur_passes = 3
+    blur_size = 7
+    noise = 0.012
+    contrast = 0.95
+    brightness = {bg_bright}
+    vibrancy = 0.16
+}}
+
+# ---- Classic Snow Leopard 10.6 Top Menu Bar (DP-3) ----
+shape {{
+    monitor = DP-3
+    size = 1920, 29
+    color = {bar_bg}
+    rounding = 0
+    border_size = 0
+    position = 0, 0
+    halign = center
+    valign = top
+    zindex = 2
+}}
+
+label {{
+    monitor = DP-3
+    text = 󰣇  Arch Linux
+    color = {bar_fg}
+    font_size = 13
+    font_family = JetBrainsMono Nerd Font Propo
+    position = 16, -5
+    halign = left
+    valign = top
+    zindex = 3
+}}
+
+label {{
+    monitor = DP-3
+    text = cmd[update:1000] {clock_cmd}
+    color = {bar_fg}
+    font_size = 12
+    font_family = Inter SemiBold
+    position = -16, -6
+    halign = right
+    valign = top
+    zindex = 3
+}}
+
+# ---- Snow Leopard 10.6 Modernized Central Frosted Glass Card (DP-3) ----
+shape {{
+    monitor = DP-3
+    size = 452, 412
+    color = {card_bg}
+    rounding = 20
+    border_size = 1
+    border_color = {card_border}
+    position = 0, 8
+    halign = center
+    valign = center
+    shadow_passes = 2
+    shadow_size = 18
+    shadow_color = rgba(0, 0, 0, 0.48)
+    zindex = 2
+}}
+
+{avatar_block}
+
+label {{
+    monitor = DP-3
+    text = {_get_display_name()}
+    color = {title_fg}
+    font_size = 21
+    font_family = Inter Bold
+    position = 0, 50
+    halign = center
+    valign = center
+    zindex = 3
+}}
+
+label {{
+    monitor = DP-3
+    text = {sub_txt}
+    color = {sub_fg}
+    font_size = 12
+    font_family = Inter Medium
+    position = 0, 22
+    halign = center
+    valign = center
+    zindex = 3
+}}
+
+input-field {{
+    monitor = DP-3
+    size = 382, 40
+    outline_thickness = 2
+    dots_size = 0.26
+    dots_spacing = 0.22
+    dots_center = false
+    dots_rounding = -1
+    outer_color = rgb({accent_rgb})
+    inner_color = {inp_bg}
+    font_color = {inp_fg}
+    font_family = Inter
+    fade_on_empty = false
+    fade_timeout = 1000
+    placeholder_text = <span alpha="52%">{ph_txt}</span>
+    hide_input = false
+    rounding = 10
+    check_color = rgb({accent_rgb})
+    fail_color = {fail_col}
+    fail_text = {fail_txt}
+    capslock_color = rgb(235, 168, 32)
+    position = 0, -34
+    halign = center
+    valign = center
+    zindex = 4
+}}
+
+label {{
+    monitor = DP-3
+    text = {hint_txt}
+    color = {sub_fg}
+    font_size = 11
+    font_family = Inter Medium
+    position = 0, -76
+    halign = center
+    valign = center
+    zindex = 3
+}}
+
+# ---- Hairline Separator + Snow Leopard Power Buttons ----
+shape {{
+    monitor = DP-3
+    size = 384, 1
+    color = {sep_col}
+    rounding = 0
+    border_size = 0
+    position = 0, -108
+    halign = center
+    valign = center
+    zindex = 3
+}}
+
+shape {{
+    monitor = DP-3
+    size = 120, 36
+    color = {btn_bg}
+    rounding = 10
+    border_size = 1
+    border_color = {btn_border}
+    position = -132, -146
+    halign = center
+    valign = center
+    onclick = systemctl suspend
+    zindex = 4
+}}
+
+label {{
+    monitor = DP-3
+    text = {lbl_sleep}
+    color = {btn_fg}
+    font_size = 12
+    font_family = Inter Medium
+    position = -132, -146
+    halign = center
+    valign = center
+    zindex = 5
+}}
+
+shape {{
+    monitor = DP-3
+    size = 120, 36
+    color = {btn_bg}
+    rounding = 10
+    border_size = 1
+    border_color = {btn_border}
+    position = 0, -146
+    halign = center
+    valign = center
+    onclick = systemctl reboot
+    zindex = 4
+}}
+
+label {{
+    monitor = DP-3
+    text = {lbl_reboot}
+    color = {btn_fg}
+    font_size = 12
+    font_family = Inter Medium
+    position = 0, -146
+    halign = center
+    valign = center
+    zindex = 5
+}}
+
+shape {{
+    monitor = DP-3
+    size = 120, 36
+    color = {btn_bg}
+    rounding = 10
+    border_size = 1
+    border_color = {btn_border}
+    position = 132, -146
+    halign = center
+    valign = center
+    onclick = systemctl poweroff
+    zindex = 4
+}}
+
+label {{
+    monitor = DP-3
+    text = {lbl_power}
+    color = {btn_fg}
+    font_size = 12
+    font_family = Inter Medium
+    position = 132, -146
+    halign = center
+    valign = center
+    zindex = 5
+}}
+
+# ---- Secondary Monitor Subtle Clock (HDMI-A-1) ----
+label {{
+    monitor = HDMI-A-1
+    text = cmd[update:1000] date '+%H:%M'
+    color = rgba(255, 255, 255, 0.88)
+    font_size = 72
+    font_family = Inter Light
+    position = 0, 10
+    halign = center
+    valign = center
+    shadow_passes = 2
+    shadow_size = 8
+    shadow_color = rgba(0, 0, 0, 0.45)
+    zindex = 2
+}}
+"""
+    (hypr_dir / "hyprlock.conf").write_text(hyprlock_txt, encoding="utf-8")
+
+
+def main() -> None:
+    cfg = load_settings()
+    dark = bool(cfg.get("dark_mode", False))
+    sync_app_theme = bool(cfg.get("sync_app_theme", True))
+    app_dark = dark if sync_app_theme else bool(cfg.get("app_dark_mode", False))
+    icon_theme = "WhiteSur-dark" if app_dark else "WhiteSur-light"
+    pal = accent_palette(cfg.get("accent_color", "#2080eb"))
+    lang_code = get_locale_code(cfg)
+    min_anim = cfg.get("minimize_animation", "genie")
+    if min_anim not in ("genie", "zoom", "squeezimize", "fade"):
+        min_anim = "genie"
+
+    only_wp = "--wallpaper-only" in sys.argv
+    with_wp = "--wallpaper" in sys.argv or only_wp
+
+    if with_wp:
+        apply_wallpaper(cfg.get("wallpaper", ""))
+        if only_wp:
+            sync_sddm_and_hyprlock(cfg, dark, pal, lang_code)
+            signal_pidfile(RT_DIR / "snowleopard-dock.pid", signal.SIGUSR2)
+            send_dgram("snowleopard-dock.sock", b"reload")
+            return
+
+    sync_sddm_and_hyprlock(cfg, dark, pal, lang_code)
+
+    subprocess.Popen(
+        ["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", "prefer-dark" if app_dark else "prefer-light"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    subprocess.Popen(
+        ["gsettings", "set", "org.gnome.desktop.interface", "icon-theme", icon_theme],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    update_gtk_ini(Path.home() / ".config" / "gtk-3.0" / "settings.ini", app_dark, icon_theme)
+    update_gtk_ini(Path.home() / ".config" / "gtk-4.0" / "settings.ini", app_dark, icon_theme)
+    write_gtk_accent_css(pal["base"])
+    write_thunar_css(app_dark)
+
+    blur_mode = str(cfg.get("blur_mode", "static"))
+    if blur_mode not in ("static", "dynamic", "off"):
+        blur_mode = "static"
+    blur_quality = str(cfg.get("blur_quality", "light"))
+    if blur_quality not in ("light", "medium", "high"):
+        blur_quality = "light"
+    dyn_repaint = bool(cfg.get("dynamic_repaint_delay", True))
+
+    blur_overlays = (
+        '(app_id is "snowleopard-launchpad") | (app_id is "snowleopard-popover") | '
+        '(app_id is "snowleopard-banner") | (app_id is "snowleopard-notification-center") | '
+        '(app_id is "snowleopard-downloads-fan") | (app_id is "snowleopard-mission-control") | '
+        '(app_id is "snowleopard-scale-spaces") | (app_id is "kitty")'
+    )
+    if blur_mode == "off":
+        target_blur_rule = "none"
+    elif blur_mode == "dynamic":
+        target_blur_rule = f'(app_id is "waybar") | (app_id is "snowleopard-dock") | {blur_overlays}'
+    else:
+        target_blur_rule = blur_overlays
+
+    if blur_quality == "high":
+        k_off, k_deg, k_iter = "2.6", "2", "4"
+    elif blur_quality == "medium":
+        k_off, k_deg, k_iter = "2.2", "3", "3"
+    else:
+        k_off, k_deg, k_iter = "2.0", "3", "2"
+
+    blur_rule_changed = False
+    if WAYFIRE_INI.exists():
+        txt = WAYFIRE_INI.read_text(encoding="utf-8")
+        target_active = "0.20 0.20 0.20 1.0" if app_dark else "0.86 0.89 0.92 1.0"
+        target_inactive = "0.16 0.16 0.16 1.0" if app_dark else "0.93 0.95 0.97 0.93"
+        target_font = "0.92 0.92 0.92 1.0" if app_dark else "0.10 0.12 0.16 1.0"
+        old_blur_m = re.search(r"^blur_by_default\s*=\s*(.*)$", txt, flags=re.MULTILINE)
+        if not old_blur_m or old_blur_m.group(1).strip() != target_blur_rule:
+            blur_rule_changed = True
+        txt2 = re.sub(r"^active_color\s*=.*$", f"active_color = {target_active}", txt, flags=re.MULTILINE)
+        txt2 = re.sub(r"^inactive_color\s*=.*$", f"inactive_color = {target_inactive}", txt2, flags=re.MULTILINE)
+        txt2 = re.sub(r"^font_color\s*=.*$", f"font_color = {target_font}", txt2, flags=re.MULTILINE)
+        txt2 = re.sub(r"^minimize_animation\s*=.*$", f"minimize_animation = {min_anim}", txt2, flags=re.MULTILINE)
+        txt2 = re.sub(r"^blur_by_default\s*=.*$", f"blur_by_default = {target_blur_rule}", txt2, flags=re.MULTILINE)
+        txt2 = re.sub(r"^kawase_offset\s*=.*$", f"kawase_offset = {k_off}", txt2, flags=re.MULTILINE)
+        txt2 = re.sub(r"^kawase_degrade\s*=.*$", f"kawase_degrade = {k_deg}", txt2, flags=re.MULTILINE)
+        txt2 = re.sub(r"^kawase_iterations\s*=.*$", f"kawase_iterations = {k_iter}", txt2, flags=re.MULTILINE)
+        dyn_val = "true" if dyn_repaint else "false"
+        if re.search(r"^dynamic_repaint_delay\s*=", txt2, flags=re.MULTILINE):
+            txt2 = re.sub(r"^dynamic_repaint_delay\s*=.*$", f"dynamic_repaint_delay = {dyn_val}", txt2, flags=re.MULTILINE)
+        elif "[workarounds]" in txt2:
+            txt2 = txt2.replace("[workarounds]", f"[workarounds]\ndynamic_repaint_delay = {dyn_val}", 1)
+        if txt2 != txt:
+            WAYFIRE_INI.write_text(txt2, encoding="utf-8")
+            if blur_rule_changed:
+                import time
+                time.sleep(0.15)
+
+    # Ensure no stray style-light.css / style-dark.css in ~/.config/waybar/ overrides style.css!
+    for stray in ("style-light.css", "style-dark.css"):
+        sp = WAYBAR_DIR / stray
+        if sp.exists():
+            sp.unlink()
+
+    tb_css, ac_css = build_waybar_overrides(dark, pal)
+    src_css = WAYBAR_DIR / "themes" / ("dark.css" if dark else "light.css")
+    if src_css.exists():
+        combined = src_css.read_text(encoding="utf-8") + "\n\n" + tb_css + "\n" + ac_css
+        (WAYBAR_DIR / "style.css").write_text(combined, encoding="utf-8")
+
+    wb_cfg_changed = sync_waybar_locale(lang_code)
+    if wb_cfg_changed or blur_rule_changed or "--restart-waybar" in sys.argv or "--apply-blur" in sys.argv:
+        restart_waybar(lang_code)
+    else:
+        subprocess.Popen(["pkill", "-SIGUSR2", "-x", "waybar"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    if blur_rule_changed or "--restart-dock" in sys.argv or "--apply-blur" in sys.argv:
+        restart_dock_bin = Path.home() / ".local" / "bin" / "snowleopard-restart-dock"
+        if restart_dock_bin.exists():
+            subprocess.Popen([str(restart_dock_bin)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        signal_pidfile(RT_DIR / "snowleopard-dock.pid", signal.SIGUSR2)
+        send_dgram("snowleopard-dock.sock", b"reload")
+    signal_pidfile(RT_DIR / "snowleopard-notifications.pid", signal.SIGUSR2)
+    send_dgram("snowleopard-launchpad.sock", b"reload")
+    send_dgram("snowleopard-downloads-fan.sock", b"reload")
+    send_dgram("snowleopard-desktop.sock", b"reload")
+    send_dgram("snowleopard-mc.sock", b"reload")
+
+
+if __name__ == "__main__":
+    main()

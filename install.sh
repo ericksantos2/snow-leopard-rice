@@ -1,0 +1,605 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Snow Leopard Modernized (Wayfire) — Instalador (Pré-pronto)
+#
+# Modos de instalação dos binários nativos (C++, C, Rust e plugins Wayfire):
+#   1) GitHub Releases (padrão): baixa o pacote pré-compilado da aba Releases
+#   2) Build local (--local [DIR|TARBALL]): usa artefatos compilados localmente
+#
+# Ícones (WhiteSur) e cursores (macOS):
+#   - Baixados automaticamente de uma tag dedicada (padrão: assets-v1) para não
+#     precisar reenviar o pacote de ícones em cada release de código.
+#   - Também suporta pacote local (--local-assets) ou pular (--skip-assets).
+#
+# Antes de publicar no GitHub, atualize GITHUB_REPO abaixo com "usuario/repo".
+# ==============================================================================
+set -euo pipefail
+
+# ==============================================================================
+# CONFIGURAÇÃO DO REPOSITÓRIO GITHUB (PREENCHA QUANDO PUBLICAR OS RELEASES)
+# ==============================================================================
+GITHUB_REPO="${SNOWLEOPARD_GITHUB_REPO:-SEU_USUARIO/projeto-interface}"
+RELEASE_TAG="${SNOWLEOPARD_RELEASE_TAG:-latest}"
+ASSETS_RELEASE_TAG="${SNOWLEOPARD_ASSETS_TAG:-assets-v1}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ARCH="$(uname -m)"
+ASSET_NAME="snowleopard-prebuilt-linux-${ARCH}.tar.gz"
+ASSETS_TAR_NAME="snowleopard-icons-cursors.tar.xz"
+
+MODE="release"        # release | local | configs-only
+LOCAL_PATH=""
+LOCAL_ASSETS_PATH=""
+SKIP_ASSETS=0
+DRY_RUN=0
+SKIP_BACKUP=0
+WITH_SDDM=0
+WITH_BOOT=0
+WITH_SAFE_SESSION=0
+
+log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+ok()   { printf '\033[1;32m  ✓\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m  !\033[0m %s\n' "$*" >&2; }
+err()  { printf '\033[1;31mERRO:\033[0m %s\n' "$*" >&2; }
+
+usage() {
+    cat <<EOF
+Uso: $0 [opções]
+
+Instala a interface Snow Leopard Modernized no diretório do usuário (~/.config e ~/.local).
+
+Modos de obtenção dos binários compilados:
+  (padrão)                Baixa o pacote pré-compilado da aba Releases do GitHub
+                          (repositório configurado em GITHUB_REPO ou via --repo)
+  --local [CAMINHO]       Usa binários compilados localmente em vez do GitHub.
+                          CAMINHO pode ser:
+                            - diretório de build com bin/ e lib/ (padrão: ./dist)
+                            - arquivo .tar.gz gerado por ./scripts/package-release.sh
+  --configs-only          Instala apenas configurações, scripts Python/Bash e temas
+                          (não baixa nem copia binários/plugins compilados)
+
+Opções de Release (GitHub):
+  --repo OWNER/REPO       Define o repositório GitHub (padrão: ${GITHUB_REPO})
+  --release TAG           Tag do release de binários ou 'latest' (padrão: ${RELEASE_TAG})
+  --assets-release TAG    Tag dedicada dos ícones/cursores macOS (padrão: ${ASSETS_RELEASE_TAG})
+
+Opções de Ícones e Cursores (WhiteSur + macOS):
+  --local-assets CAMINHO  Usa um .tar.xz local ou pasta com macOS/WhiteSur em vez do GitHub
+  --skip-assets           Não baixa nem instala o pacote de ícones/cursores macOS
+
+Outras opções:
+  --skip-backup           Não cria backup automático das configs existentes
+  --dry-run               Mostra o que seria feito sem alterar arquivos
+  --with-sddm             Ao final, executa sudo snowleopard-install-sddm
+  --with-boot             Ao final, executa sudo snowleopard-install-boot (Plymouth)
+  --with-safe-session     Ao final, registra a sessão "Wayfire Segurança"
+  -h, --help              Mostra esta ajuda
+
+Exemplos:
+  # Instalar tudo via GitHub Releases (binários de 'latest' + ícones/cursores de 'assets-v1'):
+  $0 --repo seu-usuario/projeto-interface
+
+  # Instalar uma versão específica de binários mantendo os assets de 'assets-v1':
+  $0 --repo seu-usuario/projeto-interface --release v1.0.0
+
+  # Instalar usando o build local em ./dist (e opcionalmente o pacote local de ícones):
+  ./scripts/build-all.sh
+  $0 --local ./dist
+  $0 --local ./dist --local-assets ./release/${ASSETS_TAR_NAME}
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --local)
+            MODE="local"
+            if [[ $# -ge 2 && "$2" != -* ]]; then
+                LOCAL_PATH="$2"
+                shift 2
+            else
+                LOCAL_PATH="${SCRIPT_DIR}/dist"
+                shift
+            fi
+            ;;
+        --local=*)
+            MODE="local"
+            LOCAL_PATH="${1#*=}"
+            shift
+            ;;
+        --local-assets)
+            LOCAL_ASSETS_PATH="$2"
+            shift 2
+            ;;
+        --local-assets=*)
+            LOCAL_ASSETS_PATH="${1#*=}"
+            shift
+            ;;
+        --skip-assets)
+            SKIP_ASSETS=1
+            shift
+            ;;
+        --repo)
+            GITHUB_REPO="$2"
+            shift 2
+            ;;
+        --release)
+            RELEASE_TAG="$2"
+            shift 2
+            ;;
+        --assets-release)
+            ASSETS_RELEASE_TAG="$2"
+            shift 2
+            ;;
+        --configs-only)
+            MODE="configs-only"
+            shift
+            ;;
+        --skip-backup)
+            SKIP_BACKUP=1
+            shift
+            ;;
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        --with-sddm)
+            WITH_SDDM=1
+            shift
+            ;;
+        --with-boot)
+            WITH_BOOT=1
+            shift
+            ;;
+        --with-safe-session)
+            WITH_SAFE_SESSION=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            err "Opção desconhecida: $1"
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+
+if [[ "$EUID" -eq 0 ]]; then
+    err "Execute este instalador como usuário normal (não use sudo)."
+    exit 1
+fi
+
+run_cmd() {
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "  [dry-run] $*"
+    else
+        "$@"
+    fi
+}
+
+is_repo_configured() {
+    [[ -n "$GITHUB_REPO" && "$GITHUB_REPO" != "SEU_USUARIO/projeto-interface" ]]
+}
+
+# ------------------------------------------------------------------------------
+# Preparação dos artefatos binários (GitHub Releases OU diretório/tarball local)
+# ------------------------------------------------------------------------------
+TMP_DIR="$(mktemp -d)"
+cleanup() {
+    rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
+
+STAGED_BINARIES_DIR=""
+
+prepare_from_github_release() {
+    if ! is_repo_configured; then
+        err "O repositório GitHub (GITHUB_REPO) ainda está com o valor placeholder."
+        echo ""
+        echo "Como prosseguir:"
+        echo "  1) Se você já publicou os binários na aba Releases do GitHub:"
+        echo "     Edite GITHUB_REPO no topo de ./install.sh ou execute:"
+        echo "       $0 --repo SEU_USUARIO/SEU_REPO"
+        echo ""
+        echo "  2) Se você compilou os binários localmente:"
+        echo "     Execute:"
+        echo "       $0 --local ./dist"
+        echo "     (ou aponte para a pasta onde você salvou o build local)"
+        exit 1
+    fi
+
+    local base_url
+    if [[ "$RELEASE_TAG" == "latest" ]]; then
+        base_url="https://github.com/${GITHUB_REPO}/releases/latest/download"
+    else
+        base_url="https://github.com/${GITHUB_REPO}/releases/download/${RELEASE_TAG}"
+    fi
+
+    local tarball_url="${base_url}/${ASSET_NAME}"
+    local sums_url="${base_url}/SHA256SUMS.txt"
+
+    log "Baixando binários pré-compilados de GitHub Releases (${GITHUB_REPO} @ ${RELEASE_TAG})..."
+    echo "  URL: ${tarball_url}"
+
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "  [dry-run] curl -fL '${tarball_url}' -o '${TMP_DIR}/${ASSET_NAME}'"
+        echo "  [dry-run] tar -xzf '${TMP_DIR}/${ASSET_NAME}' -C '${TMP_DIR}/prebuilt'"
+        STAGED_BINARIES_DIR="${TMP_DIR}/prebuilt"
+        return 0
+    fi
+
+    if ! command -v curl >/dev/null 2>&1; then
+        err "curl não encontrado. Instale com: sudo pacman -S curl"
+        exit 1
+    fi
+
+    curl -fL --progress-bar "$tarball_url" -o "${TMP_DIR}/${ASSET_NAME}"
+
+    if curl -fsSL "$sums_url" -o "${TMP_DIR}/SHA256SUMS.txt" 2>/dev/null; then
+        log "Verificando integridade dos binários (SHA256SUMS.txt)..."
+        (
+            cd "$TMP_DIR"
+            grep " ${ASSET_NAME}\$" SHA256SUMS.txt | sha256sum -c -
+        )
+    else
+        warn "SHA256SUMS.txt não encontrado no release; pulando verificação de checksum."
+    fi
+
+    mkdir -p "${TMP_DIR}/prebuilt"
+    tar -xzf "${TMP_DIR}/${ASSET_NAME}" -C "${TMP_DIR}/prebuilt"
+    STAGED_BINARIES_DIR="${TMP_DIR}/prebuilt"
+}
+
+prepare_from_local() {
+    if [[ -z "$LOCAL_PATH" ]]; then
+        LOCAL_PATH="${SCRIPT_DIR}/dist"
+    fi
+
+    if [[ -f "$LOCAL_PATH" ]]; then
+        log "Usando tarball local: ${LOCAL_PATH}"
+        if [[ "$DRY_RUN" -eq 1 ]]; then
+            echo "  [dry-run] tar -xzf '${LOCAL_PATH}' -C '${TMP_DIR}/prebuilt'"
+            STAGED_BINARIES_DIR="${TMP_DIR}/prebuilt"
+            return 0
+        fi
+        mkdir -p "${TMP_DIR}/prebuilt"
+        tar -xzf "$LOCAL_PATH" -C "${TMP_DIR}/prebuilt"
+        STAGED_BINARIES_DIR="${TMP_DIR}/prebuilt"
+    elif [[ -d "$LOCAL_PATH" ]]; then
+        log "Usando diretório de build local: ${LOCAL_PATH}"
+        STAGED_BINARIES_DIR="$(cd "$LOCAL_PATH" && pwd)"
+    else
+        err "Caminho local não encontrado: ${LOCAL_PATH}"
+        echo "Compile primeiro com: ./scripts/build-all.sh" >&2
+        exit 1
+    fi
+}
+
+validate_staged_binaries() {
+    [[ "$DRY_RUN" -eq 1 ]] && return 0
+
+    local required=(
+        "bin/snowleopard-dock"
+        "bin/snowleopard-downloads-fan"
+        "bin/snowleopard-launchpad"
+        "bin/snowleopard-mission-control"
+        "bin/snowleopard-settings"
+        "bin/snowleopard-spotlight"
+        "bin/snowleopard-wallpaper"
+        "bin/wf-menubar"
+        "bin/wf-ws"
+        "bin/wf-click"
+        "lib/waybar-tooltip-guard.so"
+        "lib/wayfire/libdecoration.so"
+        "lib/wayfire/libanimate.so"
+        "lib/wayfire/libscale.so"
+        "lib/wayfire/libsimple-tile.so"
+    )
+
+    local missing=0
+    for f in "${required[@]}"; do
+        if [[ ! -f "${STAGED_BINARIES_DIR}/${f}" ]]; then
+            warn "Artefato ausente: ${STAGED_BINARIES_DIR}/${f}"
+            missing=1
+        fi
+    done
+
+    if [[ "$missing" -ne 0 ]]; then
+        err "Alguns binários/plugins obrigatórios não foram encontrados em ${STAGED_BINARIES_DIR}."
+        echo "Dica: execute ./scripts/build-all.sh para gerar todos os artefatos." >&2
+        exit 1
+    fi
+
+    if [[ -f "${STAGED_BINARIES_DIR}/BUILD_INFO.txt" ]] && command -v pkg-config >/dev/null 2>&1; then
+        local built_wf sys_wf
+        built_wf="$(grep '^wayfire_version=' "${STAGED_BINARIES_DIR}/BUILD_INFO.txt" | cut -d= -f2 || true)"
+        sys_wf="$(pkg-config --modversion wayfire 2>/dev/null || true)"
+        if [[ -n "$built_wf" && -n "$sys_wf" && "$built_wf" != "$sys_wf" ]]; then
+            warn "Os plugins Wayfire foram compilados para Wayfire ${built_wf}, mas o sistema possui ${sys_wf}."
+            warn "Se o Wayfire falhar ao carregar plugins, recompile localmente: ./scripts/build-all.sh --only wayfire-plugins"
+        fi
+    fi
+}
+
+# ------------------------------------------------------------------------------
+# Ícones (WhiteSur) e Cursores (macOS) — Tag dedicada (assets-v1) ou local
+# ------------------------------------------------------------------------------
+install_icons_and_cursors() {
+    if [[ "$SKIP_ASSETS" -eq 1 ]]; then
+        log "Pulando instalação de ícones e cursores (--skip-assets)."
+        return 0
+    fi
+
+    local dst_icons="${HOME}/.local/share/icons"
+    run_cmd mkdir -p "$dst_icons"
+
+    # 1. Caminho local explícito (--local-assets)
+    local resolved_local="$LOCAL_ASSETS_PATH"
+
+    # 2. Em modo --local sem --local-assets, detecta tarball local em ./release/ se existir
+    if [[ -z "$resolved_local" && "$MODE" == "local" ]]; then
+        if [[ -f "${SCRIPT_DIR}/release/${ASSETS_TAR_NAME}" ]]; then
+            resolved_local="${SCRIPT_DIR}/release/${ASSETS_TAR_NAME}"
+        elif [[ -d "$LOCAL_PATH" && -f "${LOCAL_PATH}/${ASSETS_TAR_NAME}" ]]; then
+            resolved_local="${LOCAL_PATH}/${ASSETS_TAR_NAME}"
+        fi
+    fi
+
+    if [[ -n "$resolved_local" ]]; then
+        if [[ -f "$resolved_local" ]]; then
+            log "Instalando ícones WhiteSur e cursores macOS a partir do arquivo local: ${resolved_local}"
+            run_cmd tar -xJf "$resolved_local" -C "$dst_icons"
+            ok "Ícones e cursores instalados em ${dst_icons}."
+            return 0
+        elif [[ -d "$resolved_local" ]]; then
+            log "Instalando ícones WhiteSur e cursores macOS a partir da pasta local: ${resolved_local}"
+            local copied=0
+            for theme in macOS macOS-White WhiteSur WhiteSur-dark WhiteSur-light; do
+                if [[ -d "${resolved_local}/${theme}" ]]; then
+                    run_cmd cp -a "${resolved_local}/${theme}" "${dst_icons}/"
+                    copied=1
+                fi
+            done
+            if [[ "$copied" -eq 0 ]]; then
+                warn "Nenhum tema (macOS / WhiteSur) encontrado em ${resolved_local}."
+            else
+                ok "Ícones e cursores instalados em ${dst_icons}."
+            fi
+            return 0
+        else
+            err "Caminho de --local-assets não encontrado: ${resolved_local}"
+            exit 1
+        fi
+    fi
+
+    # 3. Se não temos GITHUB_REPO configurado (ex.: modo --local ou --configs-only antes de publicar)
+    if ! is_repo_configured; then
+        if [[ -d "${dst_icons}/macOS" && -d "${dst_icons}/WhiteSur" ]]; then
+            ok "Ícones WhiteSur e cursores macOS já presentes em ${dst_icons}."
+        else
+            warn "Ícones/cursores macOS não instalados (GITHUB_REPO ainda placeholder e nenhum --local-assets fornecido)."
+            warn "Gere com ./scripts/package-release.sh --assets-only ou passe --local-assets / --repo."
+        fi
+        return 0
+    fi
+
+    # 4. Baixa da tag dedicada de assets no GitHub Releases (padrão: assets-v1)
+    local assets_base_url="https://github.com/${GITHUB_REPO}/releases/download/${ASSETS_RELEASE_TAG}"
+    local assets_url="${assets_base_url}/${ASSETS_TAR_NAME}"
+    local assets_sums_url="${assets_base_url}/SHA256SUMS-assets.txt"
+
+    log "Baixando ícones WhiteSur e cursores macOS (${GITHUB_REPO} @ ${ASSETS_RELEASE_TAG})..."
+    echo "  URL: ${assets_url}"
+
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "  [dry-run] curl -fL '${assets_url}' -o '${TMP_DIR}/${ASSETS_TAR_NAME}'"
+        echo "  [dry-run] tar -xJf '${TMP_DIR}/${ASSETS_TAR_NAME}' -C '${dst_icons}'"
+        ok "Ícones e cursores (simulação)."
+        return 0
+    fi
+
+    if ! command -v curl >/dev/null 2>&1; then
+        err "curl não encontrado. Instale com: sudo pacman -S curl"
+        exit 1
+    fi
+
+    curl -fL --progress-bar "$assets_url" -o "${TMP_DIR}/${ASSETS_TAR_NAME}"
+
+    if curl -fsSL "$assets_sums_url" -o "${TMP_DIR}/SHA256SUMS-assets.txt" 2>/dev/null; then
+        log "Verificando integridade dos ícones/cursores (SHA256SUMS-assets.txt)..."
+        (
+            cd "$TMP_DIR"
+            grep " ${ASSETS_TAR_NAME}\$" SHA256SUMS-assets.txt | sha256sum -c -
+        )
+    else
+        warn "SHA256SUMS-assets.txt não encontrado em ${ASSETS_RELEASE_TAG}; pulando verificação de checksum."
+    fi
+
+    tar -xJf "${TMP_DIR}/${ASSETS_TAR_NAME}" -C "$dst_icons"
+    ok "Ícones WhiteSur e cursores macOS instalados em ${dst_icons}."
+}
+
+# ------------------------------------------------------------------------------
+# Backup das configurações atuais
+# ------------------------------------------------------------------------------
+backup_existing() {
+    [[ "$SKIP_BACKUP" -eq 1 ]] && return 0
+
+    local backup_dir="${HOME}/.backup-snowleopard-$(date +%Y%m%d-%H%M%S)"
+    local targets=(
+        "${HOME}/.config/wayfire.ini"
+        "${HOME}/.config/wayfire-safe.ini"
+        "${HOME}/.config/waybar"
+        "${HOME}/.config/snowleopard"
+        "${HOME}/.config/hypr"
+        "${HOME}/.config/kitty"
+        "${HOME}/.config/wofi"
+        "${HOME}/.config/gtk-3.0"
+        "${HOME}/.config/gtk-4.0"
+        "${HOME}/.config/qt5ct"
+        "${HOME}/.config/qt6ct"
+        "${HOME}/.config/environment.d/wayfire-snowleopard.conf"
+        "${HOME}/.config/environment.d/snowleopard-cursor.conf"
+    )
+
+    local any_exists=0
+    for t in "${targets[@]}"; do
+        if [[ -e "$t" ]]; then
+            any_exists=1
+            break
+        fi
+    done
+
+    if [[ "$any_exists" -eq 0 ]]; then
+        return 0
+    fi
+
+    log "Fazendo backup das configurações existentes em ${backup_dir}..."
+    run_cmd mkdir -p "$backup_dir"
+    for t in "${targets[@]}"; do
+        if [[ -e "$t" ]]; then
+            local rel="${t#"${HOME}/"}"
+            run_cmd mkdir -p "${backup_dir}/$(dirname "$rel")"
+            run_cmd cp -a "$t" "${backup_dir}/${rel}"
+        fi
+    done
+    ok "Backup concluído."
+}
+
+# ------------------------------------------------------------------------------
+# Substituição de placeholders (__HOME__, __UID__, __DISPLAY_NAME__, __INITIAL__)
+# ------------------------------------------------------------------------------
+expand_placeholders() {
+    local display_name initial uid_val
+    display_name="$(getent passwd "$USER" | cut -d: -f5 | cut -d, -f1 || true)"
+    if [[ -z "$display_name" ]]; then
+        display_name="$USER"
+    fi
+    initial="$(printf '%s' "$display_name" | cut -c1 | tr '[:lower:]' '[:upper:]')"
+    uid_val="$(id -u)"
+
+    local files=(
+        "${HOME}/.config/environment.d/wayfire-snowleopard.conf"
+        "${HOME}/.config/wayfire.ini"
+        "${HOME}/.config/waybar/config.jsonc"
+        "${HOME}/.config/hypr/dock.json"
+        "${HOME}/.config/hypr/hyprlock.conf"
+        "${HOME}/.config/snowleopard/settings.json"
+        "${HOME}/.local/share/wayfire-safe.desktop"
+        "${HOME}/.local/share/applications/snowleopard-settings.desktop"
+        "${HOME}/.local/share/snowleopard-sddm/theme.conf"
+    )
+
+    log "Ajustando caminhos para HOME=${HOME}, UID=${uid_val}, Usuário=${display_name}..."
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "  [dry-run] expand __HOME__, __UID__, __DISPLAY_NAME__, __INITIAL__ nos arquivos instalados"
+        return 0
+    fi
+
+    python3 - "$HOME" "$uid_val" "$display_name" "$initial" "${files[@]}" <<'PYEOF'
+import sys
+from pathlib import Path
+
+home, uid_val, display_name, initial = sys.argv[1:5]
+for fpath in sys.argv[5:]:
+    p = Path(fpath)
+    if not p.is_file():
+        continue
+    txt = p.read_text(encoding="utf-8")
+    new_txt = (
+        txt.replace("__HOME__", home)
+           .replace("__UID__", uid_val)
+           .replace("__DISPLAY_NAME__", display_name)
+           .replace("__INITIAL__", initial)
+    )
+    if new_txt != txt:
+        p.write_text(new_txt, encoding="utf-8")
+PYEOF
+    ok "Caminhos personalizados aplicados."
+}
+
+# ------------------------------------------------------------------------------
+# Execução principal
+# ------------------------------------------------------------------------------
+if [[ "$MODE" == "release" ]]; then
+    prepare_from_github_release
+    validate_staged_binaries
+elif [[ "$MODE" == "local" ]]; then
+    prepare_from_local
+    validate_staged_binaries
+fi
+
+backup_existing
+
+log "Instalando configurações em ~/.config/..."
+run_cmd mkdir -p "${HOME}/.config"
+run_cmd cp -a "${SCRIPT_DIR}/.config/." "${HOME}/.config/"
+ok "Configurações copiadas para ~/.config/"
+
+log "Instalando scripts, ícones, .desktop e temas SDDM/Plymouth em ~/.local/ e ~/.icons/..."
+run_cmd mkdir -p "${HOME}/.local/bin" "${HOME}/.local/lib/wayfire" "${HOME}/.local/share" "${HOME}/.icons/default"
+run_cmd cp -a "${SCRIPT_DIR}/local/bin/." "${HOME}/.local/bin/"
+run_cmd cp -a "${SCRIPT_DIR}/local/share/." "${HOME}/.local/share/"
+run_cmd cp -a "${SCRIPT_DIR}/local/icons/default/index.theme" "${HOME}/.icons/default/index.theme"
+ok "Scripts e ativos copiados."
+
+if [[ "$MODE" != "configs-only" ]]; then
+    log "Instalando binários compilados e plugins do Wayfire..."
+    run_cmd cp -a "${STAGED_BINARIES_DIR}/bin/." "${HOME}/.local/bin/"
+    run_cmd cp -a "${STAGED_BINARIES_DIR}/lib/waybar-tooltip-guard.so" "${HOME}/.local/lib/"
+    run_cmd cp -a "${STAGED_BINARIES_DIR}/lib/wayfire/." "${HOME}/.local/lib/wayfire/"
+    ok "Binários e plugins instalados em ~/.local/bin e ~/.local/lib/wayfire."
+fi
+
+install_icons_and_cursors
+
+# Permissões de execução
+log "Ajustando permissões de execução..."
+if [[ "$DRY_RUN" -eq 1 ]]; then
+    echo "  [dry-run] chmod +x ~/.local/bin/* ~/.config/hypr/scripts/*.py ~/.config/waybar/scripts/*.py"
+else
+    chmod +x "${HOME}/.local/bin/"* 2>/dev/null || true
+    chmod +x "${HOME}/.config/hypr/scripts/"*.py 2>/dev/null || true
+    chmod +x "${HOME}/.config/waybar/scripts/"*.py 2>/dev/null || true
+fi
+
+expand_placeholders
+
+if [[ "$DRY_RUN" -eq 0 ]]; then
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "${HOME}/.local/share/applications" 2>/dev/null || true
+    fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        for d in WhiteSur WhiteSur-dark WhiteSur-light; do
+            if [[ -d "${HOME}/.local/share/icons/${d}" ]]; then
+                gtk-update-icon-cache -f -t "${HOME}/.local/share/icons/${d}" 2>/dev/null || true
+            fi
+        done
+    fi
+fi
+
+if [[ "$WITH_SAFE_SESSION" -eq 1 ]]; then
+    log "Instalando sessão Wayfire Segurança..."
+    run_cmd "${HOME}/.local/bin/snowleopard-install-safe-session"
+fi
+
+if [[ "$WITH_SDDM" -eq 1 ]]; then
+    log "Instalando tema SDDM Snow Leopard (requer sudo)..."
+    run_cmd sudo "${HOME}/.local/bin/snowleopard-install-sddm"
+fi
+
+if [[ "$WITH_BOOT" -eq 1 ]]; then
+    log "Instalando tema de boot Plymouth (requer sudo)..."
+    run_cmd sudo "${HOME}/.local/bin/snowleopard-install-boot"
+fi
+
+echo ""
+log "Instalação concluída!"
+echo "  • Certifique-se de que ~/.local/bin está no seu PATH."
+echo "  • Ajuste os nomes/resoluções dos seus monitores em ~/.config/wayfire.ini ([output:...])."
+echo "  • Opcionais (requerem sudo):"
+echo "      sudo ~/.local/bin/snowleopard-install-sddm"
+echo "      sudo ~/.local/bin/snowleopard-install-boot"
+echo "      ~/.local/bin/snowleopard-install-safe-session"

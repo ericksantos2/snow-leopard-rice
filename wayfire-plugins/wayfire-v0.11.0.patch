@@ -1,0 +1,1849 @@
+diff --git a/plugins/animate/animate.cpp b/plugins/animate/animate.cpp
+index d058206..0a5bcee 100644
+--- a/plugins/animate/animate.cpp
++++ b/plugins/animate/animate.cpp
+@@ -11,6 +11,7 @@
+ #include "system_fade.hpp"
+ #include "basic_animations.hpp"
+ #include "squeezimize.hpp"
++#include "genie.hpp"
+ #include "zap.hpp"
+ #include "spin.hpp"
+ #include "fire/fire.hpp"
+@@ -194,7 +195,6 @@ class wayfire_animation : public wf::plugin_interface_t, private wf::per_output_
+     wf::option_wrapper_t<wf::animation_description_t> squeezimize_duration{"animate/squeezimize_duration"};
+     wf::option_wrapper_t<wf::animation_description_t> zap_duration{"animate/zap_duration"};
+     wf::option_wrapper_t<wf::animation_description_t> spin_duration{"animate/spin_duration"};
+-
+     wf::option_wrapper_t<wf::animation_description_t> startup_duration{"animate/startup_duration"};
+ 
+     wf::view_matcher_t animation_enabled_for{"animate/enabled_for"};
+@@ -233,6 +233,9 @@ class wayfire_animation : public wf::plugin_interface_t, private wf::per_output_
+             register_effect<FireAnimation>("fire", default_duration);
+             register_effect<wf::spin::spin_animation>("spin", spin_duration);
+             register_effect<wf::squeezimize::squeezimize_animation>("squeezimize", squeezimize_duration);
++            auto genie_opt = wf::create_option<wf::animation_description_t>(
++                wf::animation_description_t{480, wf::animation::smoothing::circle, "circle"});
++            register_effect<wf::genie::genie_animation>("genie", genie_opt);
+         } else
+         {
+             LOGW("Running with Vulkan/Pixman renderers, disabling fire, spin and squeezimize animations!");
+@@ -271,6 +274,7 @@ class wayfire_animation : public wf::plugin_interface_t, private wf::per_output_
+         effects_registry->unregister_effect("zap");
+         effects_registry->unregister_effect("spin");
+         effects_registry->unregister_effect("squeezimize");
++        effects_registry->unregister_effect("genie");
+     }
+ 
+     void cleanup_views_on_output(wf::output_t *output)
+@@ -457,9 +461,18 @@ class wayfire_animation : public wf::plugin_interface_t, private wf::per_output_
+         [=] (wf::view_minimize_request_signal *ev)
+     {
+         auto animation = get_animation_for_view("minimize", minimize_animation, ev->view);
++        wf::animation_description_t dur = animation.duration;
++        if ((std::string)minimize_animation == "genie")
++        {
++            dur = wf::animation_description_t{
++                ev->state ? 480 : 330,
++                wf::animation::smoothing::circle,
++                "circle"
++            };
++        }
+         set_animation(ev->view, minimize_animation,
+             ev->state ? wf::animate::ANIMATION_TYPE_MINIMIZE : wf::animate::ANIMATION_TYPE_RESTORE,
+-            animation.duration);
++            dur);
+         // ev->carried_out should remain false, so that core also does the automatic minimize/restore and
+         // refocus
+     };
+diff --git a/plugins/animate/basic_animations.hpp b/plugins/animate/basic_animations.hpp
+index 56f6361..9978231 100644
+--- a/plugins/animate/basic_animations.hpp
++++ b/plugins/animate/basic_animations.hpp
+@@ -1,5 +1,6 @@
+ #include "animate.hpp"
+ #include "wayfire/toplevel-view.hpp"
++#include <cstdio>
+ #include <memory>
+ #include <wayfire/plugin.hpp>
+ #include <wayfire/opengl.hpp>
+@@ -93,7 +94,30 @@ class zoom_animation : public fade_animation::animation_base_t
+         {
+             auto toplevel = wf::toplevel_cast(view);
+             wf::dassert(toplevel != nullptr, "We cannot minimize non-toplevel views!");
+-            auto hint = toplevel->get_minimize_hint();
++            wf::geometry_t hint{0, 0, 0, 0};
++            if (auto tgt = view->get_property<std::string>("minimize-target"))
++            {
++                int tx = 0, ty = 0, tw = 0, th = 0;
++                if (sscanf(tgt->c_str(), "%d,%d,%d,%d", &tx, &ty, &tw, &th) == 4 && tw > 0 && th > 0)
++                {
++                    hint = {tx, ty, tw, th};
++                }
++            }
++            if ((hint.width <= 0) || (hint.height <= 0))
++            {
++                hint = wf::from_integer_box(toplevel->get_minimize_hint());
++            }
++            if ((hint.width <= 0) || (hint.height <= 0))
++            {
++                if (auto output = view->get_output())
++                {
++                    auto og = output->get_relative_geometry();
++                    hint.x      = og.width / 2 - 48;
++                    hint.y      = og.height - 52;
++                    hint.width  = 96;
++                    hint.height = 46;
++                }
++            }
+             if ((hint.width > 0) && (hint.height > 0))
+             {
+                 int hint_cx = hint.x + hint.width / 2;
+@@ -110,7 +134,7 @@ class zoom_animation : public fade_animation::animation_base_t
+                 {
+                     double scale_x = 1.0 * hint.width / bbox.width;
+                     double scale_y = 1.0 * hint.height / bbox.height;
+-                    progression.zoom.set(std::min(scale_x, scale_y), 1);
++                    progression.zoom.set(std::clamp(std::min(scale_x, scale_y), 0.10, 0.28), 1);
+                 }
+             }
+         }
+diff --git a/plugins/animate/squeezimize.hpp b/plugins/animate/squeezimize.hpp
+index 02739ab..866d2b3 100644
+--- a/plugins/animate/squeezimize.hpp
++++ b/plugins/animate/squeezimize.hpp
+@@ -420,10 +420,17 @@ class squeezimize_animation : public animate::animation_base_t
+         auto bbox     = view->get_transformed_node()->get_children_bounding_box();
+         auto toplevel = wf::toplevel_cast(view);
+         wf::dassert(toplevel != nullptr, "We cannot minimize non-toplevel views!");
+-        auto hint = toplevel->get_minimize_hint();
++        auto hint = wf::from_integer_box(toplevel->get_minimize_hint());
++        if (auto tgt = view->get_property<std::string>("minimize-target"))
++        {
++            int tx = 0, ty = 0, tw = 0, th = 0;
++            if (sscanf(tgt->c_str(), "%d,%d,%d,%d", &tx, &ty, &tw, &th) == 4 && tw > 0 && th > 0)
++            {
++                hint = {tx, ty, tw, th};
++            }
++        }
+         auto tmgr = view->get_transformed_node();
+-        auto node = std::make_shared<wf::squeezimize::squeezimize_transformer>(view, dur,
+-            wf::from_integer_box(hint), bbox);
++        auto node = std::make_shared<wf::squeezimize::squeezimize_transformer>(view, dur, hint, bbox);
+         tmgr->add_transformer(node, wf::TRANSFORMER_HIGHLEVEL + 1, squeezimize_transformer_name);
+         node->init_animation(type & WF_ANIMATE_HIDING_ANIMATION);
+     }
+diff --git a/plugins/decor/deco-button.cpp b/plugins/decor/deco-button.cpp
+index 1264ff6..0588f28 100644
+--- a/plugins/decor/deco-button.cpp
++++ b/plugins/decor/deco-button.cpp
+@@ -11,6 +11,8 @@ namespace wf
+ {
+ namespace decor
+ {
++inline namespace sl_v4
++{
+ button_t::button_t(const decoration_theme_t& t, std::function<void()> damage) :
+     theme(t), damage_callback(damage)
+ {}
+@@ -74,15 +76,9 @@ void button_t::render(const scene::render_instruction_t& data, wf::geometry_t ge
+ 
+ void button_t::update_texture()
+ {
+-    /**
+-     * We render at 100% resolution
+-     * When uploading the texture, this gets scaled
+-     * to 70% of the titlebar height. Thus we will have
+-     * a very crisp image
+-     */
+     decoration_theme_t::button_state_t state = {
+-        .width  = 1.0 * theme.get_title_height(),
+-        .height = 1.0 * theme.get_title_height(),
++        .width  = 18.0,
++        .height = 18.0,
+         .border = 1.0,
+         .hover_progress = hover,
+     };
+@@ -103,5 +99,6 @@ void button_t::add_idle_damage()
+ 
+ button_t::~button_t()
+ {}
++} // namespace sl_v4
+ } // namespace decor
+ }
+diff --git a/plugins/decor/deco-button.hpp b/plugins/decor/deco-button.hpp
+index aa0cb8b..967a045 100644
+--- a/plugins/decor/deco-button.hpp
++++ b/plugins/decor/deco-button.hpp
+@@ -15,6 +15,8 @@ namespace wf
+ {
+ namespace decor
+ {
++inline namespace sl_v4
++{
+ class decoration_theme_t;
+ 
+ enum button_type_t
+@@ -98,3 +100,4 @@ class button_t
+ };
+ }
+ }
++}
+diff --git a/plugins/decor/deco-layout.cpp b/plugins/decor/deco-layout.cpp
+index 9e14d11..d8887c2 100644
+--- a/plugins/decor/deco-layout.cpp
++++ b/plugins/decor/deco-layout.cpp
+@@ -10,6 +10,8 @@ namespace wf
+ {
+ namespace decor
+ {
++inline namespace sl_v4
++{
+ /**
+  * Represents an area of the decoration which reacts to input events.
+  */
+@@ -57,63 +59,55 @@ decoration_layout_t::decoration_layout_t(const decoration_theme_t& th,
+ 
+     titlebar_size(th.get_title_height()),
+     border_size(th.get_border_size()),
+-    /**
+-     * This is necessary. Otherwise, we will draw an
+-     * overly huge button. 70% of the titlebar height
+-     * is a decent size. (Equals 21 px by default)
+-     */
+-    button_width(titlebar_size * th.get_button_scale()),
+-    button_height(titlebar_size * th.get_button_scale()),
+-    button_padding_width(th.get_button_padding()),
+-    button_padding_height((titlebar_size - button_height) / 2),
++    button_width(18),
++    button_height(18),
++    button_padding_width(3),
++    button_padding_height((titlebar_size - 18) / 2),
+     theme(th),
+     damage_callback(callback)
+ {}
+ 
+ wf::geometry_t decoration_layout_t::create_buttons(int width, int)
+ {
+-    std::stringstream stream((std::string)button_order);
+     std::vector<button_type_t> buttons;
+-    std::string button_name;
+-    while (stream >> button_name)
++    if (theme.button_flags & BUTTON_MINIMIZE)
+     {
+-        if ((button_name == "minimize") && (theme.button_flags & BUTTON_MINIMIZE))
+-        {
+-            buttons.push_back(BUTTON_MINIMIZE);
+-        }
+-
+-        if ((button_name == "maximize") && (theme.button_flags & BUTTON_TOGGLE_MAXIMIZE))
+-        {
+-            buttons.push_back(BUTTON_TOGGLE_MAXIMIZE);
+-        }
+-
+-        if ((button_name == "close") && (theme.button_flags & BUTTON_CLOSE))
+-        {
+-            buttons.push_back(BUTTON_CLOSE);
+-        }
++        buttons.push_back(BUTTON_MINIMIZE);
++    }
++    if (theme.button_flags & BUTTON_TOGGLE_MAXIMIZE)
++    {
++        buttons.push_back(BUTTON_TOGGLE_MAXIMIZE);
++    }
++    if (theme.button_flags & BUTTON_CLOSE)
++    {
++        buttons.push_back(BUTTON_CLOSE);
+     }
+ 
+-    int per_button = 2 * button_padding_width + button_width;
++    const int gap = 7;
++    const int right_pad = 10;
++    int total_btn_w = buttons.empty() ? 0 :
++        ((int)buttons.size() * button_width + ((int)buttons.size() - 1) * gap);
++    int start_x = std::max(border_size, width - border_size - right_pad - total_btn_w);
++
+     wf::geometry_t button_geometry = {
+-        (double)(width - border_size + button_padding_width), /* 1 more padding initially */
++        (double)start_x,
+         (double)(button_padding_height + border_size),
+         (double)button_width,
+         (double)button_height,
+     };
+ 
+-    for (auto type : wf::reverse(buttons))
++    for (auto type : buttons)
+     {
+-        button_geometry.x -= per_button;
+         this->layout_areas.push_back(std::make_unique<decoration_area_t>(
+             button_geometry, damage_callback, theme));
+         this->layout_areas.back()->as_button().set_button_type(type);
++        button_geometry.x += (button_width + gap);
+     }
+ 
+-    int total_width = -button_padding_width + buttons.size() * per_button;
+-
++    int exp_x = std::max(border_size, start_x - 4);
+     return {
+-        button_geometry.x, (double)border_size,
+-        (double)total_width, (double)titlebar_size
++        (double)exp_x, (double)border_size,
++        (double)std::max(0, width - border_size - exp_x), (double)titlebar_size
+     };
+ }
+ 
+@@ -125,21 +119,33 @@ void decoration_layout_t::resize(int width, int height)
+     {
+         auto button_geometry_expanded = create_buttons(width, height);
+ 
+-        /* Padding around the button, allows move */
++        /* Symmetric side padding so title centers across full window without overlapping right buttons */
++        double side_pad = std::max((double)border_size, (double)width - button_geometry_expanded.x + 4.0);
++        double title_w  = std::max(1.0, (double)width - 2.0 * side_pad);
++
++        /* Left draggable padding area */
++        wf::geometry_t left_move_geometry = {
++            (double)border_size,
++            (double)border_size,
++            std::max(0.0, side_pad - (double)border_size),
++            (double)titlebar_size,
++        };
+         this->layout_areas.push_back(std::make_unique<decoration_area_t>(
+-            DECORATION_AREA_MOVE, button_geometry_expanded));
++            DECORATION_AREA_MOVE, left_move_geometry));
+ 
+-        /* Titlebar dragging area (for move) */
++        /* Centered title area (also draggable) */
+         wf::geometry_t title_geometry = {
++            side_pad,
+             (double)border_size,
+-            (double)border_size,
+-            /* Up to the button, but subtract the padding to the left of the
+-             * title and the padding between title and button */
+-            button_geometry_expanded.x - border_size,
++            title_w,
+             (double)titlebar_size,
+         };
+         this->layout_areas.push_back(std::make_unique<decoration_area_t>(
+             DECORATION_AREA_TITLE, title_geometry));
++
++        /* Padding around the buttons on the right, allows move */
++        this->layout_areas.push_back(std::make_unique<decoration_area_t>(
++            DECORATION_AREA_MOVE, button_geometry_expanded));
+     }
+ 
+     /* Resizing edges - left */
+@@ -403,3 +409,4 @@ void decoration_layout_t::handle_focus_lost()
+ }
+ }
+ }
++}
+diff --git a/plugins/decor/deco-layout.hpp b/plugins/decor/deco-layout.hpp
+index 4989dce..676b74a 100644
+--- a/plugins/decor/deco-layout.hpp
++++ b/plugins/decor/deco-layout.hpp
+@@ -9,6 +9,8 @@ namespace wf
+ {
+ namespace decor
+ {
++inline namespace sl_v4
++{
+ static constexpr uint32_t DECORATION_AREA_RENDERABLE_BIT = (1 << 16);
+ static constexpr uint32_t DECORATION_AREA_RESIZE_BIT     = (1 << 17);
+ static constexpr uint32_t DECORATION_AREA_MOVE_BIT = (1 << 18);
+@@ -183,3 +185,4 @@ class decoration_layout_t
+ };
+ }
+ }
++}
+diff --git a/plugins/decor/deco-subsurface.cpp b/plugins/decor/deco-subsurface.cpp
+index 459c52f..0782b23 100644
+--- a/plugins/decor/deco-subsurface.cpp
++++ b/plugins/decor/deco-subsurface.cpp
+@@ -27,6 +27,222 @@
+ 
+ #include <cairo.h>
+ 
++static const char *sl_rounded_vert_source =
++    R"(
++#version 100
++
++attribute highp vec2 position;
++attribute highp vec2 uv_in;
++
++uniform mat4 matrix;
++
++varying highp vec2 uv;
++
++void main() {
++    uv = uv_in;
++    gl_Position = matrix * vec4(position, 0.0, 1.0);
++}
++)";
++
++static const char *sl_rounded_frag_source =
++    R"(
++#version 100
++@builtin_ext@
++@builtin@
++
++precision highp float;
++
++varying highp vec2 uv;
++uniform highp vec2 size;
++uniform highp vec4 win_rect;
++uniform highp float radius;
++uniform highp float active_border;
++uniform highp float border_top;
++uniform highp float draw_border;
++
++void main()
++{
++    highp vec4 col = get_pixel(uv);
++    if (radius <= 0.5)
++    {
++        gl_FragColor = col;
++        return;
++    }
++
++    highp vec2 p = vec2(uv.x * size.x, (1.0 - uv.y) * size.y);
++    highp vec2 local_p = p - win_rect.xy;
++    highp vec2 win_sz = win_rect.zw;
++    if (local_p.x < 0.0 || local_p.y < 0.0 || local_p.x > win_sz.x || local_p.y > win_sz.y)
++    {
++        gl_FragColor = col;
++        return;
++    }
++
++    highp float r = min(radius, min(win_sz.x, win_sz.y) * 0.5);
++    highp vec2 half_sz = win_sz * 0.5;
++    highp vec2 q = abs(local_p - half_sz) - (half_sz - vec2(r));
++    highp float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
++
++    highp float outer_alpha = 1.0 - smoothstep(-0.65, 0.45, dist);
++    if (outer_alpha <= 0.001)
++    {
++        gl_FragColor = vec4(0.0);
++        return;
++    }
++
++    if (draw_border > 0.5 && local_p.y >= border_top)
++    {
++        highp float border_band = smoothstep(-1.45, -0.45, dist);
++        highp vec4 bcol = (active_border > 0.5)
++            ? vec4(0.42, 0.43, 0.47, 0.85)
++            : vec4(0.55, 0.56, 0.60, 0.65);
++        bcol.rgb *= bcol.a;
++        col = mix(col, bcol, border_band);
++    }
++
++    gl_FragColor = col * outer_alpha;
++}
++)";
++
++namespace wf
++{
++inline namespace sl_v4
++{
++class rounded_corners_transformer_t : public wf::scene::view_2d_transformer_t
++{
++  public:
++    std::weak_ptr<wf::toplevel_view_interface_t> tview;
++    OpenGL::program_t program;
++    bool is_csd = false;
++
++    class render_instance_t : public wf::scene::transformer_render_instance_t<rounded_corners_transformer_t>
++    {
++      public:
++        using transformer_render_instance_t::transformer_render_instance_t;
++
++        void schedule_instructions(
++            std::vector<wf::scene::render_instruction_t>& instructions,
++            const wf::render_target_t& target, wf::regionf_t& damage) override
++        {
++            auto our_damage = damage & self->get_bounding_box();
++            if (!our_damage.empty())
++            {
++                instructions.push_back(wf::scene::render_instruction_t{
++                    .instance = this,
++                    .target   = target,
++                    .damage   = std::move(our_damage),
++                });
++            }
++        }
++
++        void render(const wf::scene::render_instruction_t& data) override
++        {
++            auto src_box = self->get_children_bounding_box();
++            if (src_box.width <= 2 || src_box.height <= 2)
++            {
++                return;
++            }
++
++            auto tex = this->get_texture(data.target.scale);
++            if (!tex)
++            {
++                return;
++            }
++
++            const float x = (float)src_box.x;
++            const float y = (float)src_box.y;
++            const float w = (float)src_box.width;
++            const float h = (float)src_box.height;
++
++            const float vertex_data_pos[] = {
++                x,     y + h,
++                x + w, y + h,
++                x + w, y,
++                x,     y,
++            };
++
++            static const float vertex_data_uv[] = {
++                0.0f, 0.0f,
++                1.0f, 0.0f,
++                1.0f, 1.0f,
++                0.0f, 1.0f,
++            };
++
++            wf::geometry_t win_box = src_box;
++            bool fullscreen = false;
++            bool active = true;
++            if (auto v = self->tview.lock())
++            {
++                fullscreen = v->toplevel()->current().fullscreen;
++                active = v->activated;
++                auto geo = v->get_geometry();
++                if (geo.width > 2 && geo.height > 2)
++                {
++                    win_box = geo;
++                }
++            }
++            const float rad = fullscreen ? 0.0f : 11.0f;
++            const glm::vec4 win_rect(
++                (float)(win_box.x - src_box.x),
++                (float)(win_box.y - src_box.y),
++                (float)win_box.width,
++                (float)win_box.height);
++
++            auto src_tex = wf::gles_texture_t{tex};
++            data.pass->custom_gles_subpass(data.target, [&]
++            {
++                GL_CALL(glEnable(GL_BLEND));
++                GL_CALL(glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA));
++                self->program.use(src_tex.type);
++                self->program.uniformMatrix4f("matrix",
++                    wf::gles::render_target_orthographic_projection(data.target));
++                self->program.attrib_pointer("position", 2, 0, vertex_data_pos);
++                self->program.attrib_pointer("uv_in", 2, 0, vertex_data_uv);
++                self->program.uniform2f("size", w, h);
++                self->program.uniform4f("win_rect", win_rect);
++                self->program.uniform1f("radius", rad);
++                self->program.uniform1f("active_border", active ? 1.0f : 0.0f);
++                self->program.uniform1f("border_top", self->is_csd ? 0.0f : 28.0f);
++                self->program.uniform1f("draw_border", self->is_csd ? 0.0f : 1.0f);
++                self->program.set_active_texture(src_tex);
++                wf::gles::for_each_scissor_rect(data.target, data.damage, [&]
++                {
++                    GL_CALL(glDrawArrays(GL_TRIANGLE_FAN, 0, 4));
++                });
++                self->program.deactivate();
++            });
++        }
++    };
++
++    rounded_corners_transformer_t(wayfire_toplevel_view view, bool csd = false)
++        : wf::scene::view_2d_transformer_t(view), is_csd(csd)
++    {
++        this->tview = view->weak_from_this();
++        wf::gles::run_in_context([&]
++        {
++            program.compile(sl_rounded_vert_source, sl_rounded_frag_source);
++        });
++    }
++
++    ~rounded_corners_transformer_t() override
++    {
++        wf::gles::run_in_context_if_gles([&]
++        {
++            program.free_resources();
++        });
++    }
++
++    void gen_render_instances(std::vector<wf::scene::render_instance_uptr>& instances,
++        wf::scene::damage_callback push_damage, wf::output_t *shown_on) override
++    {
++        auto uptr = std::make_unique<render_instance_t>(this, push_damage, shown_on);
++        if (uptr->has_instances())
++        {
++            instances.push_back(std::move(uptr));
++        }
++    }
++};
++
+ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_interaction_t,
+     public wf::touch_interaction_t
+ {
+@@ -49,13 +265,16 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
+                 static_cast<int32_t>(height * scale)
+             };
+ 
++            bool dark = theme.is_dark_mode();
+             if ((title_texture.tex.get_size() != target_size) ||
+-                (title_texture.current_text != view->get_title()))
++                (title_texture.current_text != view->get_title()) ||
++                (title_texture.is_dark != dark))
+             {
+                 auto surface = theme.render_text(view->get_title(), target_size.width, target_size.height);
+                 title_texture.tex = wf::owned_texture_t{surface};
+                 cairo_surface_destroy(surface);
+                 title_texture.current_text = view->get_title();
++                title_texture.is_dark = dark;
+             }
+         }
+     }
+@@ -64,6 +283,7 @@ class simple_decoration_node_t : public wf::scene::node_t, public wf::pointer_in
+     {
+         wf::owned_texture_t tex;
+         std::string current_text = "";
++        bool is_dark = false;
+     } title_texture;
+ 
+   public:
+@@ -359,6 +579,21 @@ wf::simple_decorator_t::simple_decorator_t(wayfire_toplevel_view view)
+     deco->resize(wf::dimensions(view->get_pending_geometry()));
+     wf::scene::add_back(view->get_surface_root_node(), deco);
+ 
++    if (wf::get_core().is_gles2() && view->get_transformed_node())
++    {
++        detach_csd_rounded_corners(view);
++        if (auto existing = view->get_transformed_node()->get_transformer("snowleopard-rounded-corners"))
++        {
++            if (existing->parent())
++            {
++                view->get_transformed_node()->rem_transformer(existing);
++            }
++        }
++        rounder = std::make_shared<rounded_corners_transformer_t>(view, false);
++        view->get_transformed_node()->add_transformer(
++            rounder, wf::TRANSFORMER_2D, "snowleopard-rounded-corners");
++    }
++
+     view->connect(&on_view_activated);
+     view->connect(&on_view_geometry_changed);
+     view->connect(&on_view_fullscreen);
+@@ -385,7 +620,14 @@ wf::simple_decorator_t::simple_decorator_t(wayfire_toplevel_view view)
+ 
+ wf::simple_decorator_t::~simple_decorator_t()
+ {
+-    wf::scene::remove_child(deco);
++    if (rounder && rounder->parent() && view && view->get_transformed_node())
++    {
++        view->get_transformed_node()->rem_transformer(rounder);
++    }
++    if (deco && deco->parent())
++    {
++        wf::scene::remove_child(deco);
++    }
+ }
+ 
+ wf::decoration_margins_t wf::simple_decorator_t::get_margins(const wf::toplevel_state_t& state)
+@@ -404,3 +646,32 @@ wf::decoration_margins_t wf::simple_decorator_t::get_margins(const wf::toplevel_
+         .top    = (double)titlebar,
+     };
+ }
++
++void attach_csd_rounded_corners(wayfire_toplevel_view view)
++{
++    if (!view || !wf::get_core().is_gles2() || !view->get_transformed_node())
++    {
++        return;
++    }
++    if (view->get_transformed_node()->get_transformer("snowleopard-csd-rounded-corners"))
++    {
++        return;
++    }
++    auto rounder = std::make_shared<rounded_corners_transformer_t>(view, true);
++    view->get_transformed_node()->add_transformer(
++        rounder, wf::TRANSFORMER_2D, "snowleopard-csd-rounded-corners");
++}
++
++void detach_csd_rounded_corners(wayfire_toplevel_view view)
++{
++    if (view && view->get_transformed_node())
++    {
++        auto tr = view->get_transformed_node()->get_transformer("snowleopard-csd-rounded-corners");
++        if (tr && tr->parent())
++        {
++            view->get_transformed_node()->rem_transformer(tr);
++        }
++    }
++}
++}
++}
+diff --git a/plugins/decor/deco-subsurface.hpp b/plugins/decor/deco-subsurface.hpp
+index 6c9636d..c7edb69 100644
+--- a/plugins/decor/deco-subsurface.hpp
++++ b/plugins/decor/deco-subsurface.hpp
+@@ -6,9 +6,12 @@
+ #include <wayfire/signal-definitions.hpp>
+ #include <wayfire/toplevel-view.hpp>
+ 
+-class simple_decoration_node_t;
+ namespace wf
+ {
++inline namespace sl_v4
++{
++class simple_decoration_node_t;
++class rounded_corners_transformer_t;
+ /**
+  * A decorator object attached as custom data to a toplevel object.
+  */
+@@ -16,6 +19,7 @@ class simple_decorator_t : public wf::custom_data_t
+ {
+     wayfire_toplevel_view view;
+     std::shared_ptr<simple_decoration_node_t> deco;
++    std::shared_ptr<rounded_corners_transformer_t> rounder;
+ 
+     wf::signal::connection_t<wf::view_activated_state_signal> on_view_activated;
+     wf::signal::connection_t<wf::view_geometry_changed_signal> on_view_geometry_changed;
+@@ -26,6 +30,10 @@ class simple_decorator_t : public wf::custom_data_t
+     ~simple_decorator_t();
+     wf::decoration_margins_t get_margins(const wf::toplevel_state_t& state);
+ };
++
++void attach_csd_rounded_corners(wayfire_toplevel_view view);
++void detach_csd_rounded_corners(wayfire_toplevel_view view);
++}
+ }
+ 
+ #endif /* end of include guard: DECO_SUBSURFACE_HPP */
+diff --git a/plugins/decor/deco-theme.cpp b/plugins/decor/deco-theme.cpp
+index ee20da0..c6b5af0 100644
+--- a/plugins/decor/deco-theme.cpp
++++ b/plugins/decor/deco-theme.cpp
+@@ -1,93 +1,269 @@
+ #include "deco-theme.hpp"
+ #include <wayfire/core.hpp>
+ #include <wayfire/opengl.hpp>
+-#include <config.h>
++#include <wayfire/config.h>
++#include <algorithm>
++#include <cmath>
+ 
+ namespace wf
+ {
+ namespace decor
+ {
+-/** Create a new theme with the default parameters */
++inline namespace sl_v4
++{
+ decoration_theme_t::decoration_theme_t()
+ {}
+ 
+-/** @return The available height for displaying the title */
+ int decoration_theme_t::get_title_height() const
+ {
+-    return title_height;
++    return 28;
+ }
+ 
+-/** @return The available border for resizing */
+ int decoration_theme_t::get_border_size() const
+ {
+-    return border_size;
++    return 1;
+ }
+ 
+-/** @return The scale factor for buttons */
+ double decoration_theme_t::get_button_scale() const
+ {
+-    return button_scale;
++    return 18.0 / 28.0;
+ }
+ 
+-/** @return The vertical padding for buttons */
+ int decoration_theme_t::get_button_padding() const
+ {
+-    return button_padding;
++    return 3;
++}
++
++bool decoration_theme_t::is_dark_mode() const
++{
++    wf::color_t c = active_color;
++    return c.r < 0.5;
+ }
+ 
+-/** @return The available border for resizing */
+ void decoration_theme_t::set_buttons(button_type_t flags)
+ {
+     button_flags = flags;
+ }
+ 
+-/**
+- * Fill the given rectangle with the background color(s).
+- *
+- * @param fb The target framebuffer, must have been bound already
+- * @param rectangle The rectangle to redraw.
+- * @param scissor The GL scissor rectangle to use.
+- * @param active Whether to use active or inactive colors
+- */
++static cairo_surface_t* create_snowleopard_bar_surface(int bar_w, int bar_h, bool active, bool dark)
++{
++    bar_w = std::max(bar_w, 16);
++    bar_h = std::max(bar_h, 8);
++    const double r = 11.0;
++
++    cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, bar_w, bar_h);
++    cairo_t* cr = cairo_create(surf);
++    cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
++
++    cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
++    cairo_paint(cr);
++    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
++
++    auto path_rounded_top = [&](double inset)
++    {
++        double rad = std::max(1.0, r - inset);
++        double x0 = inset;
++        double y0 = inset;
++        double x1 = bar_w - inset;
++        double y1 = bar_h;
++        cairo_new_sub_path(cr);
++        cairo_arc(cr, x0 + rad, y0 + rad, rad, M_PI, 1.5 * M_PI);
++        cairo_arc(cr, x1 - rad, y0 + rad, rad, 1.5 * M_PI, 2.0 * M_PI);
++        cairo_line_to(cr, x1, y1);
++        cairo_line_to(cr, x0, y1);
++        cairo_close_path(cr);
++    };
++
++    cairo_save(cr);
++    path_rounded_top(0.0);
++    cairo_clip(cr);
++
++    cairo_pattern_t* pat = cairo_pattern_create_linear(0, 0, 0, bar_h);
++    if (dark)
++    {
++        if (active)
++        {
++            cairo_pattern_add_color_stop_rgba(pat, 0.00, 0.245, 0.245, 0.245, 1.00);
++            cairo_pattern_add_color_stop_rgba(pat, 0.50, 0.200, 0.200, 0.200, 1.00);
++            cairo_pattern_add_color_stop_rgba(pat, 1.00, 0.165, 0.165, 0.165, 1.00);
++        } else
++        {
++            cairo_pattern_add_color_stop_rgba(pat, 0.00, 0.190, 0.190, 0.190, 0.98);
++            cairo_pattern_add_color_stop_rgba(pat, 1.00, 0.145, 0.145, 0.145, 0.98);
++        }
++    } else
++    {
++        if (active)
++        {
++            cairo_pattern_add_color_stop_rgba(pat, 0.00, 0.855, 0.855, 0.875, 1.00);
++            cairo_pattern_add_color_stop_rgba(pat, 0.12, 0.820, 0.820, 0.835, 1.00);
++            cairo_pattern_add_color_stop_rgba(pat, 0.52, 0.773, 0.773, 0.784, 1.00);
++            cairo_pattern_add_color_stop_rgba(pat, 0.94, 0.702, 0.702, 0.714, 1.00);
++            cairo_pattern_add_color_stop_rgba(pat, 1.00, 0.682, 0.682, 0.694, 1.00);
++        } else
++        {
++            cairo_pattern_add_color_stop_rgba(pat, 0.00, 0.878, 0.878, 0.892, 0.98);
++            cairo_pattern_add_color_stop_rgba(pat, 0.50, 0.808, 0.808, 0.820, 0.98);
++            cairo_pattern_add_color_stop_rgba(pat, 1.00, 0.737, 0.737, 0.749, 0.98);
++        }
++    }
++
++    cairo_set_source(cr, pat);
++    cairo_rectangle(cr, 0, 0, bar_w, bar_h);
++    cairo_fill(cr);
++    cairo_pattern_destroy(pat);
++
++    // Top 1px specular highlight following the curve
++    path_rounded_top(1.0);
++    if (dark)
++    {
++        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, active ? 0.16 : 0.08);
++    } else
++    {
++        cairo_set_source_rgba(cr, 0.935, 0.935, 0.955, active ? 0.88 : 0.65);
++    }
++    cairo_set_line_width(cr, 1.0);
++    cairo_stroke(cr);
++
++    // Bottom 1px aluminum separator hairline
++    if (dark)
++    {
++        cairo_set_source_rgba(cr, 0.07, 0.07, 0.07, active ? 0.88 : 0.68);
++    } else
++    {
++        cairo_set_source_rgba(cr, 0.46, 0.46, 0.49, active ? 0.78 : 0.48);
++    }
++    cairo_rectangle(cr, 0, bar_h - 1.0, bar_w, 1.0);
++    cairo_fill(cr);
++
++    // Crisp outer 1px metallic border along the rounded top and sides
++    path_rounded_top(0.5);
++    if (dark)
++    {
++        cairo_set_source_rgba(cr, 0.38, 0.38, 0.38, active ? 0.40 : 0.24);
++    } else
++    {
++        cairo_set_source_rgba(cr, 0.42, 0.42, 0.46, active ? 0.72 : 0.45);
++    }
++    cairo_set_line_width(cr, 1.0);
++    cairo_stroke(cr);
++
++    cairo_restore(cr);
++    cairo_destroy(cr);
++    return surf;
++}
++
+ void decoration_theme_t::render_background(const wf::scene::render_instruction_t& data,
+     wf::geometry_t rectangle, bool active) const
+ {
+-    wf::color_t color = active ? active_color : inactive_color;
+-    data.pass->add_rect(color, data.target, rectangle, data.damage);
++    int b = get_border_size();
++    int th = get_title_height();
++    int top_h = b + th;
++    int w = std::max(16, (int)rectangle.width);
++
++    // 1. Draw 1px left, right, and bottom borders ONLY below top_h (so top corners stay rounded & transparent!)
++    if (rectangle.height > top_h && b > 0)
++    {
++        bool dark_frame = is_dark_mode();
++        wf::color_t frame_col = dark_frame
++            ? (active ? wf::color_t{0.32, 0.32, 0.32, 0.72} : wf::color_t{0.24, 0.24, 0.24, 0.55})
++            : (active ? wf::color_t{0.42, 0.47, 0.55, 0.72} : wf::color_t{0.62, 0.66, 0.72, 0.55});
++        double body_y = rectangle.y + top_h;
++        double body_h = rectangle.height - top_h;
++        // Left border
++        data.pass->add_rect(frame_col, data.target, wf::geometry_t{rectangle.x, body_y, (double)b, body_h}, data.damage);
++        // Right border
++        data.pass->add_rect(frame_col, data.target, wf::geometry_t{rectangle.x + rectangle.width - b, body_y, (double)b, body_h}, data.damage);
++        // Bottom border
++        data.pass->add_rect(frame_col, data.target, wf::geometry_t{rectangle.x, rectangle.y + rectangle.height - b, rectangle.width, (double)b}, data.damage);
++    }
++
++    // 2. Rounded-top brushed-aluminum vertical gradient across the titlebar strip
++    if (th > 0)
++    {
++        bool dark = is_dark_mode();
++        if (cached_bar_w != w || cached_bar_h != top_h || cached_dark != dark || !active_bar_tex.get_texture() || !inactive_bar_tex.get_texture())
++        {
++            auto s_act = create_snowleopard_bar_surface(w, top_h, true, dark);
++            active_bar_tex = wf::owned_texture_t{s_act};
++            cairo_surface_destroy(s_act);
++
++            auto s_inact = create_snowleopard_bar_surface(w, top_h, false, dark);
++            inactive_bar_tex = wf::owned_texture_t{s_inact};
++            cairo_surface_destroy(s_inact);
++
++            cached_bar_w = w;
++            cached_bar_h = top_h;
++            cached_dark  = dark;
++        }
++
++        auto tex = active ? active_bar_tex.get_texture() : inactive_bar_tex.get_texture();
++        if (tex)
++        {
++            wf::geometry_t top_rect = {
++                rectangle.x,
++                rectangle.y,
++                rectangle.width,
++                (double)std::min(top_h, (int)rectangle.height)
++            };
++            data.pass->add_texture(tex, data.target, top_rect, data.damage);
++        }
++    }
+ }
+ 
+-/**
+- * Render the given text on a cairo_surface_t with the given size.
+- * The caller is responsible for freeing the memory afterwards.
+- */
+-cairo_surface_t*decoration_theme_t::render_text(std::string text,
++cairo_surface_t* decoration_theme_t::render_text(std::string text,
+     int width, int height) const
+ {
+     const auto format = CAIRO_FORMAT_ARGB32;
+-    auto surface = cairo_image_surface_create(format, width, height);
++    auto surface = cairo_image_surface_create(format, std::max(width, 1), std::max(height, 1));
+ 
+-    if (height == 0)
++    if (height <= 0 || width <= 0)
+     {
+         return surface;
+     }
+ 
+-    wf::color_t color = font_color;
+     auto cr = cairo_create(surface);
+ 
+-    const float font_size = height * font_scale;
+-
+-    PangoFontDescription *font_desc;
+-    PangoLayout *layout;
+-
+-    // render text
+-    font_desc = pango_font_description_from_string(((std::string)font).c_str());
+-    pango_font_description_set_absolute_size(font_desc, font_size * PANGO_SCALE);
++    // Explicit Snow Leopard Inter SemiBold 13px dark charcoal typography
++    PangoFontDescription* font_desc = pango_font_description_from_string("Inter SemiBold");
++    pango_font_description_set_weight(font_desc, PANGO_WEIGHT_SEMIBOLD);
++    pango_font_description_set_absolute_size(font_desc, 13.0 * PANGO_SCALE);
+ 
+-    layout = pango_cairo_create_layout(cr);
++    PangoLayout* layout = pango_cairo_create_layout(cr);
+     pango_layout_set_font_description(layout, font_desc);
++    pango_layout_set_width(layout, width * PANGO_SCALE);
++    pango_layout_set_alignment(layout, PANGO_ALIGN_CENTER);
++    pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
+     pango_layout_set_text(layout, text.c_str(), text.size());
+-    cairo_set_source_rgba(cr, color.r, color.g, color.b, color.a);
+-    pango_cairo_show_layout(cr, layout);
++
++    int tw = 0, th = 0;
++    pango_layout_get_pixel_size(layout, &tw, &th);
++    double y_off = std::round(std::max(0.0, (height - th) / 2.0));
++
++    bool dark = is_dark_mode();
++    if (dark)
++    {
++        // Subtle dark engraved shadow + crisp neutral off-white title text (#ebebeb)
++        cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.45);
++        cairo_move_to(cr, 0, y_off - 1.0);
++        pango_cairo_show_layout(cr, layout);
++
++        cairo_set_source_rgba(cr, 0.920, 0.920, 0.920, 0.96);
++        cairo_move_to(cr, 0, y_off);
++        pango_cairo_show_layout(cr, layout);
++    } else
++    {
++        // Crisp 1px white engraved text highlight underneath
++        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.62);
++        cairo_move_to(cr, 0, y_off + 1.0);
++        pango_cairo_show_layout(cr, layout);
++
++        // Dark charcoal Snow Leopard title text (#181c24)
++        cairo_set_source_rgba(cr, 0.094, 0.110, 0.141, 0.96);
++        cairo_move_to(cr, 0, y_off);
++        pango_cairo_show_layout(cr, layout);
++    }
++
+     pango_font_description_free(font_desc);
+     g_object_unref(layout);
+     cairo_destroy(cr);
+@@ -95,121 +271,167 @@ cairo_surface_t*decoration_theme_t::render_text(std::string text,
+     return surface;
+ }
+ 
+-cairo_surface_t*decoration_theme_t::get_button_surface(button_type_t button,
++cairo_surface_t* decoration_theme_t::get_button_surface(button_type_t button,
+     const button_state_t& state) const
+ {
+-    cairo_surface_t *button_surface = cairo_image_surface_create(
+-        CAIRO_FORMAT_ARGB32, state.width, state.height);
+-
+-    auto cr = cairo_create(button_surface);
++    const int out_w = std::max(1, (int)std::round(state.width));
++    const int out_h = std::max(1, (int)std::round(state.height));
++    const int ss = 4; // 4x4 supersampling (72x72 -> 18x18)
++    const int hi_w = out_w * ss;
++    const int hi_h = out_h * ss;
++
++    cairo_surface_t* hi_surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, hi_w, hi_h);
++    auto cr = cairo_create(hi_surf);
+     cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
+ 
+-    /* Clear the button background */
+     cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+-    cairo_set_source_rgba(cr, 0, 0, 0, 0);
+-    cairo_rectangle(cr, 0, 0, state.width, state.height);
++    cairo_paint(cr);
++    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
++
++    // Rich, darker 3D Snow Leopard Aqua jewel gradients
++    double top_r = 0.561, top_g = 0.094, top_b = 0.133;
++    double umid_r = 0.812, umid_g = 0.176, umid_b = 0.227;
++    double lmid_r = 0.949, lmid_g = 0.286, lmid_b = 0.333;
++    double bot_r = 1.000, bot_g = 0.522, bot_b = 0.553;
++    double rim_r = 0.420, rim_g = 0.070, rim_b = 0.100;
++
++    switch (button)
++    {
++      case BUTTON_CLOSE:
++        top_r  = 0.770; top_g  = 0.215; top_b  = 0.265; // #c43744 (softer crimson top)
++        umid_r = 0.895; umid_g = 0.265; umid_b = 0.315; // #e44450 (rich red)
++        lmid_r = 0.965; lmid_g = 0.335; lmid_b = 0.380; // #f65561 (vibrant coral-red)
++        bot_r  = 1.000; bot_g  = 0.540; bot_b  = 0.575; // #ff8a92 (bottom caustic glow)
++        rim_r  = 0.550; rim_g  = 0.150; rim_b  = 0.190;
++        break;
++      case BUTTON_MINIMIZE:
++        top_r  = 0.810; top_g  = 0.545; top_b  = 0.135; // #cf8b22 (softer golden-amber top)
++        umid_r = 0.910; umid_g = 0.655; umid_b = 0.185; // #e8a72f (rich amber)
++        lmid_r = 0.975; lmid_g = 0.755; lmid_b = 0.260; // #f9c042 (vibrant gold)
++        bot_r  = 1.000; bot_g  = 0.885; bot_b  = 0.455; // #ffe274 (bottom caustic glow)
++        rim_r  = 0.600; rim_g  = 0.400; rim_b  = 0.090;
++        break;
++      case BUTTON_TOGGLE_MAXIMIZE:
++        top_r  = 0.165; top_g  = 0.610; top_b  = 0.235; // #2a9c3c (softer emerald top)
++        umid_r = 0.200; umid_g = 0.735; umid_b = 0.285; // #33bc49 (rich emerald)
++        lmid_r = 0.245; lmid_g = 0.840; lmid_b = 0.340; // #3ed657 (vibrant apple green)
++        bot_r  = 0.480; bot_g  = 0.955; bot_b  = 0.555; // #7af48d (bottom caustic glow)
++        rim_r  = 0.115; rim_g  = 0.455; rim_b  = 0.165;
++        break;
++      default:
++        break;
++    }
++
++    const double cx = hi_w / 2.0;
++    const double cy = hi_h / 2.0;
++    const double r  = 7.25 * ss; // ~14.8px visual diameter inside 18x18 surface
++
++    // 1. Subtle bottom socket bevel highlight in the aluminum bar
++    cairo_arc(cr, cx, cy + 0.65 * ss, r + 0.15 * ss, 0, 2.0 * M_PI);
++    cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.38);
+     cairo_fill(cr);
+ 
+-    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
++    // 2. Rich 3D Aqua vertical body gradient (dark top -> rich middle -> glowing bottom)
++    cairo_pattern_t* disc = cairo_pattern_create_linear(cx, cy - r, cx, cy + r);
++    cairo_pattern_add_color_stop_rgba(disc, 0.00, top_r,  top_g,  top_b,  1.0);
++    cairo_pattern_add_color_stop_rgba(disc, 0.38, umid_r, umid_g, umid_b, 1.0);
++    cairo_pattern_add_color_stop_rgba(disc, 0.74, lmid_r, lmid_g, lmid_b, 1.0);
++    cairo_pattern_add_color_stop_rgba(disc, 1.00, bot_r,  bot_g,  bot_b,  1.0);
+ 
+-    /** A gray that looks good on light and dark themes */
+-    color_t base = {0.60, 0.60, 0.63, 0.36};
++    cairo_arc(cr, cx, cy, r, 0, 2.0 * M_PI);
++    cairo_set_source(cr, disc);
++    cairo_fill(cr);
++    cairo_pattern_destroy(disc);
++
++    // 3. Internal bottom Aqua caustic radial glow (inset so it never touches outer perimeter)
++    cairo_pattern_t* glow = cairo_pattern_create_radial(
++        cx, cy + r * 0.44, r * 0.04,
++        cx, cy + r * 0.38, r * 0.64);
++    cairo_pattern_add_color_stop_rgba(glow, 0.0, 1.0, 1.0, 1.0, 0.30);
++    cairo_pattern_add_color_stop_rgba(glow, 1.0, 1.0, 1.0, 1.0, 0.0);
++    cairo_arc(cr, cx, cy, r - 0.5 * ss, 0, 2.0 * M_PI);
++    cairo_set_source(cr, glow);
++    cairo_fill(cr);
++    cairo_pattern_destroy(glow);
+ 
+-    /**
+-     * We just need the alpha component.
+-     * r == g == b == 0.0 will be directly set
+-     */
+-    double line  = 0.27;
+-    double hover = 0.27;
++    // 4. Smooth 4x4 SSAA outer jewel rim
++    cairo_arc(cr, cx, cy, r - 0.20 * ss, 0, 2.0 * M_PI);
++    cairo_set_source_rgba(cr, rim_r, rim_g, rim_b, 0.50);
++    cairo_set_line_width(cr, 0.75 * ss);
++    cairo_stroke(cr);
+ 
+-    /** Coloured base on hover/press. Don't compare float to 0 */
+-    if (fabs(state.hover_progress) > 1e-3)
++    // 5. Symbol glyph on hover
++    if (state.hover_progress > 0.05)
+     {
++        double alpha = std::clamp(state.hover_progress * 0.76, 0.0, 0.76);
++        cairo_set_source_rgba(cr, 0.12, 0.09, 0.09, alpha);
++        cairo_set_line_width(cr, 1.45 * ss);
++        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
++        double d = r * 0.36;
+         switch (button)
+         {
+           case BUTTON_CLOSE:
+-            base = {242.0 / 255.0, 80.0 / 255.0, 86.0 / 255.0, 0.63};
+-            break;
+-
+-          case BUTTON_TOGGLE_MAXIMIZE:
+-            base = {57.0 / 255.0, 234.0 / 255.0, 73.0 / 255.0, 0.63};
++            cairo_move_to(cr, cx - d, cy - d);
++            cairo_line_to(cr, cx + d, cy + d);
++            cairo_move_to(cr, cx + d, cy - d);
++            cairo_line_to(cr, cx - d, cy + d);
++            cairo_stroke(cr);
+             break;
+-
+           case BUTTON_MINIMIZE:
+-            base = {250.0 / 255.0, 198.0 / 255.0, 54.0 / 255.0, 0.63};
++            cairo_move_to(cr, cx - d * 1.15, cy);
++            cairo_line_to(cr, cx + d * 1.15, cy);
++            cairo_stroke(cr);
++            break;
++          case BUTTON_TOGGLE_MAXIMIZE:
++            cairo_move_to(cr, cx - d * 1.1, cy);
++            cairo_line_to(cr, cx + d * 1.1, cy);
++            cairo_move_to(cr, cx, cy - d * 1.1);
++            cairo_line_to(cr, cx, cy + d * 1.1);
++            cairo_stroke(cr);
+             break;
+-
+           default:
+-            assert(false);
++            break;
+         }
+-
+-        line *= 2.0;
+     }
+ 
+-    /** Draw the base */
+-    cairo_set_source_rgba(cr,
+-        base.r + 0.0 * state.hover_progress,
+-        base.g + 0.0 * state.hover_progress,
+-        base.b + 0.0 * state.hover_progress,
+-        base.a + hover * state.hover_progress);
+-    cairo_arc(cr, state.width / 2, state.height / 2,
+-        state.width / 2, 0, 2 * M_PI);
+-    cairo_fill(cr);
++    cairo_destroy(cr);
++    cairo_surface_flush(hi_surf);
+ 
+-    /** Draw the border */
+-    cairo_set_line_width(cr, state.border);
+-    cairo_set_source_rgba(cr, 0.00, 0.00, 0.00, line);
+-    // This renders great on my screen (110 dpi 1376x768 lcd screen)
+-    // How this would appear on a Hi-DPI screen is questionable
+-    double r = state.width / 2 - 0.5 * state.border;
+-    cairo_arc(cr, state.width / 2, state.height / 2, r, 0, 2 * M_PI);
+-    cairo_stroke(cr);
++    // 6. High-precision 4x4 box-filter downsample from 72x72 -> 18x18 (16x SSAA at 1:1 display pixels)
++    cairo_surface_t* out_surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, out_w, out_h);
++    const uint8_t* src_data = cairo_image_surface_get_data(hi_surf);
++    uint8_t* dst_data       = cairo_image_surface_get_data(out_surf);
++    const int src_stride    = cairo_image_surface_get_stride(hi_surf);
++    const int dst_stride    = cairo_image_surface_get_stride(out_surf);
+ 
+-    /** Draw the icon  */
+-    cairo_set_source_rgba(cr, 0.00, 0.00, 0.00, line / 2);
+-    cairo_set_antialias(cr, CAIRO_ANTIALIAS_NONE);
+-    switch (button)
++    for (int y = 0; y < out_h; ++y)
+     {
+-      case BUTTON_CLOSE:
+-        cairo_set_line_width(cr, 1.5 * state.border);
+-        cairo_move_to(cr, 1.0 * state.width / 4.0,
+-            1.0 * state.height / 4.0);
+-        cairo_line_to(cr, 3.0 * state.width / 4.0,
+-            3.0 * state.height / 4.0); // '\' part of x
+-        cairo_move_to(cr, 3.0 * state.width / 4.0,
+-            1.0 * state.height / 4.0);
+-        cairo_line_to(cr, 1.0 * state.width / 4.0,
+-            3.0 * state.height / 4.0); // '/' part of x
+-        cairo_stroke(cr);
+-        break;
+-
+-      case BUTTON_TOGGLE_MAXIMIZE:
+-        cairo_set_line_width(cr, 1.5 * state.border);
+-        cairo_rectangle(
+-            cr, // Context
+-            state.width / 4.0, state.height / 4.0, // (x, y)
+-            state.width / 2.0, state.height / 2.0 // w x h
+-        );
+-        cairo_stroke(cr);
+-        break;
+-
+-      case BUTTON_MINIMIZE:
+-        cairo_set_line_width(cr, 1.75 * state.border);
+-        cairo_move_to(cr, 1.0 * state.width / 4.0,
+-            state.height / 2.0);
+-        cairo_line_to(cr, 3.0 * state.width / 4.0,
+-            state.height / 2.0);
+-        cairo_stroke(cr);
+-        break;
+-
+-      default:
+-        assert(false);
++        uint8_t* dst_row = dst_data + y * dst_stride;
++        for (int x = 0; x < out_w; ++x)
++        {
++            uint32_t sum_b = 0, sum_g = 0, sum_r = 0, sum_a = 0;
++            for (int sy = 0; sy < ss; ++sy)
++            {
++                const uint8_t* src_row = src_data + (y * ss + sy) * src_stride + (x * ss) * 4;
++                for (int sx = 0; sx < ss; ++sx)
++                {
++                    sum_b += src_row[sx * 4 + 0];
++                    sum_g += src_row[sx * 4 + 1];
++                    sum_r += src_row[sx * 4 + 2];
++                    sum_a += src_row[sx * 4 + 3];
++                }
++            }
++            dst_row[x * 4 + 0] = (uint8_t)((sum_b + 8) >> 4);
++            dst_row[x * 4 + 1] = (uint8_t)((sum_g + 8) >> 4);
++            dst_row[x * 4 + 2] = (uint8_t)((sum_r + 8) >> 4);
++            dst_row[x * 4 + 3] = (uint8_t)((sum_a + 8) >> 4);
++        }
+     }
+ 
+-    cairo_fill(cr);
+-    cairo_destroy(cr);
+-
+-    return button_surface;
++    cairo_surface_mark_dirty(out_surf);
++    cairo_surface_destroy(hi_surf);
++    return out_surf;
++}
+ }
+ }
+ }
+diff --git a/plugins/decor/deco-theme.hpp b/plugins/decor/deco-theme.hpp
+index 7fa80d0..d3be83a 100644
+--- a/plugins/decor/deco-theme.hpp
++++ b/plugins/decor/deco-theme.hpp
+@@ -1,12 +1,15 @@
+ #pragma once
+ #include <wayfire/render-manager.hpp>
+ #include <wayfire/scene-render.hpp>
++#include <wayfire/plugins/common/cairo-util.hpp>
+ #include "deco-button.hpp"
+ 
+ namespace wf
+ {
+ namespace decor
+ {
++inline namespace sl_v4
++{
+ /**
+  * A  class which manages the outlook of decorations.
+  * It is responsible for determining the background colors, sizes, etc.
+@@ -25,6 +28,8 @@ class decoration_theme_t
+     double get_button_scale() const;
+     /** @return The vertical padding for buttons */
+     int get_button_padding() const;
++    /** @return Whether dark mode is currently active */
++    bool is_dark_mode() const;
+     /** Set the flags for buttons */
+     void set_buttons(button_type_t flags);
+     button_type_t button_flags;
+@@ -78,6 +83,13 @@ class decoration_theme_t
+     wf::option_wrapper_t<int> button_padding{"decoration/button_padding"};
+     wf::option_wrapper_t<wf::color_t> active_color{"decoration/active_color"};
+     wf::option_wrapper_t<wf::color_t> inactive_color{"decoration/inactive_color"};
++
++    mutable wf::owned_texture_t active_bar_tex;
++    mutable wf::owned_texture_t inactive_bar_tex;
++    mutable int cached_bar_w = 0;
++    mutable int cached_bar_h = 0;
++    mutable bool cached_dark = false;
+ };
+ }
+ }
++}
+diff --git a/plugins/decor/decoration.cpp b/plugins/decor/decoration.cpp
+index 1dedebc..5f29cf4 100644
+--- a/plugins/decor/decoration.cpp
++++ b/plugins/decor/decoration.cpp
+@@ -14,6 +14,8 @@
+ #include "wayfire/toplevel-view.hpp"
+ #include "wayfire/toplevel.hpp"
+ 
++namespace
++{
+ class wayfire_decoration : public wf::plugin_interface_t
+ {
+     wf::view_matcher_t ignore_views{"decoration/ignore_views"};
+@@ -48,6 +50,9 @@ class wayfire_decoration : public wf::plugin_interface_t
+                 if (should_decorate_view(view))
+                 {
+                     adjust_new_decorations(view);
++                } else
++                {
++                    wf::sl_v4::attach_csd_rounded_corners(view);
+                 }
+             }
+         }
+@@ -86,6 +91,7 @@ class wayfire_decoration : public wf::plugin_interface_t
+             if (auto toplevel = wf::toplevel_cast(view))
+             {
+                 remove_decoration(toplevel);
++                wf::sl_v4::detach_csd_rounded_corners(toplevel);
+                 wf::get_core().tx_manager->schedule_object(toplevel->toplevel());
+             }
+         }
+@@ -170,12 +176,17 @@ class wayfire_decoration : public wf::plugin_interface_t
+                 } else
+                 {
+                     remove_decoration(toplevel);
++                    wf::sl_v4::attach_csd_rounded_corners(toplevel);
+                 }
+ 
+                 wf::get_core().tx_manager->schedule_object(toplevel->toplevel());
++            } else if (!wants_decoration)
++            {
++                wf::sl_v4::attach_csd_rounded_corners(toplevel);
+             }
+         }
+     }
+ };
++} // anonymous namespace
+ 
+ DECLARE_WAYFIRE_PLUGIN(wayfire_decoration);
+diff --git a/plugins/scale/scale-title-overlay.cpp b/plugins/scale/scale-title-overlay.cpp
+index ace59de..de2b05d 100644
+--- a/plugins/scale/scale-title-overlay.cpp
++++ b/plugins/scale/scale-title-overlay.cpp
+@@ -212,6 +212,7 @@ class title_overlay_node_t : public node_t
+         geometry.height = tex.overlay.get_size().height / output_scale;
+ 
+         auto bbox = get_scaled_bbox(view);
++        frame_bbox = bbox;
+         geometry.x = bbox.x + bbox.width / 2 - geometry.width / 2;
+         switch (pos)
+         {
+@@ -275,9 +276,19 @@ class title_overlay_node_t : public node_t
+         return "scale-title-overlay";
+     }
+ 
++    wf::geometry_t frame_bbox{0, 0, 0, 0};
++
+     wf::geometry_t get_bounding_box() override
+     {
+-        return geometry;
++        if (frame_bbox.width <= 0 || frame_bbox.height <= 0)
++        {
++            return geometry;
++        }
++        double x0 = std::min(geometry.x, frame_bbox.x - 4.0);
++        double y0 = std::min(geometry.y, frame_bbox.y - 4.0);
++        double x1 = std::max(geometry.x + geometry.width, frame_bbox.x + frame_bbox.width + 4.0);
++        double y1 = std::max(geometry.y + geometry.height, frame_bbox.y + frame_bbox.height + 4.0);
++        return {x0, y0, std::max(1.0, x1 - x0), std::max(1.0, y1 - y0)};
+     }
+ };
+ 
+@@ -323,12 +334,37 @@ class title_overlay_render_instance_t : public render_instance_t
+         auto tr     = self->view->get_transformed_node()
+             ->get_transformer<wf::scene::view_2d_transformer_t>("scale");
+ 
+-        if (!title.overlay.get_texture())
++        if (!tr || !title.overlay.get_texture())
+         {
+             /* this should not happen */
+             return;
+         }
+ 
++        // Crisp macOS Mission Control white frame border (brighter on hover)
++        const auto& b = self->frame_bbox;
++        if (b.width > 4.0 && b.height > 4.0)
++        {
++            bool hovered = false;
++            if (auto *vo = self->view->get_output())
++            {
++                auto cp = wf::get_core().get_cursor_position();
++                auto og = vo->get_layout_geometry();
++                double lx = cp.x - og.x;
++                double ly = cp.y - og.y;
++                hovered = (lx >= b.x && lx <= b.x + b.width && ly >= b.y && ly <= b.y + b.height);
++            }
++            double bw = hovered ? 3.0 : 1.5;
++            wf::color_t col = hovered
++                ? wf::color_t{1.0, 1.0, 1.0, 0.92 * tr->alpha}
++                : wf::color_t{1.0, 1.0, 1.0, 0.34 * tr->alpha};
++
++            // Top, bottom, left, right border bars around the scaled window
++            data.pass->add_rect(col, data.target, wf::geometry_t{b.x - bw, b.y - bw, b.width + 2.0 * bw, bw}, data.damage);
++            data.pass->add_rect(col, data.target, wf::geometry_t{b.x - bw, b.y + b.height, b.width + 2.0 * bw, bw}, data.damage);
++            data.pass->add_rect(col, data.target, wf::geometry_t{b.x - bw, b.y, bw, b.height}, data.damage);
++            data.pass->add_rect(col, data.target, wf::geometry_t{b.x + b.width, b.y, bw, b.height}, data.damage);
++        }
++
+         data.pass->add_texture(title.overlay.get_texture(), data.target, self->geometry, data.damage,
+             tr->alpha);
+ 
+diff --git a/plugins/scale/scale.cpp b/plugins/scale/scale.cpp
+index c9e2d16..1e7cb61 100644
+--- a/plugins/scale/scale.cpp
++++ b/plugins/scale/scale.cpp
+@@ -141,6 +141,10 @@ class wayfire_scale : public wf::per_output_plugin_instance_t,
+ 
+   public:
+     bool active = false;
++    bool is_active() const
++    {
++        return active || hook_set;
++    }
+ 
+     void init() override
+     {
+@@ -241,6 +245,7 @@ class wayfire_scale : public wf::per_output_plugin_instance_t,
+         output->emit(&data);
+         view->get_transformed_node()->rem_transformer(SCALE_TRANSFORMER);
+         view->disconnect(&view_unmapped);
++        view->disconnect(&view_geometry_changed);
+         set_tiled_wobbly(view, false);
+     }
+ 
+@@ -345,7 +350,7 @@ class wayfire_scale : public wf::per_output_plugin_instance_t,
+         for (auto& e : scale_data)
+         {
+             auto v = e.first;
+-            if (wf::find_topmost_parent(v) == wf::find_topmost_parent(view))
++            if (view && (wf::find_topmost_parent(v) == wf::find_topmost_parent(view)))
+             {
+                 continue;
+             }
+@@ -446,6 +451,31 @@ class wayfire_scale : public wf::per_output_plugin_instance_t,
+         }
+     }
+ 
++    int find_spaces_bar_ws(wf::pointf_t global_pos)
++    {
++        auto og = output->get_layout_geometry();
++        double rx = global_pos.x - og.x;
++        double ry = global_pos.y - og.y;
++        // Floating Spaces pill sits at y=40..118 (generous hit zone y=24..138)
++        if (ry < 24.0 || ry > 138.0)
++        {
++            return -1;
++        }
++        auto grid = output->wset()->get_workspace_grid_size();
++        int n = std::max(1, grid.width);
++        // Each GTK4 ws-card has min-width 146 + 2*14 padding + 2*2 border ~= 178px
++        const double card_w = 178.0;
++        const double gap = 10.0;
++        const double total_w = n * card_w + (n - 1) * gap;
++        const double left = (og.width - total_w) * 0.5;
++        if (rx < left - 20.0 || rx > left + total_w + 20.0)
++        {
++            return -1;
++        }
++        int idx = static_cast<int>(std::floor((rx - left) / (card_w + gap)));
++        return std::clamp(idx, 0, n - 1);
++    }
++
+     /* Process button event */
+     void process_input(uint32_t button, uint32_t state, wf::pointf_t input_position)
+     {
+@@ -470,8 +500,28 @@ class wayfire_scale : public wf::per_output_plugin_instance_t,
+             return;
+         }
+ 
++        bool was_dragging = (drag_helper->view != nullptr);
+         drag_helper->handle_input_released();
++        if (!was_dragging && button == BTN_LEFT)
++        {
++            int click_ws = find_spaces_bar_ws(input_position);
++            if (click_ws >= 0)
++            {
++                last_selected_view = nullptr;
++                initial_focus_view.reset();
++                current_focus_view = nullptr;
++                finalize();
++                output->wset()->request_workspace({click_ws, 0});
++                return;
++            }
++        }
+         auto view = scale_find_view_at(input_position, output);
++        if (!view && !was_dragging && button == BTN_LEFT)
++        {
++            last_selected_view = nullptr;
++            deactivate();
++            return;
++        }
+         if (!view || (last_selected_view != view))
+         {
+             last_selected_view = nullptr;
+@@ -515,12 +565,13 @@ class wayfire_scale : public wf::per_output_plugin_instance_t,
+             wf::move_drag::drag_options_t opts;
+             opts.join_views = true;
+             opts.enable_snap_off    = true;
+-            opts.snap_off_threshold = 200;
++            opts.snap_off_threshold = 40;
+ 
+             // We want to receive raw inputs (e.g. no fake pointer releases) in case the view is moved to
+             // another output.
+             grab->set_wants_raw_input(true);
+             drag_helper->start_drag(last_selected_view, opts);
++            drag_helper->set_scale(2.0);
+             drag_helper->handle_motion(to_f);
+         } else if (drag_helper->view)
+         {
+@@ -565,7 +616,8 @@ class wayfire_scale : public wf::per_output_plugin_instance_t,
+             }
+         }
+ 
+-        return get_views().front();
++        auto vs = get_views();
++        return vs.empty() ? nullptr : vs.front();
+     }
+ 
+     /* Process key event */
+@@ -573,6 +625,20 @@ class wayfire_scale : public wf::per_output_plugin_instance_t,
+ 
+     void handle_keyboard_key(wf::seat_t*, wlr_keyboard_key_event ev) override
+     {
++        if ((ev.state == WLR_KEY_PRESSED) &&
++            !wf::get_core().seat->get_keyboard_modifiers() &&
++            (ev.keycode == KEY_ESC))
++        {
++            deactivate();
++            output->wset()->request_workspace(initial_workspace);
++            if (auto focus = initial_focus_view.lock())
++            {
++                wf::get_core().default_wm->focus_raise_view(focus);
++            }
++            initial_focus_view.reset();
++            return;
++        }
++
+         auto view = toplevel_cast(wf::get_active_view_for_output(output));
+         if (!view)
+         {
+@@ -622,7 +688,10 @@ class wayfire_scale : public wf::per_output_plugin_instance_t,
+           case KEY_ENTER:
+             deactivate();
+             select_view(current_focus_view);
+-            wf::get_core().default_wm->focus_raise_view(view);
++            if (view)
++            {
++                wf::get_core().default_wm->focus_raise_view(view);
++            }
+ 
+             return;
+ 
+@@ -918,14 +987,14 @@ class wayfire_scale : public wf::per_output_plugin_instance_t,
+      * plugin algorithm */
+     void layout_slots(std::vector<wayfire_toplevel_view> views)
+     {
+-        wf::dassert(active || hook_set, "Scale is not active");
++        if (!active && !hook_set)
++        {
++            return;
++        }
+         if (!views.size())
+         {
+-            if (!all_workspaces && active)
+-            {
+-                deactivate();
+-            }
+-
++            current_row_sizes.clear();
++            set_hook();
+             return;
+         }
+ 
+@@ -1131,7 +1200,12 @@ class wayfire_scale : public wf::per_output_plugin_instance_t,
+     void handle_view_unmapped(wayfire_toplevel_view view)
+     {
+         remove_view(view);
+-        if (scale_data.empty())
++        if (!active && !hook_set)
++        {
++            return;
++        }
++
++        if (scale_data.empty() && !active)
+         {
+             finalize();
+         } else if (!view->parent)
+@@ -1162,15 +1236,7 @@ class wayfire_scale : public wf::per_output_plugin_instance_t,
+     wf::signal::connection_t<wf::view_geometry_changed_signal> view_geometry_changed =
+         [=] (wf::view_geometry_changed_signal *ev)
+     {
+-        auto views = get_views();
+-        if (!views.size())
+-        {
+-            deactivate();
+-
+-            return;
+-        }
+-
+-        layout_slots(std::move(views));
++        layout_slots(get_views());
+     };
+ 
+     /* View minimized */
+@@ -1279,7 +1345,7 @@ class wayfire_scale : public wf::per_output_plugin_instance_t,
+         if ((ev->focus_output == output) && can_handle_drag())
+         {
+             grab->set_wants_raw_input(true);
+-            drag_helper->set_scale(1.0);
++            drag_helper->set_scale(2.0);
+         }
+     };
+ 
+@@ -1288,6 +1354,27 @@ class wayfire_scale : public wf::per_output_plugin_instance_t,
+     {
+         if ((ev->focused_output == output) && can_handle_drag() && !drag_helper->is_view_held_in_place())
+         {
++            int drop_ws = find_spaces_bar_ws(ev->grab_position);
++            if (drop_ws >= 0)
++            {
++                if (ev->main_view->get_output() != ev->focused_output)
++                {
++                    wf::move_drag::adjust_view_on_output(ev);
++                }
++                for (auto& v : ev->all_views)
++                {
++                    set_tiled_wobbly(v.view, true);
++                }
++                if (!all_workspaces && (drop_ws != output->wset()->get_current_workspace().x))
++                {
++                    remove_view(ev->main_view);
++                }
++                output->wset()->move_to_workspace(ev->main_view, {drop_ws, 0});
++                layout_slots(get_views());
++                grab->set_wants_raw_input(false);
++                return;
++            }
++
+             if (ev->main_view->get_output() == ev->focused_output)
+             {
+                 // View left on the same output, don't do anything
+@@ -1325,11 +1412,6 @@ class wayfire_scale : public wf::per_output_plugin_instance_t,
+         }
+ 
+         auto views = get_views();
+-        if (views.empty())
+-        {
+-            output->deactivate_plugin(&grab_interface);
+-            return false;
+-        }
+ 
+         initial_workspace = output->wset()->get_current_workspace();
+ 
+@@ -1353,7 +1435,7 @@ class wayfire_scale : public wf::per_output_plugin_instance_t,
+         last_selected_view = nullptr;
+ 
+         grab->grab_input(wf::scene::layer::WORKSPACE);
+-        if (current_focus_view != wf::get_core().seat->get_active_view())
++        if (current_focus_view && (current_focus_view != wf::get_core().seat->get_active_view()))
+         {
+             wf::get_core().default_wm->focus_raise_view(current_focus_view);
+         }
+@@ -1523,7 +1605,8 @@ class wayfire_scale_global : public wf::plugin_interface_t,
+         if (auto toplevel = wf::toplevel_cast(ev->view))
+         {
+             auto old_output = ev->output;
+-            if (old_output && output_instance.count(old_output))
++            if (old_output && output_instance.count(old_output) &&
++                output_instance[old_output]->is_active())
+             {
+                 this->output_instance[old_output]->handle_view_unmapped(toplevel);
+             }
+diff --git a/plugins/tile/tree-controller.cpp b/plugins/tile/tree-controller.cpp
+index 4c26a3c..87fbce4 100644
+--- a/plugins/tile/tree-controller.cpp
++++ b/plugins/tile/tree-controller.cpp
+@@ -268,24 +268,71 @@ resize_view_controller_t::resizing_pair_t resize_view_controller_t::find_resizin
+     return result_pair;
+ }
+ 
++static wf::dimensions_t compute_node_min_size(nonstd::observer_ptr<tree_node_t> node)
++{
++    if (!node)
++    {
++        return {220, 160};
++    }
++
++    if (auto vn = node->as_view_node())
++    {
++        auto g = vn->get_gaps();
++        int mw = 240;
++        int mh = 180;
++        if (vn->view && vn->view->toplevel())
++        {
++            auto ms = vn->view->toplevel()->get_min_size();
++            if (ms.width > 0)
++            {
++                mw = std::max(mw, ms.width + g.left + g.right);
++            }
++            if (ms.height > 0)
++            {
++                mh = std::max(mh, ms.height + g.top + g.bottom);
++            }
++        }
++        return {mw, mh};
++    }
++
++    if (auto sn = node->as_split_node())
++    {
++        int w = 0, h = 0;
++        bool horiz = (sn->get_split_direction() == SPLIT_HORIZONTAL);
++        for (const auto& ch : sn->children)
++        {
++            auto cm = compute_node_min_size({ch.get()});
++            if (horiz)
++            {
++                w = std::max(w, cm.width);
++                h += cm.height;
++            } else
++            {
++                w += cm.width;
++                h = std::max(h, cm.height);
++            }
++        }
++        return {std::max(240, w), std::max(180, h)};
++    }
++
++    return {240, 180};
++}
++
+ void resize_view_controller_t::adjust_geometry(double& x1, double& len1,
+-    double& x2, double& len2, double delta)
++    double& x2, double& len2, double delta, double min1, double min2)
+ {
+     /*
+-     * On the line:
+-     *
+-     * x1        (x1+len1)=x2         x2+len2-1
+-     * ._______________.___________________.
++     * Enforce each tiled subtree/window's minimum dimensions so apps
++     * cannot be crushed below their minimum size or distort UI.
+      */
+-    constexpr double MIN_SIZE = 50;
++    double eff_min1 = std::min(len1, std::max(160.0, min1));
++    double eff_min2 = std::min(len2, std::max(160.0, min2));
+ 
+-    double maxPositive = std::max(0.0, len2 - MIN_SIZE);
+-    double maxNegative = std::max(0.0, len1 - MIN_SIZE);
++    double maxPositive = std::max(0.0, len2 - eff_min2);
++    double maxNegative = std::max(0.0, len1 - eff_min1);
+ 
+-    /* Make sure we don't shrink one dimension too much */
+     delta = clamp(delta, -maxNegative, maxPositive);
+ 
+-    /* Adjust sizes */
+     len1 += delta;
+     x2   += delta;
+     len2 -= delta;
+@@ -306,8 +353,10 @@ void resize_view_controller_t::input_motion()
+ 
+         auto g1 = horizontal_pair.first->geometry;
+         auto g2 = horizontal_pair.second->geometry;
++        auto m1 = compute_node_min_size(horizontal_pair.first);
++        auto m2 = compute_node_min_size(horizontal_pair.second);
+ 
+-        adjust_geometry(g1.y, g1.height, g2.y, g2.height, dy);
++        adjust_geometry(g1.y, g1.height, g2.y, g2.height, dy, m1.height, m2.height);
+         horizontal_pair.first->set_geometry(g1, tx);
+         horizontal_pair.second->set_geometry(g2, tx);
+     }
+@@ -318,8 +367,10 @@ void resize_view_controller_t::input_motion()
+ 
+         auto g1 = vertical_pair.first->geometry;
+         auto g2 = vertical_pair.second->geometry;
++        auto m1 = compute_node_min_size(vertical_pair.first);
++        auto m2 = compute_node_min_size(vertical_pair.second);
+ 
+-        adjust_geometry(g1.x, g1.width, g2.x, g2.width, dx);
++        adjust_geometry(g1.x, g1.width, g2.x, g2.width, dx, m1.width, m2.width);
+         vertical_pair.first->set_geometry(g1, tx);
+         vertical_pair.second->set_geometry(g2, tx);
+     }
+diff --git a/plugins/tile/tree-controller.hpp b/plugins/tile/tree-controller.hpp
+index 9c0295f..990969e 100644
+--- a/plugins/tile/tree-controller.hpp
++++ b/plugins/tile/tree-controller.hpp
+@@ -144,7 +144,8 @@ class resize_view_controller_t : public tile_controller_t
+      * @param delta How much change to apply
+      */
+     void adjust_geometry(double& x1, double& len1,
+-        double& x2, double& len2, double delta);
++        double& x2, double& len2, double delta,
++        double min1 = 220.0, double min2 = 220.0);
+ };
+ 
+ /**

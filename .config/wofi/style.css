@@ -1,0 +1,97 @@
+/* =========================================================
+ * Snow Leopard Modernized — Spotlight Style Wofi Theme
+ * ========================================================= */
+
+* {
+    font-family: "Inter", "SF Pro Text", "Adwaita Sans", "JetBrainsMono Nerd Font Propo", sans-serif;
+}
+
+window {
+    margin: 0;
+    border-radius: 14px;
+    border: 1px solid rgba(30, 42, 60, 0.28);
+    background: linear-gradient(
+        to bottom,
+        rgba(247, 250, 254, 0.92) 0%,
+        rgba(232, 238, 246, 0.89) 100%
+    );
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.82);
+}
+
+#outer-box {
+    margin: 0;
+    padding: 12px 12px 10px 12px;
+    background: transparent;
+}
+
+#input {
+    margin: 0 0 10px 0;
+    padding: 11px 14px;
+    font-size: 16px;
+    font-weight: 500;
+    color: #161a22;
+    background: rgba(255, 255, 255, 0.86);
+    border: 1.5px solid rgba(38, 138, 244, 0.55);
+    border-radius: 10px;
+    box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.08), 0 0 0 3px rgba(56, 152, 246, 0.16);
+}
+
+#input image {
+    color: #2080eb;
+    margin-right: 8px;
+}
+
+#scroll {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+}
+
+#inner-box {
+    margin: 0;
+    padding: 2px 0;
+    background: transparent;
+}
+
+#entry {
+    margin: 2px 0;
+    padding: 7px 10px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #181d26;
+    transition: background 100ms ease;
+}
+
+#entry:hover {
+    background: rgba(255, 255, 255, 0.52);
+}
+
+#entry:selected {
+    background: linear-gradient(
+        to bottom,
+        #6bc2ff 0%,
+        #3898f6 48%,
+        #2080eb 52%,
+        #4caafa 100%
+    );
+    border: 1px solid rgba(18, 84, 168, 0.50);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48), 0 1px 3px rgba(0, 0, 0, 0.14);
+}
+
+#img {
+    margin-right: 12px;
+    background: transparent;
+}
+
+#text {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: #181d26;
+}
+
+#text:selected {
+    color: #ffffff;
+    font-weight: 600;
+    text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.24);
+}

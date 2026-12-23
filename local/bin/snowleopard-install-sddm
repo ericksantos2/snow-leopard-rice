@@ -1,0 +1,43 @@
+#!/bin/bash
+# Instala o tema Snow Leopard Modernized no SDDM e ativa em /etc/sddm.conf.d/10-snowleopard.conf
+set -euo pipefail
+
+if [ "$EUID" -ne 0 ]; then
+    echo "Execute com sudo: sudo $0"
+    exit 1
+fi
+
+TARGET_USER="${SUDO_USER:-$USER}"
+USER_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+SRC_DIR="${USER_HOME}/.local/share/snowleopard-sddm"
+DST_DIR="/usr/share/sddm/themes/snowleopard"
+
+if [ ! -d "$SRC_DIR" ]; then
+    echo "Diretório do tema não encontrado: $SRC_DIR"
+    exit 1
+fi
+
+mkdir -p "$DST_DIR" /etc/sddm.conf.d
+cp -f "$SRC_DIR/metadata.desktop" "$DST_DIR/"
+cp -f "$SRC_DIR/Main.qml" "$DST_DIR/"
+cp -f "$SRC_DIR/theme.conf" "$DST_DIR/"
+if [ -f "$SRC_DIR/wallpaper.jpg" ]; then
+    cp -f "$SRC_DIR/wallpaper.jpg" "$DST_DIR/wallpaper.jpg"
+fi
+
+# Permite que snowleopard-apply-theme atualize theme.conf e wallpaper.jpg sem precisar de sudo toda vez!
+chown "$TARGET_USER:$TARGET_USER" "$DST_DIR/theme.conf"
+if [ -f "$DST_DIR/wallpaper.jpg" ]; then
+    chown "$TARGET_USER:$TARGET_USER" "$DST_DIR/wallpaper.jpg"
+fi
+chmod 644 "$DST_DIR"/*
+
+cat > /etc/sddm.conf.d/10-snowleopard.conf <<'EOF'
+[Theme]
+Current=snowleopard
+CursorTheme=macOS
+CursorSize=24
+EOF
+
+echo "✓ Tema Snow Leopard instalado em $DST_DIR e ativado no SDDM!"
+echo "  (wallpaper.jpg e theme.conf agora sincronizam automaticamente ao trocar tema/wallpaper nos Ajustes)"

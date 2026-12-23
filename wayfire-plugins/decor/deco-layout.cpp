@@ -1,0 +1,412 @@
+#include "deco-layout.hpp"
+#include "deco-theme.hpp"
+#include <wayfire/core.hpp>
+#include <wayfire/nonstd/reverse.hpp>
+#include <wayfire/nonstd/wlroots-full.hpp>
+#include <wayfire/util.hpp>
+#include <sstream>
+
+namespace wf
+{
+namespace decor
+{
+inline namespace sl_v4
+{
+/**
+ * Represents an area of the decoration which reacts to input events.
+ */
+decoration_area_t::decoration_area_t(decoration_area_type_t type, wf::geometry_t g)
+{
+    this->type     = type;
+    this->geometry = g;
+
+    assert(type != DECORATION_AREA_BUTTON);
+}
+
+/**
+ * Initialize a new decoration area holding a button
+ */
+decoration_area_t::decoration_area_t(wf::geometry_t g,
+    std::function<void(wf::geometry_t)> damage_callback,
+    const decoration_theme_t& theme)
+{
+    this->type     = DECORATION_AREA_BUTTON;
+    this->geometry = g;
+
+    this->button = std::make_unique<button_t>(theme,
+        std::bind(damage_callback, g));
+}
+
+wf::geometry_t decoration_area_t::get_geometry() const
+{
+    return geometry;
+}
+
+button_t& decoration_area_t::as_button()
+{
+    assert(button);
+
+    return *button;
+}
+
+decoration_area_type_t decoration_area_t::get_type() const
+{
+    return type;
+}
+
+decoration_layout_t::decoration_layout_t(const decoration_theme_t& th,
+    std::function<void(wf::geometry_t)> callback) :
+
+    titlebar_size(th.get_title_height()),
+    border_size(th.get_border_size()),
+    button_width(18),
+    button_height(18),
+    button_padding_width(3),
+    button_padding_height((titlebar_size - 18) / 2),
+    theme(th),
+    damage_callback(callback)
+{}
+
+wf::geometry_t decoration_layout_t::create_buttons(int width, int)
+{
+    std::vector<button_type_t> buttons;
+    if (theme.button_flags & BUTTON_MINIMIZE)
+    {
+        buttons.push_back(BUTTON_MINIMIZE);
+    }
+    if (theme.button_flags & BUTTON_TOGGLE_MAXIMIZE)
+    {
+        buttons.push_back(BUTTON_TOGGLE_MAXIMIZE);
+    }
+    if (theme.button_flags & BUTTON_CLOSE)
+    {
+        buttons.push_back(BUTTON_CLOSE);
+    }
+
+    const int gap = 7;
+    const int right_pad = 10;
+    int total_btn_w = buttons.empty() ? 0 :
+        ((int)buttons.size() * button_width + ((int)buttons.size() - 1) * gap);
+    int start_x = std::max(border_size, width - border_size - right_pad - total_btn_w);
+
+    wf::geometry_t button_geometry = {
+        (double)start_x,
+        (double)(button_padding_height + border_size),
+        (double)button_width,
+        (double)button_height,
+    };
+
+    for (auto type : buttons)
+    {
+        this->layout_areas.push_back(std::make_unique<decoration_area_t>(
+            button_geometry, damage_callback, theme));
+        this->layout_areas.back()->as_button().set_button_type(type);
+        button_geometry.x += (button_width + gap);
+    }
+
+    int exp_x = std::max(border_size, start_x - 4);
+    return {
+        (double)exp_x, (double)border_size,
+        (double)std::max(0, width - border_size - exp_x), (double)titlebar_size
+    };
+}
+
+/** Regenerate layout using the new size */
+void decoration_layout_t::resize(int width, int height)
+{
+    this->layout_areas.clear();
+    if (this->titlebar_size > 0)
+    {
+        auto button_geometry_expanded = create_buttons(width, height);
+
+        /* Symmetric side padding so title centers across full window without overlapping right buttons */
+        double side_pad = std::max((double)border_size, (double)width - button_geometry_expanded.x + 4.0);
+        double title_w  = std::max(1.0, (double)width - 2.0 * side_pad);
+
+        /* Left draggable padding area */
+        wf::geometry_t left_move_geometry = {
+            (double)border_size,
+            (double)border_size,
+            std::max(0.0, side_pad - (double)border_size),
+            (double)titlebar_size,
+        };
+        this->layout_areas.push_back(std::make_unique<decoration_area_t>(
+            DECORATION_AREA_MOVE, left_move_geometry));
+
+        /* Centered title area (also draggable) */
+        wf::geometry_t title_geometry = {
+            side_pad,
+            (double)border_size,
+            title_w,
+            (double)titlebar_size,
+        };
+        this->layout_areas.push_back(std::make_unique<decoration_area_t>(
+            DECORATION_AREA_TITLE, title_geometry));
+
+        /* Padding around the buttons on the right, allows move */
+        this->layout_areas.push_back(std::make_unique<decoration_area_t>(
+            DECORATION_AREA_MOVE, button_geometry_expanded));
+    }
+
+    /* Resizing edges - left */
+    wf::geometry_t border_geometry = {0.0, 0.0, (double)border_size, (double)height};
+    this->layout_areas.push_back(std::make_unique<decoration_area_t>(
+        DECORATION_AREA_RESIZE_LEFT, border_geometry));
+
+    /* Resizing edges - right */
+    border_geometry = {(double)(width - border_size), 0.0, (double)border_size, (double)height};
+    this->layout_areas.push_back(std::make_unique<decoration_area_t>(
+        DECORATION_AREA_RESIZE_RIGHT, border_geometry));
+
+    /* Resizing edges - top */
+    border_geometry = {0.0, 0.0, (double)width, (double)border_size};
+    this->layout_areas.push_back(std::make_unique<decoration_area_t>(
+        DECORATION_AREA_RESIZE_TOP, border_geometry));
+
+    /* Resizing edges - bottom */
+    border_geometry = {0.0, (double)(height - border_size), (double)width, (double)border_size};
+    this->layout_areas.push_back(std::make_unique<decoration_area_t>(
+        DECORATION_AREA_RESIZE_BOTTOM, border_geometry));
+}
+
+/**
+ * @return The decoration areas which need to be rendered, in top to bottom
+ *  order.
+ */
+std::vector<nonstd::observer_ptr<decoration_area_t>> decoration_layout_t::get_renderable_areas()
+{
+    std::vector<nonstd::observer_ptr<decoration_area_t>> renderable;
+    for (auto& area : layout_areas)
+    {
+        if (area->get_type() & DECORATION_AREA_RENDERABLE_BIT)
+        {
+            renderable.push_back({area});
+        }
+    }
+
+    return renderable;
+}
+
+wf::regionf_t decoration_layout_t::calculate_region() const
+{
+    wf::regionf_t r{};
+    for (auto& area : layout_areas)
+    {
+        auto g = area->get_geometry();
+        if ((g.width > 0) && (g.height > 0))
+        {
+            r |= g;
+        }
+    }
+
+    return r;
+}
+
+void decoration_layout_t::unset_hover(std::optional<wf::pointf_t> position)
+{
+    auto area = find_area_at(position);
+    if (area && (area->get_type() == DECORATION_AREA_BUTTON))
+    {
+        area->as_button().set_hover(false);
+    }
+}
+
+/** Handle motion event to (x, y) relative to the decoration */
+decoration_layout_t::action_response_t decoration_layout_t::handle_motion(
+    int x, int y)
+{
+    auto previous_area = find_area_at(current_input);
+    auto current_area  = find_area_at(wf::pointf_t{(double)x, (double)y});
+
+    if (previous_area == current_area)
+    {
+        if (is_grabbed && current_area &&
+            (current_area->get_type() & DECORATION_AREA_MOVE_BIT))
+        {
+            is_grabbed = false;
+            return {DECORATION_ACTION_MOVE, 0};
+        }
+    } else
+    {
+        unset_hover(current_input);
+        if (current_area && (current_area->get_type() == DECORATION_AREA_BUTTON))
+        {
+            current_area->as_button().set_hover(true);
+        }
+    }
+
+    this->current_input = wf::pointf_t{(double)x, (double)y};
+    update_cursor();
+
+    return {DECORATION_ACTION_NONE, 0};
+}
+
+/**
+ * Handle press or release event.
+ * @param pressed Whether the event is a press(true) or release(false)
+ *  event.
+ * @return The action which needs to be carried out in response to this
+ *  event.
+ * */
+decoration_layout_t::action_response_t decoration_layout_t::handle_press_event(
+    bool pressed, uint32_t button)
+{
+    if (pressed)
+    {
+        auto area = find_area_at(current_input);
+        if (area && (area->get_type() & DECORATION_AREA_MOVE_BIT))
+        {
+            if (timer.is_connected())
+            {
+                double_click_at_release = true;
+            } else
+            {
+                timer.set_timeout(300, [] () { return false; });
+            }
+        }
+
+        if (area && (area->get_type() & DECORATION_AREA_RESIZE_BIT) && (button == BTN_LEFT))
+        {
+            return {DECORATION_ACTION_RESIZE, calculate_resize_edges()};
+        }
+
+        if (area && (area->get_type() == DECORATION_AREA_BUTTON))
+        {
+            area->as_button().set_pressed(true);
+        }
+
+        is_grabbed  = true;
+        grab_origin = current_input.value_or(wf::pointf_t{0.0, 0.0});
+    }
+
+    if (!pressed && double_click_at_release)
+    {
+        double_click_at_release = false;
+        if (button == BTN_LEFT)
+        {
+            return {DECORATION_ACTION_TOGGLE_MAXIMIZE, 0};
+        }
+    } else if (!pressed && is_grabbed)
+    {
+        is_grabbed = false;
+        auto begin_area = find_area_at(grab_origin);
+        auto end_area   = find_area_at(current_input);
+
+        if (begin_area && (begin_area->get_type() == DECORATION_AREA_BUTTON))
+        {
+            begin_area->as_button().set_pressed(false);
+            if (end_area && (begin_area == end_area))
+            {
+                switch (begin_area->as_button().get_button_type())
+                {
+                  case BUTTON_CLOSE:
+                    if (button == BTN_LEFT)
+                    {
+                        return {DECORATION_ACTION_CLOSE, 0};
+                    }
+
+                    break;
+
+                  case BUTTON_TOGGLE_MAXIMIZE:
+                    if (button == BTN_LEFT)
+                    {
+                        return {DECORATION_ACTION_TOGGLE_MAXIMIZE, 0};
+                    } else if (button == BTN_MIDDLE)
+                    {
+                        return {DECORATION_ACTION_TOGGLE_MAXIMIZE_VERTICAL, 0};
+                    } else if (button == BTN_RIGHT)
+                    {
+                        return {DECORATION_ACTION_TOGGLE_MAXIMIZE_HORIZONTAL, 0};
+                    }
+
+                    break;
+
+                  case BUTTON_MINIMIZE:
+                    if (button == BTN_LEFT)
+                    {
+                        return {DECORATION_ACTION_MINIMIZE, 0};
+                    }
+
+                    break;
+
+                  default:
+                    break;
+                }
+            }
+        }
+    }
+
+    return {DECORATION_ACTION_NONE, 0};
+}
+
+/**
+ * Find the layout area at the given coordinates, if any
+ * @return The layout area or null on failure
+ */
+nonstd::observer_ptr<decoration_area_t> decoration_layout_t::find_area_at(std::optional<wf::pointf_t> point)
+{
+    if (!point)
+    {
+        return nullptr;
+    }
+
+    for (auto& area : this->layout_areas)
+    {
+        if (area->get_geometry() & *point)
+        {
+            return {area};
+        }
+    }
+
+    return nullptr;
+}
+
+/** Calculate resize edges based on @current_input */
+uint32_t decoration_layout_t::calculate_resize_edges() const
+{
+    if (!this->current_input.has_value())
+    {
+        return 0;
+    }
+
+    uint32_t edges = 0;
+    for (auto& area : layout_areas)
+    {
+        if (area->get_geometry() & *this->current_input)
+        {
+            if (area->get_type() & DECORATION_AREA_RESIZE_BIT)
+            {
+                edges |= (area->get_type() & ~DECORATION_AREA_RESIZE_BIT);
+            }
+        }
+    }
+
+    return edges;
+}
+
+/** Update the cursor based on @current_input */
+void decoration_layout_t::update_cursor() const
+{
+    uint32_t edges   = calculate_resize_edges();
+    auto cursor_name = edges > 0 ?
+        wlr_xcursor_get_resize_name((wlr_edges)edges) : "default";
+    wf::get_core().set_cursor(cursor_name);
+}
+
+void decoration_layout_t::handle_focus_lost()
+{
+    if (is_grabbed)
+    {
+        this->is_grabbed = false;
+        auto area = find_area_at(grab_origin);
+        if (area && (area->get_type() == DECORATION_AREA_BUTTON))
+        {
+            area->as_button().set_pressed(false);
+        }
+    }
+
+    this->unset_hover(current_input);
+}
+}
+}
+}

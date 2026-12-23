@@ -1,0 +1,125 @@
+#!/bin/bash
+# Instala o boot silencioso estilo macOS (logo do Arch Linux + barra de carregamento via Plymouth)
+# + cria entrada "Arch Linux (Verbose)" no systemd-boot (equivalente ao -v do Hackintosh).
+set -euo pipefail
+
+if [ "$EUID" -ne 0 ]; then
+    echo "Execute com sudo: sudo $0"
+    exit 1
+fi
+
+if ! command -v plymouth-set-default-theme >/dev/null 2>&1; then
+    echo "Plymouth não instalado. Primeiro rode: sudo pacman -S plymouth"
+    exit 1
+fi
+
+TARGET_USER="${SUDO_USER:-$USER}"
+USER_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
+SRC_DIR="${USER_HOME}/.local/share/snowleopard-plymouth"
+DST_DIR="/usr/share/plymouth/themes/arch-snowleopard"
+
+echo "1/4 Instalando tema Plymouth em $DST_DIR..."
+mkdir -p "$DST_DIR"
+cp -f "$SRC_DIR/arch-snowleopard.plymouth" "$DST_DIR/"
+cp -f "$SRC_DIR/arch-snowleopard.script" "$DST_DIR/"
+cp -f "$SRC_DIR/logo.png" "$DST_DIR/"
+cp -f "$SRC_DIR/progress_box.png" "$DST_DIR/"
+cp -f "$SRC_DIR/progress_bar.png" "$DST_DIR/"
+chmod 644 "$DST_DIR"/*
+
+echo "2/4 Configurando /etc/mkinitcpio.conf (early KMS amdgpu + hook plymouth)..."
+if [ ! -f /etc/mkinitcpio.conf.bak-snowleopard ]; then
+    cp -a /etc/mkinitcpio.conf /etc/mkinitcpio.conf.bak-snowleopard
+fi
+python3 - <<'EOF'
+import re
+from pathlib import Path
+
+p = Path("/etc/mkinitcpio.conf")
+txt = p.read_text(encoding="utf-8")
+
+# Add amdgpu to MODULES=(...) if absent
+def patch_modules(m):
+    inner = m.group(1).strip()
+    mods = inner.split() if inner else []
+    if "amdgpu" not in mods:
+        mods.insert(0, "amdgpu")
+    return f"MODULES=({' '.join(mods)})"
+
+txt = re.sub(r"^MODULES=\(([^)]*)\)", patch_modules, txt, count=1, flags=re.MULTILINE)
+
+# Add plymouth right after systemd in HOOKS=(...) if absent
+def patch_hooks(m):
+    hooks = m.group(1).split()
+    if "plymouth" not in hooks:
+        if "systemd" in hooks:
+            hooks.insert(hooks.index("systemd") + 1, "plymouth")
+        elif "udev" in hooks:
+            hooks.insert(hooks.index("udev") + 1, "plymouth")
+        else:
+            hooks.insert(1, "plymouth")
+    return f"HOOKS=({' '.join(hooks)})"
+
+txt = re.sub(r"^HOOKS=\(([^)]*)\)", patch_hooks, txt, count=1, flags=re.MULTILINE)
+p.write_text(txt, encoding="utf-8")
+EOF
+
+echo "3/4 Configurando systemd-boot (boot silencioso + entrada Verbose estilo -v, mantendo loader.conf intacto)..."
+ARCH_ENTRY="/boot/loader/entries/arch.conf"
+VERB_ENTRY="/boot/loader/entries/arch-verbose.conf"
+
+if [ -f "$ARCH_ENTRY" ]; then
+    if [ ! -f "${ARCH_ENTRY}.bak-snowleopard" ]; then
+        cp -a "$ARCH_ENTRY" "${ARCH_ENTRY}.bak-snowleopard"
+    fi
+    python3 - <<'EOF'
+import re
+from pathlib import Path
+
+arch_p = Path("/boot/loader/entries/arch.conf")
+verb_p = Path("/boot/loader/entries/arch-verbose.conf")
+orig = arch_p.read_text(encoding="utf-8")
+
+# Clean base options (for verbose entry)
+silent_flags = [
+    "quiet", "splash", "loglevel=3",
+    "systemd.show_status=auto", "rd.udev.log_level=3",
+    "vt.global_cursor_default=0",
+]
+
+def clean_opts(line):
+    parts = line.split()
+    kept = [tok for tok in parts[1:] if tok not in silent_flags]
+    return "options " + " ".join(kept)
+
+def silent_opts(line):
+    parts = line.split()
+    kept = [tok for tok in parts[1:] if tok not in silent_flags]
+    return "options " + " ".join(kept + silent_flags)
+
+verb_lines = []
+silent_lines = []
+for ln in orig.splitlines():
+    if ln.startswith("title "):
+        verb_lines.append("title Arch Linux (Verbose)")
+        silent_lines.append(ln)
+    elif ln.startswith("options "):
+        verb_lines.append(clean_opts(ln))
+        silent_lines.append(silent_opts(ln))
+    else:
+        verb_lines.append(ln)
+        silent_lines.append(ln)
+
+verb_p.write_text("\n".join(verb_lines) + "\n", encoding="utf-8")
+arch_p.write_text("\n".join(silent_lines) + "\n", encoding="utf-8")
+EOF
+fi
+
+echo "4/4 Ativando tema 'arch-snowleopard' e regenerando initramfs (mkinitcpio -P)..."
+plymouth-set-default-theme -R arch-snowleopard
+
+echo ""
+echo "✓ Boot silencioso estilo macOS com logo do Arch Linux instalado com sucesso!"
+echo "  • Boot normal: logo branco do Arch Linux + barra de carregamento suave (aperte Esc para ver logs)"
+echo "  • Boot Verbose (-v): selecione 'Arch Linux (Verbose)' no menu de boot"
+echo "  • Backups salvos com sufixo .bak-snowleopard"

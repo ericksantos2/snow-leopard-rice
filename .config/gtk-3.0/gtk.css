@@ -1,0 +1,193 @@
+/* SNOWLEOPARD_ACCENT_START */
+@define-color accent_bg_color #2080eb;
+@define-color accent_color #2080eb;
+/* SNOWLEOPARD_ACCENT_END */
+/* SNOWLEOPARD_THUNAR_START */
+window.thunar {
+    background-color: #1e1e1e;
+    color: #e8e8e8;
+}
+
+window.thunar menubar {
+    background-color: #282828;
+    color: #e8e8e8;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 2px 6px;
+    box-shadow: none;
+}
+
+window.thunar menubar > menuitem {
+    padding: 3px 9px;
+    border-radius: 5px;
+}
+
+window.thunar menubar > menuitem:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+window.thunar toolbar {
+    background-color: #282828;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 5px 8px;
+    box-shadow: none;
+}
+
+window.thunar toolbar button,
+window.thunar .location-bar button {
+    background-image: none;
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    box-shadow: none;
+    color: #e8e8e8;
+    padding: 4px 7px;
+    min-height: 26px;
+    transition: background-color 120ms ease;
+}
+
+window.thunar toolbar button:hover,
+window.thunar .location-bar button:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+window.thunar toolbar button:active,
+window.thunar toolbar button:checked,
+window.thunar .location-bar button:active,
+window.thunar .location-bar button:checked {
+    background-color: rgba(255, 255, 255, 0.14);
+}
+
+window.thunar toolbar entry,
+window.thunar .location-bar entry {
+    background-image: none;
+    background-color: rgba(255, 255, 255, 0.06);
+    color: #e8e8e8;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 7px;
+    box-shadow: none;
+    padding: 3px 10px;
+    min-height: 26px;
+}
+
+window.thunar toolbar entry:focus,
+window.thunar .location-bar entry:focus {
+    background-color: rgba(255, 255, 255, 0.09);
+    border-color: alpha(@accent_bg_color, 0.80);
+    box-shadow: 0 0 0 2px alpha(@accent_bg_color, 0.22);
+}
+
+window.thunar paned > separator {
+    background-color: rgba(255, 255, 255, 0.08);
+    min-width: 1px;
+    min-height: 1px;
+}
+
+window.thunar .shortcuts-pane,
+window.thunar .shortcuts-pane scrolledwindow,
+window.thunar .shortcuts-pane treeview.view,
+window.thunar .sidebar,
+window.thunar .sidebar treeview.view {
+    background-color: #252525;
+    color: #e8e8e8;
+}
+
+window.thunar .shortcuts-pane treeview.view,
+window.thunar .sidebar treeview.view {
+    padding: 4px 8px;
+}
+
+window.thunar .shortcuts-pane treeview.view:hover,
+window.thunar .sidebar treeview.view:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+window.thunar .shortcuts-pane treeview.view:selected,
+window.thunar .sidebar treeview.view:selected {
+    background-color: @accent_bg_color;
+    color: #ffffff;
+}
+
+window.thunar .standard-view,
+window.thunar .standard-view treeview.view,
+window.thunar .standard-view iconview {
+    background-color: #1e1e1e;
+    color: #e8e8e8;
+}
+
+window.thunar .standard-view treeview.view {
+    padding: 3px 6px;
+}
+
+window.thunar .standard-view treeview.view:selected,
+window.thunar .standard-view iconview:selected {
+    background-color: @accent_bg_color;
+    color: #ffffff;
+}
+
+window.thunar .standard-view treeview header button {
+    background-image: none;
+    background-color: #232323;
+    color: #9c9c9c;
+    border: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: none;
+    padding: 5px 8px;
+    font-weight: 600;
+    font-size: 0.92em;
+}
+
+window.thunar .standard-view treeview header button:last-child {
+    border-right: none;
+}
+
+window.thunar .standard-view treeview header button:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+    color: #e8e8e8;
+}
+
+window.thunar notebook > header {
+    background-color: #282828;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+window.thunar notebook > header tab {
+    background-image: none;
+    background-color: transparent;
+    border: none;
+    border-radius: 6px;
+    margin: 3px 4px;
+    padding: 3px 10px;
+    color: #9c9c9c;
+}
+
+window.thunar notebook > header tab:checked {
+    background-color: rgba(255, 255, 255, 0.14);
+    color: #e8e8e8;
+}
+
+window.thunar statusbar {
+    background-color: #232323;
+    color: #9c9c9c;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 2px 8px;
+    font-size: 0.92em;
+}
+
+window.thunar scrollbar {
+    background-color: transparent;
+    border: none;
+}
+
+window.thunar scrollbar slider {
+    background-color: rgba(255, 255, 255, 0.22);
+    border-radius: 999px;
+    min-width: 6px;
+    min-height: 6px;
+    margin: 2px;
+}
+
+window.thunar scrollbar slider:hover {
+    background-color: rgba(255, 255, 255, 0.38);
+}
+/* SNOWLEOPARD_THUNAR_END */

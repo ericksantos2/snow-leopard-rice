@@ -1,0 +1,28 @@
+#!/bin/bash
+# Snow Leopard Modernized — Screen Lock wrapper (Super+L / Arch Menu)
+set -u
+
+if pgrep -x hyprlock >/dev/null 2>&1; then
+    exit 0
+fi
+
+# Fecha overlays abertos antes de travar a tela
+RT_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+for sock in snowleopard-launchpad.sock snowleopard-downloads-fan.sock snowleopard-mc.sock; do
+    if [ -S "$RT_DIR/$sock" ]; then
+        python3 -c "import socket,sys; s=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM); s.sendto(b'close',sys.argv[1]); s.close()" "$RT_DIR/$sock" 2>/dev/null || true
+    fi
+done
+for pidf in snowleopard-arch-menu.pid snowleopard-app-menu.pid snowleopard-volume-popover.pid snowleopard-calendar-popover.pid; do
+    if [ -f "$RT_DIR/$pidf" ]; then
+        kill -TERM "$(cat "$RT_DIR/$pidf" 2>/dev/null)" 2>/dev/null || true
+    fi
+done
+
+if ! command -v hyprlock >/dev/null 2>&1; then
+    notify-send -u normal "Bloquear Tela" "Instale o hyprlock para usar Super+L: sudo pacman -S hyprlock" 2>/dev/null || true
+    echo "hyprlock não instalado. Execute: sudo pacman -S hyprlock" >&2
+    exit 1
+fi
+
+exec hyprlock --config "$HOME/.config/hypr/hyprlock.conf"

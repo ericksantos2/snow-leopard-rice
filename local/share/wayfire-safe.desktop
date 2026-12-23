@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Wayfire Segurança
+Comment=Wayfire em modo de segurança (configuração mínima e plugins padrão)
+Exec=__HOME__/.local/bin/wayfire-safe
+TryExec=/usr/bin/wayfire
+Icon=
+Type=Application
+DesktopNames=Wayfire;wlroots

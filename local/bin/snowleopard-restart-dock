@@ -1,0 +1,17 @@
+#!/bin/bash
+set -u
+systemctl --user stop snowleopard-dock-manual.service >/dev/null 2>&1 || true
+systemctl --user reset-failed snowleopard-dock-manual.service >/dev/null 2>&1 || true
+killall -9 snowleopard-dock >/dev/null 2>&1 || true
+sleep 0.15
+
+WDISP="${WAYLAND_DISPLAY:-wayland-1}"
+WSOCK="${WAYFIRE_SOCKET:-/run/user/$(id -u)/wayfire-${WDISP}-.socket}"
+if [ ! -S "$WSOCK" ]; then
+    WSOCK="$(ls /run/user/$(id -u)/wayfire-*.socket 2>/dev/null | head -n 1 || true)"
+fi
+
+exec systemd-run --user --unit=snowleopard-dock-manual \
+    --setenv="WAYLAND_DISPLAY=$WDISP" \
+    --setenv="WAYFIRE_SOCKET=$WSOCK" \
+    ${HOME}/.local/bin/snowleopard-dock

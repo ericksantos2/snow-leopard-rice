@@ -1,0 +1,206 @@
+/* =========================================================
+ * Snow Leopard Modernized — Waybar Theme (Dark Mode)
+ * ========================================================= */
+
+* {
+    font-family: "Inter", "JetBrainsMono Nerd Font", monospace;
+    font-size: 13.5px;
+    font-weight: 500;
+    min-height: 0;
+    border: none;
+    border-radius: 0;
+}
+
+window#waybar {
+    background: linear-gradient(
+        to bottom,
+        rgba(46, 46, 46, 0.90) 0%,
+        rgba(34, 34, 34, 0.90) 52%,
+        rgba(26, 26, 26, 0.92) 100%
+    );
+    color: #f0f0f0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.35);
+}
+
+tooltip,
+window.tooltip {
+    background: rgba(34, 34, 34, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 7px;
+    color: #f0f0f0;
+    text-shadow: none;
+}
+
+tooltip *,
+tooltip label,
+window.tooltip label {
+    color: #f0f0f0;
+    font-family: "Inter", sans-serif;
+    font-size: 12px;
+    font-weight: 400;
+    text-shadow: none;
+    padding: 3px 7px;
+}
+
+/* ---- Esquerda: Logo Arch + App Ativo + Barra de Menus Contextual ---- */
+#custom-launcher {
+    font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
+    font-size: 20px;
+    color: #f0f4fa;
+    padding: 0 12px 0 14px;
+    margin: 2px 2px 2px 4px;
+    border-radius: 5px;
+    transition: background 120ms ease;
+}
+
+#custom-app-name {
+    font-weight: 700;
+    color: #f4f7fc;
+    padding: 0 10px;
+    margin: 2px 2px 2px 0;
+    border-radius: 5px;
+    transition: background 120ms ease;
+}
+
+#custom-app-name label {
+    font-weight: 700;
+    color: inherit;
+}
+
+#custom-app-name.empty,
+#custom-menu-file.empty,
+#custom-menu-edit.empty,
+#custom-menu-view.empty,
+#custom-menu-window.empty {
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+}
+
+#custom-menu-file,
+#custom-menu-edit,
+#custom-menu-view,
+#custom-menu-window {
+    font-weight: 500;
+    color: #dce2ec;
+    padding: 0 9px;
+    margin: 2px 1px;
+    border-radius: 5px;
+    transition: background 120ms ease;
+}
+
+/* ---- Centro: Workspaces com pílula Aqua ---- */
+#custom-ws1,
+#custom-ws2,
+#custom-ws3,
+#custom-ws4 {
+    color: #cfd6e2;
+    background: transparent;
+    padding: 0 9px;
+    margin: 3px 2px;
+    border-radius: 6px;
+    font-weight: 600;
+    border: 1px solid transparent;
+    transition: all 150ms ease;
+}
+
+widget:hover #custom-ws1,
+#custom-ws1:hover,
+#custom-ws1.sl-hover,
+widget:hover #custom-ws2,
+#custom-ws2:hover,
+#custom-ws2.sl-hover,
+widget:hover #custom-ws3,
+#custom-ws3:hover,
+#custom-ws3.sl-hover,
+widget:hover #custom-ws4,
+#custom-ws4:hover,
+#custom-ws4.sl-hover {
+    background: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+#custom-ws1.active,
+#custom-ws2.active,
+#custom-ws3.active,
+#custom-ws4.active {
+    color: #ffffff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 3px rgba(0, 0, 0, 0.35);
+    text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.35);
+}
+
+/* ---- Direita: Tray, Áudio, Relógio, Busca, Central de Notificações ---- */
+#tray {
+    color: #eef2f8;
+    padding: 0 10px;
+    margin: 2px 4px;
+}
+
+#tray > widget {
+    padding: 0 3px;
+}
+
+#wireplumber,
+#clock,
+#custom-search,
+#custom-notifications {
+    color: #eef2f8;
+    padding: 0 9px;
+    margin: 2px 1px;
+    border-radius: 5px;
+    transition: background 120ms ease;
+}
+
+widget:hover #wireplumber,
+#wireplumber:hover,
+#wireplumber.sl-hover,
+widget:hover #clock,
+#clock:hover,
+#clock.sl-hover,
+widget:hover #custom-search,
+#custom-search:hover,
+#custom-search.sl-hover,
+widget:hover #custom-notifications,
+#custom-notifications:hover,
+#custom-notifications.sl-hover {
+    background: rgba(255, 255, 255, 0.18);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+#wireplumber {
+    font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
+    font-size: 19px;
+    padding: 0 10px;
+}
+
+#wireplumber.muted {
+    color: #7d8696;
+}
+
+#clock {
+    font-weight: 600;
+    padding: 0 10px;
+}
+
+#custom-search {
+    font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
+    font-size: 18px;
+    padding: 0 10px;
+}
+
+#custom-notifications {
+    font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
+    font-size: 15px;
+    padding: 0 12px 0 9px;
+    margin-right: 6px;
+}
+
+#tray > .passive {
+    -gtk-icon-effect: dim;
+}
+
+#tray > .needs-attention {
+    -gtk-icon-effect: highlight;
+}

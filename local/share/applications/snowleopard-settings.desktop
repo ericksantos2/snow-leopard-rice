@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Ajustes do Sistema
+GenericName=Configurações do Sistema
+Comment=Aparência, Modo Escuro, Dock, Planos de Fundo e Atalhos do Snow Leopard
+Exec=__HOME__/.local/bin/snowleopard-settings
+Icon=snowleopard-settings
+Terminal=false
+Categories=Settings;System;
+Keywords=ajustes;configurações;settings;tema;dark;escuro;dock;wallpaper;atalhos;binds;
+StartupWMClass=com.snowleopard.settings
