@@ -1,0 +1,24 @@
+# Instruções para Agentes de IA (`AGENTS.md`)
+
+Este arquivo define as convenções deste monorepo (**Snow Leopard Modernized — Wayfire**).
+
+## Commits e Idioma
+
+* **Todas as mensagens de commit devem ser escritas em português (pt-BR)**, seguindo o padrão Conventional Commits:
+  * `feat: ...` — nova funcionalidade
+  * `fix: ...` — correção de bug
+  * `docs: ...` — alterações de documentação (`README.md`, etc.)
+  * `chore: ...` — organização, scripts, build, manutenção
+  * `refactor: ...` — refatoração sem mudança de comportamento
+* Exemplo: `docs: adiciona links rápidos no README e define repositório no install.sh`
+* Respostas, comentários novos e documentação também devem ser preferencialmente em **português (pt-BR)**.
+
+## Regras do Monorepo
+
+* **Não commitar artefatos gerados:** `dist/`, `release/` e `src/snowleopard-settings/target/` ficam fora do Git (já listados no `.gitignore`).
+* **Portabilidade:** nunca use caminhos fixos de usuário (ex.: `/home/usuario`) ou UIDs fixos.
+  * Em scripts Python/Bash e código C++/Rust: use `$HOME`, `Path.home()`, `os.path.expanduser("~")` ou `SUDO_USER`.
+  * Em arquivos de configuração estáticos (`.config/` e `local/share/`): use os placeholders `__HOME__`, `__UID__`, `__DISPLAY_NAME__` e `__INITIAL__`, que são substituídos pelo `install.sh`.
+* **Build e validação:** após alterar código C++, C, Rust ou `wayfire-plugins/`, valide com `./scripts/build-all.sh` (ou `--only <alvo>`). Após alterar scripts Bash, valide com `bash -n`.
+* **Releases:** binários pré-compilados vão no release de código (`snowleopard-prebuilt-linux-<arch>.tar.gz` + `SHA256SUMS.txt`), e ícones/cursores (`WhiteSur` + `macOS`) vão na tag dedicada `assets-v1` (`snowleopard-icons-cursors.tar.xz` + `SHA256SUMS-assets.txt`).
+* **Licenças:** o código em `wayfire-plugins/` deriva do Wayfire v0.11.0 (MIT — mantenha `wayfire-plugins/LICENSE`). Os ícones/cursores em `assets-v1` são GPL-3.0.
