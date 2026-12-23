@@ -4,7 +4,7 @@ Monorepo da interface desktop **Snow Leopard Modernized** construída sobre o co
 
 **Acesso rápido:** [Instalação rápida](#como-instalar-installsh) · [Dependências](#dependências-arch-linux) · [Como Compilar](#como-compilar-build) · [Releases no GitHub](https://github.com/ericksantos2/snow-leopard-rice/releases) · [Arquitetura & Stack](#arquitetura--stack) · [Pós-instalação](#pós-instalação) · [Licença](#licença-e-créditos)
 
-> **Atalhos de instalação:** [Instalar via Releases (pré-compilado)](#modo-1--baixando-tudo-do-github-releases-padrão) | [Instalar com build local (`--local`)](#modo-2--usando-binários-compilados-localmente---local) | [Publicar Releases](#preparando-e-publicando-binários-e-assets-no-github-releases) | [Estrutura do repo](#estrutura-do-monorepo)
+> **Atalhos de instalação:** [Instalar via `curl` (1 comando)](#modo-1--instalação-em-1-comando-via-curl-padrão-sem-precisar-clonar) | [Instalar com build local (`--local`)](#modo-2--usando-binários-compilados-localmente---local) | [Publicar Releases](#preparando-e-publicando-binários-e-assets-no-github-releases) | [Estrutura do repo](#estrutura-do-monorepo)
 
 ---
 
@@ -257,18 +257,32 @@ O [install.sh](install.sh) já vem configurado com `GITHUB_REPO="ericksantos2/sn
 
 ## Como Instalar (`install.sh`)
 
-O script `./install.sh` faz backup automático das suas configurações atuais (em `~/.backup-snowleopard-YYYYMMDD-HHMMSS/`), copia `.config/` e `local/`, ajusta os caminhos para o seu `$HOME`/`$UID`, instala os binários compilados e baixa/instala automaticamente os ícones (`WhiteSur`) e cursores (`macOS`) da tag `assets-v1`.
+O script `install.sh` faz backup automático das suas configurações atuais (em `~/.backup-snowleopard-YYYYMMDD-HHMMSS/`), copia `.config/` e `local/`, ajusta os caminhos para o seu `$HOME`/`$UID`, instala os binários pré-compilados de `latest` e baixa/instala automaticamente os ícones (`WhiteSur`) e cursores (`macOS`) da tag `assets-v1`.
 
-### Modo 1 — Baixando tudo do GitHub Releases (padrão)
+### Modo 1 — Instalação em 1 comando via `curl` (padrão, sem precisar clonar)
+
+> Requer `git`, `curl`, `tar`, `xz` e `python` instalados (`sudo pacman -S git curl tar xz python`).
 
 ```bash
-# Clonar e instalar tudo (binários de 'latest' + ícones/cursores de 'assets-v1'):
+curl -fsSL https://raw.githubusercontent.com/ericksantos2/snow-leopard-rice/main/install.sh | bash
+```
+
+Também é possível passar opções via `bash -s --`:
+
+```bash
+# Simular sem alterar arquivos:
+curl -fsSL https://raw.githubusercontent.com/ericksantos2/snow-leopard-rice/main/install.sh | bash -s -- --dry-run
+
+# Instalar uma versão específica ou manter o clone salvo numa pasta:
+curl -fsSL https://raw.githubusercontent.com/ericksantos2/snow-leopard-rice/main/install.sh | bash -s -- --release v1.0.0 --clone-dir ~/snow-leopard-rice
+```
+
+Ou, se preferir clonar manualmente antes:
+
+```bash
 git clone https://github.com/ericksantos2/snow-leopard-rice.git
 cd snow-leopard-rice
 ./install.sh
-
-# Ou especificando o repositório e/ou tags diretamente na linha de comando:
-./install.sh --repo ericksantos2/snow-leopard-rice --release v1.0.0 --assets-release assets-v1
 ```
 
 ### Modo 2 — Usando binários compilados localmente (`--local`)
