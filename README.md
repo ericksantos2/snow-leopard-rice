@@ -2,6 +2,10 @@
 
 Monorepo da interface desktop **Snow Leopard Modernized** construída sobre o compositor **Wayfire** (Wayland) no Arch Linux, combinando aplicativos nativos em **C++**, **C** e **Rust**, plugins customizados do Wayfire (incluindo efeito *Genie* e barra de título estilo macOS) e popovers/scripts em **Python (GTK4)**.
 
+**Acesso rápido:** [Instalação rápida](#como-instalar-installsh) · [Dependências](#dependências-arch-linux) · [Como Compilar](#como-compilar-build) · [Releases no GitHub](https://github.com/ericksantos2/snow-leopard-rice/releases) · [Arquitetura & Stack](#arquitetura--stack) · [Pós-instalação](#pós-instalação) · [Licença](#licença-e-créditos)
+
+> **Atalhos de instalação:** [Instalar via Releases (pré-compilado)](#modo-1--baixando-tudo-do-github-releases-padrão) | [Instalar com build local (`--local`)](#modo-2--usando-binários-compilados-localmente---local) | [Publicar Releases](#preparando-e-publicando-binários-e-assets-no-github-releases) | [Estrutura do repo](#estrutura-do-monorepo)
+
 ---
 
 ## Arquitetura & Stack
@@ -247,7 +251,7 @@ No GitHub, crie o Release (ex.: `v1.0.0`, marcado como **Latest**) e suba esses 
 
 ### 3. Aponte o `install.sh` para o seu repositório
 
-Edite `GITHUB_REPO` no topo do [install.sh](install.sh) substituindo `SEU_USUARIO/projeto-interface` pelo seu `usuario/repositorio` real.
+O [install.sh](install.sh) já vem configurado com `GITHUB_REPO="ericksantos2/snow-leopard-rice"` (pode ser sobrescrito via `--repo`).
 
 ---
 
@@ -258,12 +262,13 @@ O script `./install.sh` faz backup automático das suas configurações atuais (
 ### Modo 1 — Baixando tudo do GitHub Releases (padrão)
 
 ```bash
-# Usa GITHUB_REPO, binários de 'latest' e ícones/cursores de 'assets-v1':
+# Clonar e instalar tudo (binários de 'latest' + ícones/cursores de 'assets-v1'):
+git clone https://github.com/ericksantos2/snow-leopard-rice.git
+cd snow-leopard-rice
 ./install.sh
 
 # Ou especificando o repositório e/ou tags diretamente na linha de comando:
-./install.sh --repo SEU_USUARIO/projeto-interface
-./install.sh --repo SEU_USUARIO/projeto-interface --release v1.0.0 --assets-release assets-v1
+./install.sh --repo ericksantos2/snow-leopard-rice --release v1.0.0 --assets-release assets-v1
 ```
 
 ### Modo 2 — Usando binários compilados localmente (`--local`)

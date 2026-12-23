@@ -16,9 +16,9 @@
 set -euo pipefail
 
 # ==============================================================================
-# CONFIGURAÇÃO DO REPOSITÓRIO GITHUB (PREENCHA QUANDO PUBLICAR OS RELEASES)
+# CONFIGURAÇÃO DO REPOSITÓRIO GITHUB
 # ==============================================================================
-GITHUB_REPO="${SNOWLEOPARD_GITHUB_REPO:-SEU_USUARIO/projeto-interface}"
+GITHUB_REPO="${SNOWLEOPARD_GITHUB_REPO:-ericksantos2/snow-leopard-rice}"
 RELEASE_TAG="${SNOWLEOPARD_RELEASE_TAG:-latest}"
 ASSETS_RELEASE_TAG="${SNOWLEOPARD_ASSETS_TAG:-assets-v1}"
 
@@ -77,10 +77,10 @@ Outras opções:
 
 Exemplos:
   # Instalar tudo via GitHub Releases (binários de 'latest' + ícones/cursores de 'assets-v1'):
-  $0 --repo seu-usuario/projeto-interface
+  $0
 
   # Instalar uma versão específica de binários mantendo os assets de 'assets-v1':
-  $0 --repo seu-usuario/projeto-interface --release v1.0.0
+  $0 --release v1.0.0
 
   # Instalar usando o build local em ./dist (e opcionalmente o pacote local de ícones):
   ./scripts/build-all.sh
