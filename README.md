@@ -242,6 +242,15 @@ No GitHub, crie um Release com a tag **`assets-v1`**, faça upload desses dois a
 
 ### 2. Release de binários — tags `v1.0.0`, `v1.1.0`, ... (a cada atualização)
 
+**Jeito rápido (1 comando via GitHub CLI `gh`):**
+```bash
+./scripts/publish-release.sh v1.1.1 --build
+# ou via Makefile:
+make release TAG=v1.1.1 BUILD=1
+```
+Esse comando compila, empacota, gera os patch notes automaticamente a partir dos commits, faz `git push` e publica o Release já marcado como **Latest** com os artefatos anexados (use `--dry-run` para simular antes).
+
+**Ou manualmente:**
 ```bash
 ./scripts/package-release.sh --build
 # ou:
@@ -249,10 +258,10 @@ make build && make package
 ```
 
 Isso gera em `./release/`:
-- `snowleopard-prebuilt-linux-x86_64.tar.gz` (~1,8 MB)
+- `snowleopard-prebuilt-linux-x86_64.tar.gz` (~1,9 MB)
 - `SHA256SUMS.txt`
 
-No GitHub, crie o Release (ex.: `v1.0.0`, marcado como **Latest**) e suba esses dois arquivos.
+No GitHub, crie o Release (ex.: `v1.1.1`, marcado como **Latest**) e suba esses dois arquivos.
 
 ### 3. Aponte o `install.sh` para o seu repositório
 

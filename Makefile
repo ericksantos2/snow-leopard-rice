@@ -1,4 +1,4 @@
-.PHONY: all build build-shell build-cpp build-c build-rust build-wayfire-plugins package package-assets install-local clean help
+.PHONY: all build build-shell build-cpp build-c build-rust build-wayfire-plugins package package-assets release install-local clean help
 
 DIST_DIR ?= dist
 
@@ -14,6 +14,7 @@ help:
 	@echo "  make build-wayfire-plugins - Compila apenas os 4 plugins customizados do Wayfire"
 	@echo "  make package               - Gera ./release/snowleopard-prebuilt-linux-$$(uname -m).tar.gz"
 	@echo "  make package-assets        - Gera ./release/snowleopard-icons-cursors.tar.xz (para tag assets-v1)"
+	@echo "  make release TAG=v1.1.1    - Faz push e publica Release no GitHub via gh (use BUILD=1 para recompilar)"
 	@echo "  make install-local         - Instala usando os binários compilados em ./dist/"
 	@echo "  make clean                 - Remove ./dist, ./release e ./src/snowleopard-settings/target"
 
@@ -40,6 +41,10 @@ package:
 
 package-assets:
 	./scripts/package-release.sh --assets-only
+
+release:
+	@test -n "$(TAG)" || (echo "Uso: make release TAG=v1.1.1 [BUILD=1]" >&2; exit 1)
+	./scripts/publish-release.sh "$(TAG)" $(if $(filter 1,$(BUILD)),--build,)
 
 install-local:
 	./install.sh --local "$(DIST_DIR)"
