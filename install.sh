@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Snow Leopard Modernized (Wayfire) — Instalador
+# Snow Leopard Modernized (Wayfire) — Instalador & Atualizador
 #
-# Instalação em um único comando (sem precisar clonar antes):
+# Instalação / atualização em um único comando (sem precisar clonar antes):
 #   curl -fsSL https://raw.githubusercontent.com/ericksantos2/snow-leopard-rice/main/install.sh | bash
 #
-# Modos de instalação dos binários nativos (C++, C, Rust e plugins Wayfire):
+# Comportamento de versão:
+#   - Salva a versão instalada em ~/.config/snowleopard/installed-version.
+#   - Ao rodar novamente, compara com a versão mais recente nos Releases do GitHub:
+#       • Se houver versão mais nova -> atualiza automaticamente (preservando
+#         settings.json, dock.json e launchpad-groups.json, e sem rebaixar os
+#         ícones/cursores se a tag assets-v1 já estiver instalada).
+#       • Se já estiver atualizado -> avisa e encerra sem rebaixar nada
+#         (use --force para forçar reinstalação).
+#
+# Modos de obtenção dos binários nativos (C++, C, Rust e plugins Wayfire):
 #   1) GitHub Releases (padrão): baixa o pacote pré-compilado da aba Releases
 #   2) Build local (--local [DIR|TARBALL]): usa artefatos compilados localmente
-#
-# Ícones (WhiteSur) e cursores (macOS):
-#   - Baixados automaticamente da tag dedicada (padrão: assets-v1).
-#   - Também suporta pacote local (--local-assets) ou pular (--skip-assets).
 # ==============================================================================
 set -euo pipefail
 
@@ -24,6 +29,7 @@ main() {
     local ASSETS_RELEASE_TAG="${SNOWLEOPARD_ASSETS_TAG:-assets-v1}"
     local CLONE_BRANCH="${SNOWLEOPARD_BRANCH:-main}"
     local CLONE_DIR=""
+    local VERSION_FILE="${HOME}/.config/snowleopard/installed-version"
 
     local SELF_PATH="${BASH_SOURCE[0]:-}"
     local SCRIPT_DIR=""
@@ -37,9 +43,13 @@ main() {
     local ASSETS_TAR_NAME="snowleopard-icons-cursors.tar.xz"
 
     local MODE="release"        # release | local | configs-only
+    local EXPLICIT_RELEASE=0
     local LOCAL_PATH=""
     local LOCAL_ASSETS_PATH=""
     local SKIP_ASSETS=0
+    local FORCE=0
+    local RESET_CONFIGS=0
+    local CHECK_UPDATE_ONLY=0
     local DRY_RUN=0
     local SKIP_BACKUP=0
     local WITH_SDDM=0
@@ -54,7 +64,7 @@ main() {
     usage() {
         cat <<EOF
 Uso:
-  # Instalação direta em um comando (clona o repo automaticamente):
+  # Instalação ou atualização automática em um comando:
   curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPO}/main/install.sh | bash
 
   # Passando opções via curl:
@@ -63,22 +73,29 @@ Uso:
   # Ou rodando localmente após clonar o repositório:
   ./install.sh [opções]
 
-Instala a interface Snow Leopard Modernized no diretório do usuário (~/.config e ~/.local).
+Instala ou atualiza a interface Snow Leopard Modernized (~/.config e ~/.local).
+A versão instalada fica salva em ~/.config/snowleopard/installed-version.
 
 Modos de obtenção dos binários compilados:
   (padrão)                Baixa o pacote pré-compilado da aba Releases do GitHub
-                          (repositório: ${GITHUB_REPO})
+                          e atualiza automaticamente se houver versão mais recente
   --local [CAMINHO]       Usa binários compilados localmente em vez do GitHub.
                           CAMINHO pode ser:
                             - diretório de build com bin/ e lib/ (padrão: ./dist)
                             - arquivo .tar.gz gerado por ./scripts/package-release.sh
   --configs-only          Instala apenas configurações, scripts Python/Bash e temas
-                          (não baixa nem copia binários/plugins compilados)
+
+Opções de Versão e Atualização:
+  --check-update          Apenas verifica a versão instalada vs. versão mais recente no GitHub
+  --force                 Força reinstalação mesmo se já estiver na versão mais recente
+                          (também rebaixa ícones/cursores)
+  --reset-configs         Em atualizações, sobrescreve também settings.json, dock.json e
+                          launchpad-groups.json (por padrão eles são preservados)
 
 Opções de Repositório / Release (GitHub):
   --repo OWNER/REPO       Define o repositório GitHub (padrão: ${GITHUB_REPO})
   --branch BRANCH         Branch ao clonar automaticamente via curl (padrão: ${CLONE_BRANCH})
-  --clone-dir DIR         Mantém o clone do repositório em DIR em vez de diretório temporário
+  --clone-dir DIR         Mantém o clone do repositório em DIR em vez de pasta temporária
   --release TAG           Tag do release de binários ou 'latest' (padrão: ${RELEASE_TAG})
   --assets-release TAG    Tag dedicada dos ícones/cursores macOS (padrão: ${ASSETS_RELEASE_TAG})
 
@@ -95,14 +112,14 @@ Outras opções:
   -h, --help              Mostra esta ajuda
 
 Exemplos:
-  # 1. Instalar tudo em um comando via curl (binários 'latest' + ícones/cursores 'assets-v1'):
+  # 1. Instalar ou atualizar automaticamente em 1 comando:
   curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPO}/main/install.sh | bash
 
-  # 2. Simular instalação via curl sem modificar nada:
-  curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPO}/main/install.sh | bash -s -- --dry-run
+  # 2. Apenas checar se há atualização disponível:
+  curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPO}/main/install.sh | bash -s -- --check-update
 
-  # 3. Instalar versão específica de binários mantendo assets de 'assets-v1':
-  ./install.sh --release v1.0.0
+  # 3. Forçar reinstalação mesmo estando na mesma versão:
+  curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPO}/main/install.sh | bash -s -- --force
 
   # 4. Instalar usando build local em ./dist:
   ./scripts/build-all.sh
@@ -139,6 +156,18 @@ EOF
                 SKIP_ASSETS=1
                 shift
                 ;;
+            --force)
+                FORCE=1
+                shift
+                ;;
+            --reset-configs)
+                RESET_CONFIGS=1
+                shift
+                ;;
+            --check-update)
+                CHECK_UPDATE_ONLY=1
+                shift
+                ;;
             --repo)
                 GITHUB_REPO="$2"
                 shift 2
@@ -153,6 +182,7 @@ EOF
                 ;;
             --release)
                 RELEASE_TAG="$2"
+                EXPLICIT_RELEASE=1
                 shift 2
                 ;;
             --assets-release)
@@ -221,6 +251,132 @@ EOF
         [[ -n "$GITHUB_REPO" && "$GITHUB_REPO" != "SEU_USUARIO/projeto-interface" ]]
     }
 
+    # Compara duas versões semver (ex.: v1.1.0 vs v1.0.0) usando sort -V
+    # Retorna via stdout: "eq", "gt" (a > b) ou "lt" (a < b)
+    compare_versions() {
+        local a="${1#v}"
+        local b="${2#v}"
+        a="${a#V}"
+        b="${b#V}"
+        if [[ "$a" == "$b" ]]; then
+            echo "eq"
+            return 0
+        fi
+        local highest
+        highest="$(printf '%s\n%s\n' "$a" "$b" | sort -V | tail -n1)"
+        if [[ "$highest" == "$a" ]]; then
+            echo "gt"
+        else
+            echo "lt"
+        fi
+    }
+
+    # Resolve a tag mais recente do GitHub sem gastar limite da API (segue redirect /releases/latest)
+    resolve_latest_tag() {
+        require_cmd curl curl
+        local effective_url tag
+        effective_url="$(curl -fsSI -o /dev/null -w '%{url_effective}' -L "https://github.com/${GITHUB_REPO}/releases/latest" 2>/dev/null || true)"
+        if [[ "$effective_url" == *"/releases/tag/"* ]]; then
+            tag="${effective_url##*/releases/tag/}"
+            tag="${tag%%\?*}"
+            tag="${tag%%#*}"
+            printf '%s' "$tag"
+        fi
+    }
+
+    # Lê o estado da instalação atual (se existir)
+    local INSTALLED_VERSION=""
+    local INSTALLED_ASSETS_VERSION=""
+    local INSTALLED_SOURCE=""
+    local INSTALLED_COMMIT=""
+    local IS_UPDATE=0
+
+    if [[ -f "$VERSION_FILE" ]]; then
+        INSTALLED_VERSION="$(grep -E '^INSTALLED_VERSION=' "$VERSION_FILE" | head -n1 | cut -d= -f2- || true)"
+        INSTALLED_ASSETS_VERSION="$(grep -E '^INSTALLED_ASSETS_VERSION=' "$VERSION_FILE" | head -n1 | cut -d= -f2- || true)"
+        INSTALLED_SOURCE="$(grep -E '^INSTALLED_SOURCE=' "$VERSION_FILE" | head -n1 | cut -d= -f2- || true)"
+        INSTALLED_COMMIT="$(grep -E '^INSTALLED_COMMIT=' "$VERSION_FILE" | head -n1 | cut -d= -f2- || true)"
+    fi
+
+    # --------------------------------------------------------------------------
+    # Verificação de versão instalada vs. versão disponível no GitHub Releases
+    # --------------------------------------------------------------------------
+    local RESOLVED_TAG="$RELEASE_TAG"
+
+    if [[ "$MODE" == "release" || "$CHECK_UPDATE_ONLY" -eq 1 ]]; then
+        if ! is_repo_configured; then
+            err "O repositório GitHub (GITHUB_REPO) não está configurado."
+            exit 1
+        fi
+
+        if [[ "$RELEASE_TAG" == "latest" ]]; then
+            log "Verificando versão mais recente em ${GITHUB_REPO}..."
+            local detected_tag
+            detected_tag="$(resolve_latest_tag)"
+            if [[ -n "$detected_tag" ]]; then
+                RESOLVED_TAG="$detected_tag"
+            else
+                warn "Não foi possível resolver o número da tag 'latest'; prosseguindo com 'latest'."
+            fi
+        fi
+
+        if [[ "$CHECK_UPDATE_ONLY" -eq 1 ]]; then
+            echo "  Versão instalada : ${INSTALLED_VERSION:-não instalada}"
+            echo "  Assets instalados: ${INSTALLED_ASSETS_VERSION:-não instalados}"
+            echo "  Último release   : ${RESOLVED_TAG}"
+            if [[ -n "$INSTALLED_VERSION" && "$RESOLVED_TAG" != "latest" && "$INSTALLED_VERSION" != local* ]]; then
+                local cmp
+                cmp="$(compare_versions "$RESOLVED_TAG" "$INSTALLED_VERSION")"
+                if [[ "$cmp" == "gt" ]]; then
+                    echo ""
+                    log "Atualização disponível: ${INSTALLED_VERSION} → ${RESOLVED_TAG}"
+                    echo "  Execute para atualizar:"
+                    echo "    curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPO}/main/install.sh | bash"
+                elif [[ "$cmp" == "eq" ]]; then
+                    ok "Você já está na versão mais recente (${INSTALLED_VERSION})."
+                else
+                    ok "Versão instalada (${INSTALLED_VERSION}) é mais recente que ${RESOLVED_TAG}."
+                fi
+            fi
+            exit 0
+        fi
+
+        if [[ -n "$INSTALLED_VERSION" ]]; then
+            if [[ "$FORCE" -eq 1 ]]; then
+                IS_UPDATE=1
+                log "Reinstalação forçada (--force): ${INSTALLED_VERSION} → ${RESOLVED_TAG}"
+            elif [[ "$RESOLVED_TAG" != "latest" && "$INSTALLED_VERSION" != local* ]]; then
+                local cmp
+                cmp="$(compare_versions "$RESOLVED_TAG" "$INSTALLED_VERSION")"
+                if [[ "$cmp" == "eq" ]]; then
+                    ok "Snow Leopard Modernized já está na versão mais recente (${INSTALLED_VERSION})!"
+                    echo "  Para reinstalar mesmo assim, passe --force:"
+                    echo "    curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPO}/main/install.sh | bash -s -- --force"
+                    exit 0
+                elif [[ "$cmp" == "gt" ]]; then
+                    IS_UPDATE=1
+                    log "Nova versão disponível! Atualizando automaticamente: ${INSTALLED_VERSION} → ${RESOLVED_TAG}"
+                else
+                    if [[ "$EXPLICIT_RELEASE" -eq 1 ]]; then
+                        IS_UPDATE=1
+                        warn "Instalando versão anterior solicitada via --release: ${INSTALLED_VERSION} → ${RESOLVED_TAG}"
+                    else
+                        ok "Versão instalada (${INSTALLED_VERSION}) já é mais recente que ${RESOLVED_TAG}."
+                        echo "  Use --force para substituir pela versão ${RESOLVED_TAG}."
+                        exit 0
+                    fi
+                fi
+            else
+                IS_UPDATE=1
+                log "Atualizando instalação existente (${INSTALLED_VERSION} → ${RESOLVED_TAG})..."
+            fi
+        else
+            log "Iniciando instalação nova (versão: ${RESOLVED_TAG})..."
+        fi
+    elif [[ -n "$INSTALLED_VERSION" ]]; then
+        IS_UPDATE=1
+    fi
+
     # --------------------------------------------------------------------------
     # Diretório temporário (limpo automaticamente ao sair)
     # --------------------------------------------------------------------------
@@ -240,17 +396,17 @@ EOF
             exit 1
         fi
 
-        if ! is_repo_configured; then
-            err "GITHUB_REPO não está configurado para clonagem automática."
-            exit 1
-        fi
-
         local repo_url="https://github.com/${GITHUB_REPO}.git"
         local target_clone_dir="${CLONE_DIR:-${TMP_DIR}/repo}"
 
         log "Repositório local não detectado — clonando ${repo_url} (branch: ${CLONE_BRANCH})..."
         if [[ -n "$CLONE_DIR" && -d "${CLONE_DIR}/.git" ]]; then
-            log "Usando clone existente em ${CLONE_DIR}..."
+            log "Atualizando clone existente em ${CLONE_DIR}..."
+            if [[ "$DRY_RUN" -eq 1 ]]; then
+                echo "  [dry-run] git -C '${CLONE_DIR}' pull --ff-only"
+            else
+                git -C "$CLONE_DIR" pull --ff-only || warn "Não foi possível atualizar o clone existente; usando estado local."
+            fi
             REPO_DIR="$(cd "$CLONE_DIR" && pwd)"
         else
             if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -276,22 +432,17 @@ EOF
     local STAGED_BINARIES_DIR=""
 
     prepare_from_github_release() {
-        if ! is_repo_configured; then
-            err "O repositório GitHub (GITHUB_REPO) não está configurado."
-            exit 1
-        fi
-
         local base_url
-        if [[ "$RELEASE_TAG" == "latest" ]]; then
+        if [[ "$RESOLVED_TAG" == "latest" ]]; then
             base_url="https://github.com/${GITHUB_REPO}/releases/latest/download"
         else
-            base_url="https://github.com/${GITHUB_REPO}/releases/download/${RELEASE_TAG}"
+            base_url="https://github.com/${GITHUB_REPO}/releases/download/${RESOLVED_TAG}"
         fi
 
         local tarball_url="${base_url}/${ASSET_NAME}"
         local sums_url="${base_url}/SHA256SUMS.txt"
 
-        log "Baixando binários pré-compilados de GitHub Releases (${GITHUB_REPO} @ ${RELEASE_TAG})..."
+        log "Baixando binários pré-compilados de GitHub Releases (${GITHUB_REPO} @ ${RESOLVED_TAG})..."
         echo "  URL: ${tarball_url}"
 
         if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -394,6 +545,8 @@ EOF
     # --------------------------------------------------------------------------
     # Ícones (WhiteSur) e Cursores (macOS) — Tag dedicada (assets-v1) ou local
     # --------------------------------------------------------------------------
+    local FINAL_ASSETS_VERSION="$INSTALLED_ASSETS_VERSION"
+
     install_icons_and_cursors() {
         if [[ "$SKIP_ASSETS" -eq 1 ]]; then
             log "Pulando instalação de ícones e cursores (--skip-assets)."
@@ -401,6 +554,17 @@ EOF
         fi
 
         local dst_icons="${HOME}/.local/share/icons"
+
+        # Em atualizações normais (sem --force e sem --local-assets), pula o download de 11 MB
+        # se a mesma tag de assets já estiver instalada em disco
+        if [[ "$IS_UPDATE" -eq 1 && "$FORCE" -eq 0 && -z "$LOCAL_ASSETS_PATH" && \
+              "$INSTALLED_ASSETS_VERSION" == "$ASSETS_RELEASE_TAG" && \
+              -d "${dst_icons}/macOS" && -d "${dst_icons}/WhiteSur" ]]; then
+            ok "Ícones WhiteSur e cursores macOS (${ASSETS_RELEASE_TAG}) já estão atualizados; pulando download."
+            FINAL_ASSETS_VERSION="$ASSETS_RELEASE_TAG"
+            return 0
+        fi
+
         run_cmd mkdir -p "$dst_icons"
 
         local resolved_local="$LOCAL_ASSETS_PATH"
@@ -418,6 +582,7 @@ EOF
             if [[ -f "$resolved_local" ]]; then
                 log "Instalando ícones WhiteSur e cursores macOS a partir do arquivo local: ${resolved_local}"
                 run_cmd tar -xJf "$resolved_local" -C "$dst_icons"
+                FINAL_ASSETS_VERSION="local"
                 ok "Ícones e cursores instalados em ${dst_icons}."
                 return 0
             elif [[ -d "$resolved_local" ]]; then
@@ -432,6 +597,7 @@ EOF
                 if [[ "$copied" -eq 0 ]]; then
                     warn "Nenhum tema (macOS / WhiteSur) encontrado em ${resolved_local}."
                 else
+                    FINAL_ASSETS_VERSION="local"
                     ok "Ícones e cursores instalados em ${dst_icons}."
                 fi
                 return 0
@@ -460,6 +626,7 @@ EOF
         if [[ "$DRY_RUN" -eq 1 ]]; then
             echo "  [dry-run] curl -fL '${assets_url}' -o '${TMP_DIR}/${ASSETS_TAR_NAME}'"
             echo "  [dry-run] tar -xJf '${TMP_DIR}/${ASSETS_TAR_NAME}' -C '${dst_icons}'"
+            FINAL_ASSETS_VERSION="$ASSETS_RELEASE_TAG"
             ok "Ícones e cursores (simulação)."
             return 0
         fi
@@ -480,6 +647,7 @@ EOF
         fi
 
         tar -xJf "${TMP_DIR}/${ASSETS_TAR_NAME}" -C "$dst_icons"
+        FINAL_ASSETS_VERSION="$ASSETS_RELEASE_TAG"
         ok "Ícones WhiteSur e cursores macOS instalados em ${dst_icons}."
     }
 
@@ -528,6 +696,44 @@ EOF
             fi
         done
         ok "Backup concluído."
+    }
+
+    # --------------------------------------------------------------------------
+    # Preservação de preferências pessoais durante atualizações
+    # --------------------------------------------------------------------------
+    local PRESERVED_PREFS=(
+        ".config/snowleopard/settings.json"
+        ".config/snowleopard/launchpad-groups.json"
+        ".config/hypr/dock.json"
+    )
+
+    save_user_prefs_for_update() {
+        [[ "$IS_UPDATE" -eq 0 || "$RESET_CONFIGS" -eq 1 ]] && return 0
+        mkdir -p "${TMP_DIR}/preserved"
+        for rel in "${PRESERVED_PREFS[@]}"; do
+            if [[ -f "${HOME}/${rel}" ]]; then
+                if [[ "$DRY_RUN" -eq 1 ]]; then
+                    echo "  [dry-run] preservar preferência do usuário: ~/${rel}"
+                else
+                    mkdir -p "${TMP_DIR}/preserved/$(dirname "$rel")"
+                    cp -a "${HOME}/${rel}" "${TMP_DIR}/preserved/${rel}"
+                fi
+            fi
+        done
+    }
+
+    restore_user_prefs_after_update() {
+        [[ "$IS_UPDATE" -eq 0 || "$RESET_CONFIGS" -eq 1 ]] && return 0
+        local restored=0
+        for rel in "${PRESERVED_PREFS[@]}"; do
+            if [[ -f "${TMP_DIR}/preserved/${rel}" ]]; then
+                cp -a "${TMP_DIR}/preserved/${rel}" "${HOME}/${rel}"
+                restored=1
+            fi
+        done
+        if [[ "$restored" -eq 1 ]]; then
+            ok "Preferências pessoais preservadas (settings.json, dock.json, launchpad-groups.json)."
+        fi
     }
 
     # --------------------------------------------------------------------------
@@ -583,6 +789,41 @@ PYEOF
     }
 
     # --------------------------------------------------------------------------
+    # Registro da versão instalada em ~/.config/snowleopard/installed-version
+    # --------------------------------------------------------------------------
+    write_installed_version() {
+        local commit_sha=""
+        if [[ -d "${REPO_DIR}/.git" ]] && command -v git >/dev/null 2>&1; then
+            commit_sha="$(git -C "$REPO_DIR" rev-parse --short HEAD 2>/dev/null || true)"
+        fi
+
+        local save_version="$RESOLVED_TAG"
+        if [[ "$MODE" == "local" ]]; then
+            save_version="${commit_sha:+local-${commit_sha}}"
+            save_version="${save_version:-local}"
+        elif [[ "$MODE" == "configs-only" ]]; then
+            save_version="${INSTALLED_VERSION:-configs-only}"
+        fi
+
+        log "Registrando versão instalada (${save_version}) em ${VERSION_FILE}..."
+        if [[ "$DRY_RUN" -eq 1 ]]; then
+            echo "  [dry-run] gravar INSTALLED_VERSION=${save_version} INSTALLED_ASSETS_VERSION=${FINAL_ASSETS_VERSION} em ${VERSION_FILE}"
+            return 0
+        fi
+
+        mkdir -p "$(dirname "$VERSION_FILE")"
+        cat > "$VERSION_FILE" <<EOF
+INSTALLED_VERSION=${save_version}
+INSTALLED_ASSETS_VERSION=${FINAL_ASSETS_VERSION}
+INSTALLED_COMMIT=${commit_sha}
+INSTALLED_SOURCE=${MODE}
+INSTALLED_REPO=${GITHUB_REPO}
+INSTALLED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+EOF
+        ok "Versão salva em ${VERSION_FILE}."
+    }
+
+    # --------------------------------------------------------------------------
     # Execução principal
     # --------------------------------------------------------------------------
     if [[ "$MODE" == "release" ]]; then
@@ -594,6 +835,7 @@ PYEOF
     fi
 
     backup_existing
+    save_user_prefs_for_update
 
     log "Instalando configurações em ~/.config/..."
     run_cmd mkdir -p "${HOME}/.config"
@@ -628,6 +870,8 @@ PYEOF
     fi
 
     expand_placeholders
+    restore_user_prefs_after_update
+    write_installed_version
 
     if [[ "$DRY_RUN" -eq 0 ]]; then
         if command -v update-desktop-database >/dev/null 2>&1; then
@@ -670,13 +914,19 @@ PYEOF
     fi
 
     echo ""
-    log "Instalação concluída!"
-    echo "  • Certifique-se de que ~/.local/bin está no seu PATH."
-    echo "  • Ajuste os nomes/resoluções dos seus monitores em ~/.config/wayfire.ini ([output:...])."
-    echo "  • Opcionais (requerem sudo):"
-    echo "      sudo ~/.local/bin/snowleopard-install-sddm"
-    echo "      sudo ~/.local/bin/snowleopard-install-boot"
-    echo "      ~/.local/bin/snowleopard-install-safe-session"
+    if [[ "$IS_UPDATE" -eq 1 ]]; then
+        log "Atualização concluída (${INSTALLED_VERSION:-anterior} → ${RESOLVED_TAG})!"
+        echo "  • Reinicie a sessão do Wayfire (ou rode snowleopard-apply-theme) para carregar os novos binários/plugins."
+    else
+        log "Instalação concluída!"
+        echo "  • Certifique-se de que ~/.local/bin está no seu PATH."
+        echo "  • Ajuste os nomes/resoluções dos seus monitores em ~/.config/wayfire.ini ([output:...])."
+        echo "  • Para atualizar no futuro, basta rodar o mesmo comando curl novamente!"
+        echo "  • Opcionais (requerem sudo):"
+        echo "      sudo ~/.local/bin/snowleopard-install-sddm"
+        echo "      sudo ~/.local/bin/snowleopard-install-boot"
+        echo "      ~/.local/bin/snowleopard-install-safe-session"
+    fi
 }
 
 main "$@"
