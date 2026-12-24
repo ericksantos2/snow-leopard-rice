@@ -22,6 +22,7 @@
 #include <sstream>
 #include <string>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <vector>
@@ -635,9 +636,12 @@ window.lp-win {
     background: transparent;
     font-family: "Inter", "SF Pro Display", sans-serif;
 }
-.lp-backdrop {
+overlay.lp-root {
     background: )CSS"
        << (cfg.darkMode ? "rgba(10, 13, 20, 0.74)" : "rgba(18, 24, 38, 0.54)") << R"CSS(;
+}
+.lp-backdrop {
+    background: transparent;
     padding: 36px 56px 92px 56px;
     transform: scale(1.0);
     opacity: 1.0;
@@ -843,7 +847,30 @@ struct LaunchpadState {
     gint64          animLastUs   = 0;
     guint           tickId       = 0;
     int             sockFd       = -1;
+    std::string     appsStamp;
 };
+
+static std::string computeDesktopDirsStamp() {
+    std::vector<std::string> dirs = {
+        "/usr/share/applications",
+        "/usr/local/share/applications",
+        "/var/lib/flatpak/exports/share/applications",
+    };
+    if (const char* home = std::getenv("HOME")) {
+        dirs.push_back(std::string(home) + "/.local/share/applications");
+        dirs.push_back(std::string(home) + "/.local/share/flatpak/exports/share/applications");
+    }
+    std::ostringstream oss;
+    for (const auto& d : dirs) {
+        struct stat st{};
+        if (stat(d.c_str(), &st) == 0) {
+            oss << d << ':' << st.st_mtim.tv_sec << '.' << st.st_mtim.tv_nsec << ';';
+        } else {
+            oss << d << ":0;";
+        }
+    }
+    return oss.str();
+}
 
 static void rebuildGrid(LaunchpadState* st, const std::string& query);
 static void openGroupModal(LaunchpadState* st, int groupIdx, GtkWidget* originWidget = nullptr, bool animate = true);
@@ -879,6 +906,7 @@ static void reloadIconsAndApps(LaunchpadState* st) {
         st->apps[i].texture = buildSquircleIcon(fpath, 68, st->cfg.macosIcons, st->cfg.darkMode, st->apps[i].icon);
     }
     st->groups = loadGroups();
+    st->appsStamp = computeDesktopDirsStamp();
 }
 
 static void applyCss(LaunchpadState* st) {
@@ -962,6 +990,11 @@ static void sendCloseToOtherOverlays() {
 
 static void openLaunchpad(LaunchpadState* st) {
     sendCloseToOtherOverlays();
+    std::string curStamp = computeDesktopDirsStamp();
+    if (curStamp != st->appsStamp) {
+        reloadIconsAndApps(st);
+        rebuildGrid(st, "");
+    }
     st->isOpen = true;
     st->closing = false;
     closeGroupModal(st);
@@ -1377,6 +1410,7 @@ static void closeGroupModal(LaunchpadState* st, bool animate) {
     if (st->modalClosing) return;
     st->modalClosing = true;
     st->openGroupIdx = -1;
+    gtk_widget_set_can_target(st->modalBg, FALSE);
 
     if (st->modalOpenTickId && st->modalCard) {
         gtk_widget_remove_tick_callback(st->modalCard, st->modalOpenTickId);
@@ -1480,7 +1514,10 @@ static void openGroupModal(LaunchpadState* st, int groupIdx, GtkWidget* originWi
             GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
             GtkWidget* picked = gtk_widget_pick(w, x, y, GTK_PICK_DEFAULT);
             bool inside = (picked == c->card) || (picked && gtk_widget_is_ancestor(picked, c->card));
-            if (!inside) closeGroupModal(c->st, true);
+            if (!inside) {
+                gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+                closeGroupModal(c->st, true);
+            }
         }),
         mctx,
         +[](gpointer d, GClosure*) { delete static_cast<ModalClick*>(d); },
@@ -1623,6 +1660,7 @@ static void onActivate(GtkApplication* app, gpointer userData) {
     gtk_widget_add_controller(win, keyCtrl);
 
     st->rootOverlay = gtk_overlay_new();
+    gtk_widget_add_css_class(st->rootOverlay, "lp-root");
     gtk_window_set_child(st->window, st->rootOverlay);
 
     st->backdrop = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -1679,13 +1717,14 @@ static void onActivate(GtkApplication* app, gpointer userData) {
     gtk_widget_set_halign(hint, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(st->backdrop), hint);
 
-    // Click on empty background dismisses Launchpad
+    // Click on empty background dismisses Launchpad (attached to unscaled rootOverlay!)
     GtkGesture* bgClick = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(bgClick), 1);
-    g_signal_connect(bgClick, "pressed", G_CALLBACK(+[](GtkGestureClick*, int, double x, double y, gpointer d) {
+    g_signal_connect(bgClick, "released", G_CALLBACK(+[](GtkGestureClick* g, int, double x, double y, gpointer d) {
         auto* s = static_cast<LaunchpadState*>(d);
-        if (s->modalBg) return;
-        GtkWidget* picked = gtk_widget_pick(GTK_WIDGET(s->window), x, y, GTK_PICK_DEFAULT);
+        if (s->modalBg && !s->modalClosing) return;
+        GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
+        GtkWidget* picked = gtk_widget_pick(w, x, y, GTK_PICK_DEFAULT);
         if (!picked) { closeLaunchpad(s); return; }
         // If clicked on empty backdrop / viewport / flowbox (not a button or entry), close
         GtkWidget* cur = picked;
@@ -1695,7 +1734,7 @@ static void onActivate(GtkApplication* app, gpointer userData) {
         }
         closeLaunchpad(s);
     }), st);
-    gtk_widget_add_controller(st->backdrop, GTK_EVENT_CONTROLLER(bgClick));
+    gtk_widget_add_controller(st->rootOverlay, GTK_EVENT_CONTROLLER(bgClick));
 
     updateLocaleTexts(st);
     rebuildGrid(st, "");

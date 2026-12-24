@@ -296,16 +296,16 @@ calendar {
 box.banner-card {
     background-image: linear-gradient(
         to bottom,
-        rgba(250, 250, 252, 0.86) 0%,
-        rgba(220, 229, 242, 0.84) 100%
+        rgba(250, 250, 252, 0.95) 0%,
+        rgba(228, 235, 246, 0.93) 100%
     );
     background-color: transparent;
-    backdrop-filter: blur(26px);
     border-radius: 14px;
-    border: 1px solid rgba(255, 255, 255, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.78);
     box-shadow:
-        0 6px 18px rgba(0, 0, 0, 0.24),
-        inset 0 1px 0 rgba(255, 255, 255, 0.82);
+        0 4px 12px rgba(0, 0, 0, 0.20),
+        inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    margin: 6px 12px 14px 12px;
     padding: 10px 12px;
 }
 """
@@ -345,9 +345,9 @@ label.metric-label { color: #e2e8f2; }
 label.metric-val, label.empty-label { color: #9ea8ba; }
 calendar { color: #edf1f8; }
 box.banner-card {
-    background-image: linear-gradient(to bottom, rgba(44, 48, 58, 0.80) 0%, rgba(26, 29, 36, 0.78) 100%);
-    border: 1px solid rgba(255, 255, 255, 0.20);
-    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    background-image: linear-gradient(to bottom, rgba(44, 48, 58, 0.94) 0%, rgba(26, 29, 36, 0.92) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow: 0 5px 14px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 """
 
@@ -526,7 +526,7 @@ class HighSierraBanner(Gtk.Window):
         self.add_css_class("banner-window")
         self.set_decorated(False)
         self.set_resizable(False)
-        self.set_default_size(348, -1)
+        self.set_default_size(368, -1)
         self._hide_timer_id = 0
 
         if HAS_LAYER_SHELL and LayerShell is not None:
@@ -535,15 +535,15 @@ class HighSierraBanner(Gtk.Window):
             LayerShell.set_layer(self, LayerShell.Layer.OVERLAY)
             LayerShell.set_anchor(self, LayerShell.Edge.TOP, True)
             LayerShell.set_anchor(self, LayerShell.Edge.RIGHT, True)
-            LayerShell.set_margin(self, LayerShell.Edge.TOP, 38)
-            LayerShell.set_margin(self, LayerShell.Edge.RIGHT, -336)
+            LayerShell.set_margin(self, LayerShell.Edge.TOP, 32)
+            LayerShell.set_margin(self, LayerShell.Edge.RIGHT, -360)
             LayerShell.set_exclusive_zone(self, -1)
             LayerShell.set_keyboard_mode(self, LayerShell.KeyboardMode.NONE)
 
         self._anim_id = 0
-        self._cur_margin = -336.0
-        self._anim_from = -336.0
-        self._anim_to = 12.0
+        self._cur_margin = -360.0
+        self._anim_from = -360.0
+        self._anim_to = 0.0
         self._anim_start_us = 0
         self._anim_dur_us = 210_000
         self._closing = False
@@ -642,19 +642,19 @@ class HighSierraBanner(Gtk.Window):
         self.body_lbl.set_visible(bool(body))
 
         if not self.get_visible():
-            self._cur_margin = -336.0
+            self._cur_margin = -360.0
             if HAS_LAYER_SHELL and LayerShell is not None:
-                LayerShell.set_margin(self, LayerShell.Edge.RIGHT, -336)
+                LayerShell.set_margin(self, LayerShell.Edge.RIGHT, -360)
             self.set_visible(True)
         self.present()
-        self._start_slide(12.0, 210, closing=False)
+        self._start_slide(0.0, 210, closing=False)
         self._hide_timer_id = GLib.timeout_add(4500, self._auto_hide)
 
     def animate_hide(self) -> None:
         if self._hide_timer_id:
             GLib.source_remove(self._hide_timer_id)
             self._hide_timer_id = 0
-        self._start_slide(-336.0, 190, closing=True)
+        self._start_slide(-360.0, 190, closing=True)
 
     def _auto_hide(self) -> bool:
         self._hide_timer_id = 0

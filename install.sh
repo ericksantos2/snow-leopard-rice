@@ -1158,6 +1158,16 @@ EOF
                 fi
             done
         fi
+        if command -v gsettings >/dev/null 2>&1; then
+            local gs_prefix=()
+            if [[ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]] && command -v dbus-run-session >/dev/null 2>&1; then
+                gs_prefix=(dbus-run-session --)
+            fi
+            "${gs_prefix[@]}" gsettings set org.gnome.desktop.wm.preferences button-layout 'menu:minimize,maximize,close' 2>/dev/null || true
+            "${gs_prefix[@]}" gsettings set org.gnome.desktop.interface cursor-theme 'macOS' 2>/dev/null || true
+            "${gs_prefix[@]}" gsettings set org.gnome.desktop.interface cursor-size 24 2>/dev/null || true
+            "${gs_prefix[@]}" gsettings set org.gnome.desktop.interface icon-theme 'WhiteSur-dark' 2>/dev/null || true
+        fi
     fi
 
     # --------------------------------------------------------------------------

@@ -545,7 +545,7 @@ def sync_sddm_and_hyprlock(cfg: dict, dark: bool, pal: dict, lang_code: str) -> 
 
     if has_face:
         avatar_block = f"""image {{
-    monitor = DP-3
+    monitor =
     path = {face_path}
     size = 90
     rounding = -1
@@ -558,7 +558,7 @@ def sync_sddm_and_hyprlock(cfg: dict, dark: bool, pal: dict, lang_code: str) -> 
 }}"""
     else:
         avatar_block = f"""shape {{
-    monitor = DP-3
+    monitor =
     size = 90, 90
     color = rgb({accent_rgb})
     rounding = -1
@@ -574,8 +574,8 @@ def sync_sddm_and_hyprlock(cfg: dict, dark: bool, pal: dict, lang_code: str) -> 
 }}
 
 label {{
-    monitor = DP-3
-    text = E
+    monitor =
+    text = {(_get_display_name()[:1] or "U").upper()}
     color = rgb(255, 255, 255)
     font_size = 36
     font_family = Inter SemiBold
@@ -618,7 +618,7 @@ background {{
 
 # ---- Classic Snow Leopard 10.6 Top Menu Bar (DP-3) ----
 shape {{
-    monitor = DP-3
+    monitor =
     size = 1920, 29
     color = {bar_bg}
     rounding = 0
@@ -630,7 +630,7 @@ shape {{
 }}
 
 label {{
-    monitor = DP-3
+    monitor =
     text = 󰣇  Arch Linux
     color = {bar_fg}
     font_size = 13
@@ -642,7 +642,7 @@ label {{
 }}
 
 label {{
-    monitor = DP-3
+    monitor =
     text = cmd[update:1000] {clock_cmd}
     color = {bar_fg}
     font_size = 12
@@ -655,7 +655,7 @@ label {{
 
 # ---- Snow Leopard 10.6 Modernized Central Frosted Glass Card (DP-3) ----
 shape {{
-    monitor = DP-3
+    monitor =
     size = 452, 412
     color = {card_bg}
     rounding = 20
@@ -673,7 +673,7 @@ shape {{
 {avatar_block}
 
 label {{
-    monitor = DP-3
+    monitor =
     text = {_get_display_name()}
     color = {title_fg}
     font_size = 21
@@ -685,7 +685,7 @@ label {{
 }}
 
 label {{
-    monitor = DP-3
+    monitor =
     text = {sub_txt}
     color = {sub_fg}
     font_size = 12
@@ -697,7 +697,7 @@ label {{
 }}
 
 input-field {{
-    monitor = DP-3
+    monitor =
     size = 382, 40
     outline_thickness = 2
     dots_size = 0.26
@@ -724,7 +724,7 @@ input-field {{
 }}
 
 label {{
-    monitor = DP-3
+    monitor =
     text = {hint_txt}
     color = {sub_fg}
     font_size = 11
@@ -737,7 +737,7 @@ label {{
 
 # ---- Hairline Separator + Snow Leopard Power Buttons ----
 shape {{
-    monitor = DP-3
+    monitor =
     size = 384, 1
     color = {sep_col}
     rounding = 0
@@ -749,7 +749,7 @@ shape {{
 }}
 
 shape {{
-    monitor = DP-3
+    monitor =
     size = 120, 36
     color = {btn_bg}
     rounding = 10
@@ -763,7 +763,7 @@ shape {{
 }}
 
 label {{
-    monitor = DP-3
+    monitor =
     text = {lbl_sleep}
     color = {btn_fg}
     font_size = 12
@@ -775,7 +775,7 @@ label {{
 }}
 
 shape {{
-    monitor = DP-3
+    monitor =
     size = 120, 36
     color = {btn_bg}
     rounding = 10
@@ -789,7 +789,7 @@ shape {{
 }}
 
 label {{
-    monitor = DP-3
+    monitor =
     text = {lbl_reboot}
     color = {btn_fg}
     font_size = 12
@@ -801,7 +801,7 @@ label {{
 }}
 
 shape {{
-    monitor = DP-3
+    monitor =
     size = 120, 36
     color = {btn_bg}
     rounding = 10
@@ -815,7 +815,7 @@ shape {{
 }}
 
 label {{
-    monitor = DP-3
+    monitor =
     text = {lbl_power}
     color = {btn_fg}
     font_size = 12
@@ -824,22 +824,6 @@ label {{
     halign = center
     valign = center
     zindex = 5
-}}
-
-# ---- Secondary Monitor Subtle Clock (HDMI-A-1) ----
-label {{
-    monitor = HDMI-A-1
-    text = cmd[update:1000] date '+%H:%M'
-    color = rgba(255, 255, 255, 0.88)
-    font_size = 72
-    font_family = Inter Light
-    position = 0, 10
-    halign = center
-    valign = center
-    shadow_passes = 2
-    shadow_size = 8
-    shadow_color = rgba(0, 0, 0, 0.45)
-    zindex = 2
 }}
 """
     (hypr_dir / "hyprlock.conf").write_text(hyprlock_txt, encoding="utf-8")
@@ -880,6 +864,21 @@ def main() -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+    subprocess.Popen(
+        ["gsettings", "set", "org.gnome.desktop.wm.preferences", "button-layout", "menu:minimize,maximize,close"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    subprocess.Popen(
+        ["gsettings", "set", "org.gnome.desktop.interface", "cursor-theme", "macOS"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    subprocess.Popen(
+        ["gsettings", "set", "org.gnome.desktop.interface", "cursor-size", "24"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
     update_gtk_ini(Path.home() / ".config" / "gtk-3.0" / "settings.ini", app_dark, icon_theme)
     update_gtk_ini(Path.home() / ".config" / "gtk-4.0" / "settings.ini", app_dark, icon_theme)
     write_gtk_accent_css(pal["base"])
@@ -895,7 +894,7 @@ def main() -> None:
 
     blur_overlays = (
         '(app_id is "snowleopard-launchpad") | (app_id is "snowleopard-popover") | '
-        '(app_id is "snowleopard-banner") | (app_id is "snowleopard-notification-center") | '
+        '(app_id is "snowleopard-notification-center") | '
         '(app_id is "snowleopard-downloads-fan") | (app_id is "snowleopard-mission-control") | '
         '(app_id is "snowleopard-scale-spaces") | (app_id is "kitty")'
     )
