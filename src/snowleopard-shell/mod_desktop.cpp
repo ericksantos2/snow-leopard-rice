@@ -209,18 +209,30 @@ button.desk-ctx-item {
     font-weight: 500;
     transition: none;
 }
-button.desk-ctx-item:focus,
-button.desk-ctx-item:focus-visible,
-button.desk-ctx-item:active {
+popover.desk-popover button.desk-ctx-item,
+popover.desk-popover button.desk-ctx-item:hover,
+popover.desk-popover button.desk-ctx-item:focus,
+popover.desk-popover button.desk-ctx-item:focus-visible,
+popover.desk-popover button.desk-ctx-item:active,
+popover.desk-popover button.desk-ctx-item:checked,
+popover.desk-popover button.desk-ctx-item:backdrop {
     background: transparent;
-    outline: none;
+    background-image: none;
     box-shadow: none;
+    outline: none;
+    color: )CSS" << popFg << R"CSS(;
 }
-popover.desk-popover.armed button.desk-ctx-item:hover {
+popover.desk-popover button.desk-ctx-item.sl-hover,
+popover.desk-popover button.desk-ctx-item.sl-hover:hover,
+popover.desk-popover button.desk-ctx-item.sl-hover:focus,
+popover.desk-popover button.desk-ctx-item.sl-hover:active {
     background: linear-gradient(to bottom, )CSS" << st->pal.light << ", " << st->pal.base << R"CSS();
     color: #ffffff;
 }
-popover.desk-popover.armed button.desk-ctx-item.danger:hover {
+popover.desk-popover button.desk-ctx-item.danger.sl-hover,
+popover.desk-popover button.desk-ctx-item.danger.sl-hover:hover,
+popover.desk-popover button.desk-ctx-item.danger.sl-hover:focus,
+popover.desk-popover button.desk-ctx-item.danger.sl-hover:active {
     background: linear-gradient(to bottom, #ff7b72, #e03e36);
     color: #ffffff;
 }
@@ -803,18 +815,56 @@ static GtkWidget* createBasePopover(DesktopState* st, double x, double y, GtkWid
         gtk_widget_unparent(GTK_WIDGET(p));
     }), st);
 
-    // Arm :hover styling only AFTER the initial popup frame settles (prevents the
-    // GTK4 map/prelight flash on the bottom menu item during right-click open!)
-    GtkWidget* popRef = pop;
-    g_object_ref(popRef);
-    g_timeout_add(75, +[](gpointer d) -> gboolean {
-        auto* w = GTK_WIDGET(d);
-        if (g_desk && g_desk->activePopover == w) {
-            gtk_widget_add_css_class(w, "armed");
+    // Drive hover ONLY from genuine pointer motion inside the menu box,
+    // ignoring the initial synthetic enter/motion GTK4 fires when mapping the popup.
+    struct PopHoverCtx {
+        GtkWidget* box = nullptr;
+        GtkWidget* hovered = nullptr;
+        bool hasFirst = false;
+        double lastX = -1.0;
+        double lastY = -1.0;
+    };
+    auto* hctx = new PopHoverCtx{box, nullptr, false, -1.0, -1.0};
+    GtkEventController* mctrl = gtk_event_controller_motion_new();
+    auto onMotion = +[](GtkEventControllerMotion*, double mx, double my, gpointer d) {
+        auto* c = static_cast<PopHoverCtx*>(d);
+        if (!c || !c->box) return;
+        if (!c->hasFirst) {
+            c->hasFirst = true;
+            c->lastX = mx;
+            c->lastY = my;
+            return;
         }
-        g_object_unref(w);
-        return G_SOURCE_REMOVE;
-    }, popRef);
+        if (std::hypot(mx - c->lastX, my - c->lastY) < 1.5) return;
+        c->lastX = mx;
+        c->lastY = my;
+        GtkWidget* picked = gtk_widget_pick(c->box, mx, my, GTK_PICK_DEFAULT);
+        GtkWidget* btn = nullptr;
+        for (GtkWidget* w = picked; w && w != c->box; w = gtk_widget_get_parent(w)) {
+            if (gtk_widget_has_css_class(w, "desk-ctx-item")) {
+                btn = w;
+                break;
+            }
+        }
+        if (btn != c->hovered) {
+            if (c->hovered) gtk_widget_remove_css_class(c->hovered, "sl-hover");
+            c->hovered = btn;
+            if (c->hovered) gtk_widget_add_css_class(c->hovered, "sl-hover");
+        }
+    };
+    auto onLeave = +[](GtkEventControllerMotion*, gpointer d) {
+        auto* c = static_cast<PopHoverCtx*>(d);
+        if (c && c->hovered) {
+            gtk_widget_remove_css_class(c->hovered, "sl-hover");
+            c->hovered = nullptr;
+        }
+    };
+    g_signal_connect(mctrl, "motion", G_CALLBACK(onMotion), hctx);
+    g_signal_connect(mctrl, "leave", G_CALLBACK(onLeave), hctx);
+    g_object_set_data_full(G_OBJECT(box), "sl-hover-ctx", hctx, +[](gpointer d) {
+        delete static_cast<PopHoverCtx*>(d);
+    });
+    gtk_widget_add_controller(box, mctrl);
 
     *outBox = box;
     return pop;

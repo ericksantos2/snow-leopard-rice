@@ -110,11 +110,18 @@ button.sl-bm-item {
     font-weight: 500;
     transition: none;
 }
+.sl-bm-card:not(.armed) button.sl-bm-item,
+.sl-bm-card:not(.armed) button.sl-bm-item:hover,
+.sl-bm-card:not(.armed) button.sl-bm-item:focus,
+.sl-bm-card:not(.armed) button.sl-bm-item:focus-visible,
+.sl-bm-card:not(.armed) button.sl-bm-item:active,
 button.sl-bm-item:focus,
 button.sl-bm-item:focus-visible {
     background: transparent;
+    background-image: none;
     outline: none;
     box-shadow: none;
+    color: )CSS" << fg << R"CSS(;
 }
 .sl-bm-card.armed button.sl-bm-item:hover {
     background: )CSS" << st->pal.base << R"CSS(;
