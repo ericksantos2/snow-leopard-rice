@@ -262,12 +262,10 @@ window {
     color: #161b24;
     font-family: "Adwaita Sans", "Noto Sans", sans-serif;
     font-size: 13px;
-    line-height: 1.4;
 }
 label {
-    line-height: 1.4;
     padding-top: 2px;
-    padding-bottom: 2px;
+    padding-bottom: 1px;
 }
 headerbar {
     background: linear-gradient(to bottom, #e8ecf4 0%, #d5dce8 100%);
@@ -306,16 +304,13 @@ button.nav-btn.active {
 .pane-title, .page-title {
     font-size: 19px;
     font-weight: 700;
-    line-height: 1.35;
     color: #141923;
     margin-top: 4px;
     margin-bottom: 6px;
-    padding-top: 3px;
-    padding-bottom: 2px;
+    padding-top: 2px;
 }
 .pane-subtitle, .page-subtitle {
     font-size: 12.5px;
-    line-height: 1.4;
     color: #556072;
     margin-bottom: 14px;
 }
@@ -330,17 +325,12 @@ button.nav-btn.active {
 .card-label {
     font-size: 13.5px;
     font-weight: 600;
-    line-height: 1.4;
     color: #181e28;
     padding-top: 2px;
-    padding-bottom: 2px;
 }
 .card-desc {
     font-size: 11.5px;
-    line-height: 1.4;
     color: #5b6678;
-    padding-top: 2px;
-    padding-bottom: 2px;
 }
 button.choice-card {
     background: #f6f8fc;
@@ -412,7 +402,6 @@ button.wp-folder-del {
     padding: 0 5px;
     font-size: 13px;
     font-weight: 700;
-    line-height: 1.0;
     color: #6b778c;
 }
 button.wp-folder-del:hover {
@@ -446,12 +435,10 @@ window {
     color: #f0f0f0;
     font-family: "Adwaita Sans", "Noto Sans", sans-serif;
     font-size: 13px;
-    line-height: 1.4;
 }
 label {
-    line-height: 1.4;
     padding-top: 2px;
-    padding-bottom: 2px;
+    padding-bottom: 1px;
 }
 headerbar {
     background: linear-gradient(to bottom, #2c2c2c 0%, #222222 100%);
@@ -489,16 +476,13 @@ button.nav-btn.active {
 .pane-title, .page-title {
     font-size: 19px;
     font-weight: 700;
-    line-height: 1.35;
     color: #f5f5f5;
     margin-top: 4px;
     margin-bottom: 6px;
-    padding-top: 3px;
-    padding-bottom: 2px;
+    padding-top: 2px;
 }
 .pane-subtitle, .page-subtitle {
     font-size: 12.5px;
-    line-height: 1.4;
     color: #a0a0a0;
     margin-bottom: 14px;
 }
@@ -512,17 +496,12 @@ button.nav-btn.active {
 .card-label {
     font-size: 13.5px;
     font-weight: 600;
-    line-height: 1.4;
     color: #f2f2f2;
     padding-top: 2px;
-    padding-bottom: 2px;
 }
 .card-desc {
     font-size: 11.5px;
-    line-height: 1.4;
     color: #a2a2a2;
-    padding-top: 2px;
-    padding-bottom: 2px;
 }
 button.choice-card {
     background: #262626;
@@ -593,7 +572,6 @@ button.wp-folder-del {
     padding: 0 5px;
     font-size: 13px;
     font-weight: 700;
-    line-height: 1.0;
     color: #9ba6b8;
 }
 button.wp-folder-del:hover {
@@ -877,6 +855,12 @@ fn wrap_scroll(child: &impl IsA<gtk4::Widget>) -> gtk4::ScrolledWindow {
 }
 
 fn main() {
+    // O renderer Vulkan do GTK 4.24 pode recortar o topo de glifos no app de Ajustes;
+    // usar Cairo por padrão (mantendo override manual via GSK_RENDERER se definido).
+    if std::env::var_os("GSK_RENDERER").is_none() {
+        std::env::set_var("GSK_RENDERER", "cairo");
+    }
+
     let app = gtk4::Application::builder()
         .application_id("com.snowleopard.settings")
         .flags(gtk4::gio::ApplicationFlags::HANDLES_COMMAND_LINE)
