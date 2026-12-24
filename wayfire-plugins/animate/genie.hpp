@@ -106,6 +106,13 @@ class genie_hide_transformer : public wf::scene::view_2d_transformer_t
   public:
     using wf::scene::view_2d_transformer_t::view_2d_transformer_t;
 
+    std::optional<wf::scene::input_node_t> find_node_at(const wf::pointf_t&) override
+    {
+        // Let clicks pass straight through to the desktop / windows behind while Genie plays!
+        // Prevents clicking the desktop during minimize from hitting the hidden view and reopening it.
+        return {};
+    }
+
     class hide_render_instance_t : public wf::scene::transformer_render_instance_t<genie_hide_transformer>
     {
       public:

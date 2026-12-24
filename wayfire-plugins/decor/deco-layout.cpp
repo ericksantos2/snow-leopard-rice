@@ -148,23 +148,28 @@ void decoration_layout_t::resize(int width, int height)
             DECORATION_AREA_MOVE, button_geometry_expanded));
     }
 
+    /* Generous invisible resize grab halo (keeps visual 1px border crisp while making
+     * Thunar, Kitty and all SSD windows effortless to resize on edges & corners!) */
+    const double g = 8.0;  // outward grab margin
+    const double gi = 4.0; // slight inward grab margin on left/right/bottom
+
     /* Resizing edges - left */
-    wf::geometry_t border_geometry = {0.0, 0.0, (double)border_size, (double)height};
+    wf::geometry_t border_geometry = {-g, -g, g + gi, (double)height + 2.0 * g};
     this->layout_areas.push_back(std::make_unique<decoration_area_t>(
         DECORATION_AREA_RESIZE_LEFT, border_geometry));
 
     /* Resizing edges - right */
-    border_geometry = {(double)(width - border_size), 0.0, (double)border_size, (double)height};
+    border_geometry = {(double)width - gi, -g, g + gi, (double)height + 2.0 * g};
     this->layout_areas.push_back(std::make_unique<decoration_area_t>(
         DECORATION_AREA_RESIZE_RIGHT, border_geometry));
 
-    /* Resizing edges - top */
-    border_geometry = {0.0, 0.0, (double)width, (double)border_size};
+    /* Resizing edges - top (stay above titlebar buttons so buttons always work!) */
+    border_geometry = {-g, -g, (double)width + 2.0 * g, g + 2.0};
     this->layout_areas.push_back(std::make_unique<decoration_area_t>(
         DECORATION_AREA_RESIZE_TOP, border_geometry));
 
     /* Resizing edges - bottom */
-    border_geometry = {0.0, (double)(height - border_size), (double)width, (double)border_size};
+    border_geometry = {-g, (double)height - gi, (double)width + 2.0 * g, g + gi};
     this->layout_areas.push_back(std::make_unique<decoration_area_t>(
         DECORATION_AREA_RESIZE_BOTTOM, border_geometry));
 }
@@ -348,6 +353,15 @@ nonstd::observer_ptr<decoration_area_t> decoration_layout_t::find_area_at(std::o
     if (!point)
     {
         return nullptr;
+    }
+
+    /* Check resize areas first when near an edge/corner so resize always beats drag-move */
+    for (auto& area : this->layout_areas)
+    {
+        if ((area->get_type() & DECORATION_AREA_RESIZE_BIT) && (area->get_geometry() & *point))
+        {
+            return {area};
+        }
     }
 
     for (auto& area : this->layout_areas)

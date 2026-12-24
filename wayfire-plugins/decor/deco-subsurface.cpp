@@ -149,10 +149,10 @@ class rounded_corners_transformer_t : public wf::scene::view_2d_transformer_t
                 return;
             }
 
-            const float x = (float)src_box.x;
-            const float y = (float)src_box.y;
-            const float w = (float)src_box.width;
-            const float h = (float)src_box.height;
+            const float x = std::round((float)src_box.x);
+            const float y = std::round((float)src_box.y);
+            const float w = std::round((float)src_box.width);
+            const float h = std::round((float)src_box.height);
 
             const float vertex_data_pos[] = {
                 x,     y + h,
@@ -170,10 +170,14 @@ class rounded_corners_transformer_t : public wf::scene::view_2d_transformer_t
 
             wf::geometry_t win_box = src_box;
             bool fullscreen = false;
-            bool active = true;
+            bool maximized  = false;
+            bool active     = true;
             if (auto v = self->tview.lock())
             {
-                fullscreen = v->toplevel()->current().fullscreen;
+                auto& cur = v->toplevel()->current();
+                fullscreen = cur.fullscreen;
+                maximized  = (cur.tiled_edges == wf::TILED_EDGES_ALL) ||
+                             (v->pending_tiled_edges() == wf::TILED_EDGES_ALL);
                 active = v->activated;
                 auto geo = v->get_geometry();
                 if (geo.width > 2 && geo.height > 2)
@@ -181,12 +185,26 @@ class rounded_corners_transformer_t : public wf::scene::view_2d_transformer_t
                     win_box = geo;
                 }
             }
-            const float rad = fullscreen ? 0.0f : 11.0f;
+
+            // CSD apps with native shadow padding (e.g. Electron: Antigravity, Discord, Helium)
+            // already draw their own rounded corners and drop shadow — skip double-clipping so
+            // no grey/dark corner triangles appear behind their curves!
+            const bool csd_has_shadow = self->is_csd &&
+                ((src_box.width > win_box.width + 2.0) || (src_box.height > win_box.height + 2.0));
+
+            if (fullscreen || maximized || csd_has_shadow)
+            {
+                wf::geometry_t dst_box{x, y, w, h};
+                data.pass->add_texture(tex, data.target, dst_box, data.damage);
+                return;
+            }
+
+            const float rad = 11.0f;
             const glm::vec4 win_rect(
-                (float)(win_box.x - src_box.x),
-                (float)(win_box.y - src_box.y),
-                (float)win_box.width,
-                (float)win_box.height);
+                std::round((float)(win_box.x - src_box.x)),
+                std::round((float)(win_box.y - src_box.y)),
+                std::round((float)win_box.width),
+                std::round((float)win_box.height));
 
             auto src_tex = wf::gles_texture_t{tex};
             data.pass->custom_gles_subpass(data.target, [&]

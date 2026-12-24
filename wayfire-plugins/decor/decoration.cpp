@@ -1,3 +1,4 @@
+#include <cmath>
 #include <wayfire/per-output-plugin.hpp>
 #include <wayfire/view.hpp>
 #include <wayfire/workarea.hpp>
@@ -29,6 +30,15 @@ class wayfire_decoration : public wf::plugin_interface_t
         {
             if (auto toplevel = std::dynamic_pointer_cast<wf::toplevel_t>(obj))
             {
+                // Snap window position to integer pixels to prevent half-pixel subpixel blur
+                // on newly opened Electron/Chromium/GTK apps (e.g., Discord when centered!)
+                auto& pg = toplevel->pending().geometry;
+                if (!toplevel->current().mapped && pg.width > 0 && pg.height > 0)
+                {
+                    pg.x = std::round(pg.x);
+                    pg.y = std::round(pg.y);
+                }
+
                 // First check whether the toplevel already has decoration
                 // In that case, we should just set the correct margins
                 if (auto deco = toplevel->get_data<wf::simple_decorator_t>())

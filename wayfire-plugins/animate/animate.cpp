@@ -470,7 +470,7 @@ class wayfire_animation : public wf::plugin_interface_t, private wf::per_output_
                 "circle"
             };
         }
-        set_animation(ev->view, minimize_animation,
+        set_animation(ev->view, animation.animation_name,
             ev->state ? wf::animate::ANIMATION_TYPE_MINIMIZE : wf::animate::ANIMATION_TYPE_RESTORE,
             dur);
         // ev->carried_out should remain false, so that core also does the automatic minimize/restore and

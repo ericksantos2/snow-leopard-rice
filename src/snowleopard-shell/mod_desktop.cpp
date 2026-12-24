@@ -100,6 +100,16 @@ struct DesktopState {
     // Context menu guard
     GtkWidget*      activePopover = nullptr;
 
+    // Grid align animation
+    struct AnimMove {
+        DeskItem* item;
+        int sx, sy;
+        int tx, ty;
+    };
+    guint                  animTimer   = 0;
+    gint64                 animStartUs = 0;
+    std::vector<AnimMove>  animMoves;
+
     // Debounce & socket
     guint           refreshTimer = 0;
     int             sockFd       = -1;
@@ -382,8 +392,54 @@ static bool isMountVisible(GMount* mount) {
     return g_mount_can_unmount(mount) || g_mount_can_eject(mount);
 }
 
+static void cancelGridAnim(DesktopState* st) {
+    if (!st) return;
+    if (st->animTimer) {
+        g_source_remove(st->animTimer);
+        st->animTimer = 0;
+    }
+    st->animMoves.clear();
+}
+
+static void startGridAnim(DesktopState* st, std::vector<DesktopState::AnimMove> moves) {
+    if (!st || !st->fixed) return;
+    cancelGridAnim(st);
+
+    // Filter out items that barely moved
+    std::vector<DesktopState::AnimMove> active;
+    for (const auto& m : moves) {
+        if (m.sx != m.tx || m.sy != m.ty) active.push_back(m);
+    }
+    if (active.empty()) return;
+
+    st->animMoves = std::move(active);
+    st->animStartUs = g_get_monotonic_time();
+    st->animTimer = g_timeout_add(16, +[](gpointer d) -> gboolean {
+        auto* s = static_cast<DesktopState*>(d);
+        if (!s || !s->fixed) return G_SOURCE_REMOVE;
+        constexpr double kDurUs = 190000.0; // crisp 190ms cubic ease-out
+        double t = std::clamp(static_cast<double>(g_get_monotonic_time() - s->animStartUs) / kDurUs, 0.0, 1.0);
+        double ease = 1.0 - std::pow(1.0 - t, 3.0);
+
+        for (const auto& m : s->animMoves) {
+            int cx = static_cast<int>(std::lround(m.sx + (m.tx - m.sx) * ease));
+            int cy = static_cast<int>(std::lround(m.sy + (m.ty - m.sy) * ease));
+            if (m.item && m.item->widget) {
+                gtk_fixed_move(GTK_FIXED(s->fixed), m.item->widget, cx, cy);
+            }
+        }
+        if (t >= 1.0) {
+            s->animTimer = 0;
+            s->animMoves.clear();
+            return G_SOURCE_REMOVE;
+        }
+        return G_SOURCE_CONTINUE;
+    }, st);
+}
+
 static void freeItems(DesktopState* st) {
     if (!st) return;
+    cancelGridAnim(st);
     st->dragHitItem = nullptr;
     st->dragOrigins.clear();
     if (st->fixed) {
@@ -495,16 +551,19 @@ static void applyGridCleanUp(DesktopState* st) {
         return ay < by;
     });
 
+    std::vector<DesktopState::AnimMove> moves;
     for (auto* it : sorted) {
+        int sx = it->x, sy = it->y;
         int c = 0, r = 0;
         nearestGridCell(st, it->x, it->y, cols, rows, cw, ch, c, r);
         auto [fc, fr] = findNearestFreeCell(c, r, cols, rows, used);
         used.insert({fc, fr});
         cellToPixel(st, fc, fr, cw, ch, it->x, it->y);
         it->hasSavedPos = true;
-        if (it->widget && st->fixed) gtk_fixed_move(GTK_FIXED(st->fixed), it->widget, it->x, it->y);
+        moves.push_back({it, sx, sy, it->x, it->y});
     }
     savePositions(st);
+    startGridAnim(st, std::move(moves));
 }
 
 static void applySortFromAnchor(DesktopState* st, const std::string& mode) {
@@ -518,14 +577,17 @@ static void applySortFromAnchor(DesktopState* st, const std::string& mode) {
     compareAndSortItems(st, sorted);
 
     std::set<std::pair<int, int>> used;
+    std::vector<DesktopState::AnimMove> moves;
     for (auto* it : sorted) {
+        int sx = it->x, sy = it->y;
         auto [fc, fr] = firstFreeCell(cols, rows, used);
         used.insert({fc, fr});
         cellToPixel(st, fc, fr, cw, ch, it->x, it->y);
         it->hasSavedPos = true;
-        if (it->widget && st->fixed) gtk_fixed_move(GTK_FIXED(st->fixed), it->widget, it->x, it->y);
+        moves.push_back({it, sx, sy, it->x, it->y});
     }
     savePositions(st);
+    startGridAnim(st, std::move(moves));
 }
 
 static void createFolder(DesktopState* st, const std::string& name) {
@@ -1255,6 +1317,7 @@ extern "C" void sl_desktop_init(GtkApplication* app) {
         DeskItem* hit = findItemAt(s, sx, sy);
         s->dragHitItem = hit;
         if (hit) {
+            cancelGridAnim(s);
             s->isMarquee = false;
             if (!hit->selected) {
                 if (!s->dragCtrlHeld) clearSelection(s);
@@ -1345,15 +1408,18 @@ extern "C" void sl_desktop_init(GtkApplication* app) {
                     nearestGridCell(s, it->x, it->y, cols, rows, cw, ch, c, r);
                     used.insert({c, r});
                 }
+                std::vector<DesktopState::AnimMove> moves;
                 for (auto& [it, ox, oy] : s->dragOrigins) {
+                    int sx = it->x, sy = it->y;
                     int c = 0, r = 0;
                     nearestGridCell(s, it->x, it->y, cols, rows, cw, ch, c, r);
                     auto [fc, fr] = findNearestFreeCell(c, r, cols, rows, used);
                     used.insert({fc, fr});
                     cellToPixel(s, fc, fr, cw, ch, it->x, it->y);
                     it->hasSavedPos = true;
-                    if (it->widget) gtk_fixed_move(GTK_FIXED(s->fixed), it->widget, it->x, it->y);
+                    moves.push_back({it, sx, sy, it->x, it->y});
                 }
+                startGridAnim(s, std::move(moves));
             }
             savePositions(s);
         }
@@ -1475,6 +1541,7 @@ extern "C" void sl_desktop_reload() {
 
 extern "C" void sl_desktop_shutdown() {
     if (!g_desk) return;
+    cancelGridAnim(g_desk);
     if (g_desk->refreshTimer) g_source_remove(g_desk->refreshTimer);
     freeItems(g_desk);
     if (g_desk->monitor) g_object_unref(g_desk->monitor);
