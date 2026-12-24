@@ -3,6 +3,7 @@ use gtk4::gdk_pixbuf::Pixbuf;
 use gtk4::gio;
 use gtk4::glib;
 mod about;
+mod desktop;
 mod displays;
 mod sound;
 
@@ -65,10 +66,26 @@ struct Settings {
     anim_fps_limit: i32,
     #[serde(default = "default_true")]
     dynamic_repaint_delay: bool,
+    #[serde(default = "default_desktop_anchor")]
+    desktop_anchor: String,
+    #[serde(default = "default_true")]
+    desktop_snap_to_grid: bool,
+    #[serde(default = "default_true")]
+    desktop_show_trash: bool,
+    #[serde(default = "default_true")]
+    desktop_show_drives: bool,
+    #[serde(default = "default_desktop_sort")]
+    desktop_sort_by: String,
 }
 
 fn default_true() -> bool {
     true
+}
+fn default_desktop_anchor() -> String {
+    "top-right".to_string()
+}
+fn default_desktop_sort() -> String {
+    "name".to_string()
 }
 fn default_blur_mode() -> String {
     "static".to_string()
@@ -164,6 +181,11 @@ impl Default for Settings {
             dock_render_mode: default_dock_render_mode(),
             anim_fps_limit: 0,
             dynamic_repaint_delay: true,
+            desktop_anchor: default_desktop_anchor(),
+            desktop_snap_to_grid: true,
+            desktop_show_trash: true,
+            desktop_show_drives: true,
+            desktop_sort_by: default_desktop_sort(),
         }
     }
 }
@@ -938,6 +960,7 @@ fn main() {
         let nav_specs = [
             ("appearance", tr_s(&loc, "nav.appearance", "Aparência"), "preferences-desktop-theme"),
             ("dock", tr_s(&loc, "nav.dock", "Dock & Ícones"), "user-desktop"),
+            ("desktop", tr_s(&loc, "nav.desktop", "Área de Trabalho"), "folder"),
             ("displays", tr_s(&loc, "nav.displays", "Telas"), "preferences-desktop-display"),
             ("sound", tr_s(&loc, "nav.sound", "Som"), "audio-volume-high"),
             ("wallpaper", tr_s(&loc, "nav.wallpaper", "Plano de Fundo"), "preferences-desktop-wallpaper"),
@@ -2509,6 +2532,33 @@ fn main() {
         adv_pane.append(&prio_card);
 
         stack.add_named(&wrap_scroll(&adv_pane), Some("advanced"));
+
+        // =====================================================================
+        // PAGE: DESKTOP (Área de Trabalho)
+        // =====================================================================
+        {
+            let st_snapshot = settings.borrow().clone();
+            let st_c = settings.clone();
+            let desktop_pane = desktop::build_desktop_page(
+                &loc,
+                st_snapshot.desktop_anchor,
+                st_snapshot.desktop_snap_to_grid,
+                st_snapshot.desktop_show_trash,
+                st_snapshot.desktop_show_drives,
+                st_snapshot.desktop_sort_by,
+                move |anchor, snap, trash, drives, sort| {
+                    let mut s = st_c.borrow_mut();
+                    s.desktop_anchor = anchor.to_string();
+                    s.desktop_snap_to_grid = snap;
+                    s.desktop_show_trash = trash;
+                    s.desktop_show_drives = drives;
+                    s.desktop_sort_by = sort.to_string();
+                    save_settings(&s);
+                },
+                (),
+            );
+            stack.add_named(&wrap_scroll(&desktop_pane), Some("desktop"));
+        }
 
         // =====================================================================
         // PAGE: DISPLAYS (Telas & Monitores)
