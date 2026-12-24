@@ -288,6 +288,7 @@ pub fn build_about_page(loc: &HashMap<String, String>) -> gtk4::Box {
         kl.add_css_class("card-desc");
         kl.set_halign(gtk4::Align::Start);
         kl.set_valign(gtk4::Align::Start);
+        kl.set_margin_top(2);
         kl.set_size_request(120, -1);
 
         let vl = gtk4::Label::new(Some(v));
