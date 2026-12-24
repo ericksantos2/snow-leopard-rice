@@ -31,42 +31,42 @@
         "format": "󰣇",
         "tooltip": false,
         "cursor": false,
-        "on-click": "__HOME__/.config/waybar/scripts/arch-menu.py"
+        "on-click": "__HOME__/.local/bin/snowleopard-barmenu arch"
     },
     "custom/app-name": {
         "exec": "__HOME__/.local/bin/wf-menubar watch app",
         "return-type": "json",
         "tooltip": false,
         "cursor": false,
-        "on-click": "__HOME__/.config/waybar/scripts/app-menu.py app"
+        "on-click": "__HOME__/.local/bin/snowleopard-barmenu app"
     },
     "custom/menu-file": {
         "exec": "__HOME__/.local/bin/wf-menubar watch file",
         "return-type": "json",
         "tooltip": false,
         "cursor": false,
-        "on-click": "__HOME__/.config/waybar/scripts/app-menu.py file"
+        "on-click": "__HOME__/.local/bin/snowleopard-barmenu file"
     },
     "custom/menu-edit": {
         "exec": "__HOME__/.local/bin/wf-menubar watch edit",
         "return-type": "json",
         "tooltip": false,
         "cursor": false,
-        "on-click": "__HOME__/.config/waybar/scripts/app-menu.py edit"
+        "on-click": "__HOME__/.local/bin/snowleopard-barmenu edit"
     },
     "custom/menu-view": {
         "exec": "__HOME__/.local/bin/wf-menubar watch view",
         "return-type": "json",
         "tooltip": false,
         "cursor": false,
-        "on-click": "__HOME__/.config/waybar/scripts/app-menu.py view"
+        "on-click": "__HOME__/.local/bin/snowleopard-barmenu view"
     },
     "custom/menu-window": {
         "exec": "__HOME__/.local/bin/wf-menubar watch window",
         "return-type": "json",
         "tooltip": false,
         "cursor": false,
-        "on-click": "__HOME__/.config/waybar/scripts/app-menu.py window"
+        "on-click": "__HOME__/.local/bin/snowleopard-barmenu window"
     },
     "custom/ws1": {
         "exec": "__HOME__/.local/bin/wf-ws watch 1",

@@ -980,7 +980,7 @@ static void closeLaunchpad(LaunchpadState* st) {
 
 static void sendCloseToOtherOverlays() {
     std::string rt = getRuntimeDir();
-    for (const char* sock : {"snowleopard-downloads-fan.sock", "snowleopard-mc.sock", "snowleopard-desktop.sock"}) {
+    for (const char* sock : {"snowleopard-downloads-fan.sock", "snowleopard-mc.sock", "snowleopard-desktop.sock", "snowleopard-barmenu.sock"}) {
         std::string sp = rt + "/" + sock;
         int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
         if (fd < 0) continue;

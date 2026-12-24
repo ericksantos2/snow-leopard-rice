@@ -97,7 +97,7 @@ static bool sendDgram(const std::string& path, const std::string& msg) {
 
 static void closeOtherOverlays() {
     std::string rt = runtimeDir();
-    for (const char* sk : {"snowleopard-launchpad.sock", "snowleopard-downloads-fan.sock", "snowleopard-desktop.sock"}) {
+    for (const char* sk : {"snowleopard-launchpad.sock", "snowleopard-downloads-fan.sock", "snowleopard-desktop.sock", "snowleopard-barmenu.sock"}) {
         sendDgram(rt + "/" + sk, "close");
     }
     for (const char* pf : {"snowleopard-arch-menu.pid", "snowleopard-app-menu.pid",

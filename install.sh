@@ -623,6 +623,7 @@ EOF
             "bin/snowleopard-notifications"
             "bin/snowleopard-desktop"
             "bin/snowleopard-scale-spaces"
+            "bin/snowleopard-barmenu"
             "bin/snowleopard-settings"
             "bin/snowleopard-spotlight"
             "bin/snowleopard-wallpaper"
@@ -1141,11 +1142,12 @@ EOF
 
     install_icons_and_cursors
 
-    # Permissões de execução
+    # Permissões de execução e limpeza de scripts obsoletos
     log "Ajustando permissões de execução..."
     if [[ "$DRY_RUN" -eq 1 ]]; then
         echo "  [dry-run] chmod +x ~/.local/bin/* ~/.config/hypr/scripts/*.py ~/.config/waybar/scripts/*.py"
     else
+        rm -f "${HOME}/.config/waybar/scripts/arch-menu.py" "${HOME}/.config/waybar/scripts/app-menu.py"
         chmod +x "${HOME}/.local/bin/"* 2>/dev/null || true
         chmod +x "${HOME}/.config/hypr/scripts/"*.py 2>/dev/null || true
         chmod +x "${HOME}/.config/waybar/scripts/"*.py 2>/dev/null || true

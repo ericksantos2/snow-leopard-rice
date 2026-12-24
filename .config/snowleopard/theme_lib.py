@@ -238,6 +238,8 @@ def close_other_popovers(exclude: str = "") -> None:
         close_notification_center()
     if exclude != "downloads":
         _send_dgram("snowleopard-downloads-fan.sock", b"close")
+    if exclude != "barmenu":
+        _send_dgram("snowleopard-barmenu.sock", b"close")
 
 
 def effective_icon_theme_name(icon_theme: str, dark_mode: bool) -> str:

@@ -127,6 +127,7 @@ inline void closeOtherPopovers(const std::string& keep = "") {
         {"downloads-fan", "snowleopard-downloads-fan.sock"},
         {"mc",            "snowleopard-mc.sock"},
         {"notifications", "snowleopard-nc.sock"},
+        {"barmenu",       "snowleopard-barmenu.sock"},
     };
     for (const auto& [tag, sock] : socks) {
         if (keep == tag) continue;
@@ -366,6 +367,11 @@ void sl_osd_init(GtkApplication* app);
 void sl_osd_show_volume(int pct, bool muted);
 void sl_osd_reload();
 void sl_osd_shutdown();
+
+void sl_barmenu_init(GtkApplication* app);
+void sl_barmenu_reload();
+void sl_barmenu_close();
+void sl_barmenu_shutdown();
 
 void sl_audio_guard_start();
 void sl_audio_guard_stop();

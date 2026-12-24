@@ -100,6 +100,7 @@ if [[ "$PACK_BINARIES" -eq 1 ]]; then
         "bin/snowleopard-notifications"
         "bin/snowleopard-desktop"
         "bin/snowleopard-scale-spaces"
+        "bin/snowleopard-barmenu"
         "bin/snowleopard-settings"
         "bin/snowleopard-spotlight"
         "bin/snowleopard-wallpaper"

@@ -203,7 +203,7 @@ static void closeOtherPopovers() {
         int pid = 0;
         if (in >> pid && pid > 1) kill(pid, SIGTERM);
     }
-    for (const char* sk : {"snowleopard-downloads-fan.sock", "snowleopard-desktop.sock"}) {
+    for (const char* sk : {"snowleopard-downloads-fan.sock", "snowleopard-desktop.sock", "snowleopard-barmenu.sock"}) {
         std::string sp = rt + "/" + sk;
         std::error_code ec;
         if (!fs::exists(sp, ec)) continue;
@@ -3630,9 +3630,14 @@ static void onActivate(GtkApplication* app, gpointer) {
         auto* d = static_cast<SnowLeopardDock*>(data);
         for (const auto& it : d->items) {
             if (it.pinnedIdx == d->draggingPinIdx && it.surf) {
-                if (GdkTexture* tex = cairoSurfaceToTexture(it.surf)) {
-                    gtk_drag_source_set_icon(s, GDK_PAINTABLE(tex), 24, 24);
-                    g_object_unref(tex);
+                cairo_surface_t* dragSurf = prefilterIconMip(it.surf, static_cast<int>(BASE_SZ), 1);
+                if (dragSurf) {
+                    if (GdkTexture* tex = cairoSurfaceToTexture(dragSurf)) {
+                        int hot = static_cast<int>(BASE_SZ) / 2;
+                        gtk_drag_source_set_icon(s, GDK_PAINTABLE(tex), hot, hot);
+                        g_object_unref(tex);
+                    }
+                    cairo_surface_destroy(dragSurf);
                 }
                 break;
             }

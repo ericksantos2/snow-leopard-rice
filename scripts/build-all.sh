@@ -97,7 +97,7 @@ if should_build "shell" || should_build "spotlight" || \
 fi
 
 if should_build "shell"; then
-    log "Compilando snowleopard-shell unificado (C++17 / 9 módulos em 1 contexto GPU GTK4)..."
+    log "Compilando snowleopard-shell unificado (C++17 / 10 módulos em 1 contexto GPU GTK4)..."
     OBJ_DIR="$(mktemp -d)"
     trap 'rm -rf "${OBJ_DIR:-}"' EXIT
 
@@ -109,6 +109,7 @@ if should_build "shell"; then
         "mod_scale_spaces:$REPO_ROOT/src/snowleopard-shell/mod_scale_spaces.cpp:"
         "mod_notifications:$REPO_ROOT/src/snowleopard-shell/mod_notifications.cpp:"
         "mod_osd:$REPO_ROOT/src/snowleopard-shell/mod_osd.cpp:"
+        "mod_barmenu:$REPO_ROOT/src/snowleopard-shell/mod_barmenu.cpp:"
         "mod_audio_guard:$REPO_ROOT/src/snowleopard-shell/mod_audio_guard.cpp:"
         "mod_dock:$REPO_ROOT/src/snowleopard-dock/main.cpp:-DSNOWLEOPARD_SHELL_MODULE"
         "mod_launchpad:$REPO_ROOT/src/snowleopard-launchpad/main.cpp:-DSNOWLEOPARD_SHELL_MODULE"
@@ -155,7 +156,8 @@ if should_build "shell"; then
         snowleopard-wallpaper \
         snowleopard-notifications \
         snowleopard-desktop \
-        snowleopard-scale-spaces; do
+        snowleopard-scale-spaces \
+        snowleopard-barmenu; do
         ln -sf snowleopard-shell "$OUT_DIR/bin/${link_name}"
     done
     rm -rf "$OBJ_DIR"

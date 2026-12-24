@@ -210,16 +210,17 @@ button.desk-ctx-item {
     transition: none;
 }
 button.desk-ctx-item:focus,
-button.desk-ctx-item:focus-visible {
+button.desk-ctx-item:focus-visible,
+button.desk-ctx-item:active {
     background: transparent;
     outline: none;
     box-shadow: none;
 }
-button.desk-ctx-item:hover {
+popover.desk-popover.armed button.desk-ctx-item:hover {
     background: linear-gradient(to bottom, )CSS" << st->pal.light << ", " << st->pal.base << R"CSS();
     color: #ffffff;
 }
-button.desk-ctx-item.danger:hover {
+popover.desk-popover.armed button.desk-ctx-item.danger:hover {
     background: linear-gradient(to bottom, #ff7b72, #e03e36);
     color: #ffffff;
 }
@@ -802,6 +803,19 @@ static GtkWidget* createBasePopover(DesktopState* st, double x, double y, GtkWid
         gtk_widget_unparent(GTK_WIDGET(p));
     }), st);
 
+    // Arm :hover styling only AFTER the initial popup frame settles (prevents the
+    // GTK4 map/prelight flash on the bottom menu item during right-click open!)
+    GtkWidget* popRef = pop;
+    g_object_ref(popRef);
+    g_timeout_add(75, +[](gpointer d) -> gboolean {
+        auto* w = GTK_WIDGET(d);
+        if (g_desk && g_desk->activePopover == w) {
+            gtk_widget_add_css_class(w, "armed");
+        }
+        g_object_unref(w);
+        return G_SOURCE_REMOVE;
+    }, popRef);
+
     *outBox = box;
     return pop;
 }
@@ -857,9 +871,6 @@ static void openDesktopMenu(DesktopState* st, double x, double y) {
     });
     addCtxAction(box, pop, tr(st, "desktop.configure", "Ajustes da Área de Trabalho..."), []() {
         spawnArgv({homeDir() + "/.local/bin/snowleopard-settings", "--tab", "desktop"});
-    });
-    addCtxAction(box, pop, tr(st, "desktop.refresh", "Atualizar"), [st]() {
-        refreshItems(st);
     });
 
     gtk_popover_popup(GTK_POPOVER(pop));

@@ -142,6 +142,11 @@ static bool any_popover_open() {
         "snowleopard-volume-popover.pid",
     };
     std::string rt = runtime_dir();
+    {
+        std::ifstream flag(rt + "/snowleopard-overlay-open");
+        std::string owner;
+        if (flag >> owner && owner == "barmenu") return true;
+    }
     for (const char* fn : pids) {
         std::ifstream f(rt + "/" + fn);
         int pid = 0;

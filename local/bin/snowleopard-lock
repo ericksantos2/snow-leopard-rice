@@ -8,7 +8,7 @@ fi
 
 # Fecha overlays abertos antes de travar a tela
 RT_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-for sock in snowleopard-launchpad.sock snowleopard-downloads-fan.sock snowleopard-mc.sock snowleopard-nc.sock; do
+for sock in snowleopard-launchpad.sock snowleopard-downloads-fan.sock snowleopard-mc.sock snowleopard-nc.sock snowleopard-barmenu.sock; do
     if [ -S "$RT_DIR/$sock" ]; then
         python3 -c "import socket,sys; s=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM); s.sendto(b'close',sys.argv[1]); s.close()" "$RT_DIR/$sock" 2>/dev/null || true
     fi

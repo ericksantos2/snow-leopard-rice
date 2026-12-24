@@ -67,6 +67,7 @@ static void reloadAllModules() {
     sl_scale_spaces_reload();
     sl_notifications_reload();
     sl_osd_reload();
+    sl_barmenu_reload();
 }
 
 static gboolean onSigusr1(gpointer) {
@@ -135,6 +136,7 @@ static void onActivate(GtkApplication* app, gpointer) {
     sl_scale_spaces_init(app);
     sl_notifications_init(app);
     sl_osd_init(app);
+    sl_barmenu_init(app);
     sl_audio_guard_start();
 }
 
@@ -199,6 +201,11 @@ static int tryFastClientDispatch(int argc, char** argv) {
         if (sendDgram(shellSockPath(), "reload")) return 0;
         return -1;
     }
+    if (prog == "snowleopard-barmenu") {
+        std::string kind = (argc >= 2) ? argv[1] : "arch";
+        sendDgram(rt + "/snowleopard-barmenu.sock", kind);
+        return 0;
+    }
 
     // 2. Direct snowleopard-shell CLI flags
     for (int i = 1; i < argc; ++i) {
@@ -248,6 +255,7 @@ int main(int argc, char** argv) {
     int status = g_application_run(G_APPLICATION(app), 0, nullptr);
 
     sl_audio_guard_stop();
+    sl_barmenu_shutdown();
     sl_osd_shutdown();
     sl_notifications_shutdown();
     sl_scale_spaces_shutdown();

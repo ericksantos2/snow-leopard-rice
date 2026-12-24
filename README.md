@@ -24,10 +24,10 @@ Monorepo da interface desktop **Snow Leopard Modernized** construída sobre o co
 
 | Componente                                         | Linguagem      | Stack / Bibliotecas                                         | Origem                                                           | Artefato                                                   |
 | :------------------------------------------------- | :------------- | :---------------------------------------------------------- | :--------------------------------------------------------------- | :--------------------------------------------------------- |
-| **Shell Unificado** *(9 módulos em 1 contexto GPU)* | C++17         | GTK4, `gtk4-layer-shell`, Cairo, GdkPixbuf, GIO/GDBus, `nlohmann/json` | `src/snowleopard-shell/` + `src/snowleopard-{dock,launchpad,downloads-fan,mission-control}/` | `bin/snowleopard-shell` + 8 symlinks multi-call            |
+| **Shell Unificado** *(10 módulos em 1 contexto GPU)* | C++17         | GTK4, `gtk4-layer-shell`, Cairo, GdkPixbuf, GIO/GDBus, `nlohmann/json` | `src/snowleopard-shell/` + `src/snowleopard-{dock,launchpad,downloads-fan,mission-control}/` | `bin/snowleopard-shell` + 9 symlinks multi-call            |
 | ↳ *Wallpaper Retina* (`ffmpeg` Lanczos + Unsharp)  | C++17          | Integrado ao `snowleopard-shell` (hot-swap ao vivo)         | `src/snowleopard-shell/mod_wallpaper.cpp`                        | `bin/snowleopard-wallpaper` *(symlink)*                    |
 | ↳ *Dock, Launchpad, Leque de Downloads, Mission Control* | C++17    | Integrados ao `snowleopard-shell`                           | `src/snowleopard-{dock,launchpad,downloads-fan,mission-control}/` | `bin/snowleopard-{dock,launchpad,downloads-fan,mission-control}` *(symlinks)* |
-| ↳ *Notificações (D-Bus), Desktop, Scale Spaces, Audio Guard* | C++17 | Integrados ao `snowleopard-shell` (zero Python residente)   | `src/snowleopard-shell/mod_{notifications,desktop,scale_spaces,audio_guard}.cpp` | `bin/snowleopard-{notifications,desktop,scale-spaces}` *(symlinks)* |
+| ↳ *Menus da Barra (Arch/App), Notificações (D-Bus), Desktop, Scale Spaces, OSD, Audio Guard* | C++17 | Integrados ao `snowleopard-shell` (zero Python residente)   | `src/snowleopard-shell/mod_{barmenu,notifications,desktop,scale_spaces,osd,audio_guard}.cpp` | `bin/snowleopard-{barmenu,notifications,desktop,scale-spaces}` *(symlinks)* |
 | **Ajustes do Sistema**                             | Rust           | `gtk4` (`v4_12`), `serde`, `serde_json`                     | `src/snowleopard-settings/`                                      | `bin/snowleopard-settings`                                 |
 | **Spotlight** *(sob demanda)*                      | C++23          | GTK4, `gtk4-layer-shell`                                    | `src/snowleopard-spotlight/`                                     | `bin/snowleopard-spotlight`                                |
 | **Menu/Workspaces Waybar**                         | C++17          | Wayfire IPC (Unix socket), `nlohmann/json`                  | `src/wf-bar-tools/`                                              | `bin/wf-menubar`, `bin/wf-ws`                              |
@@ -115,7 +115,7 @@ make build
 ```
 
 Todos os artefatos compilados serão gerados em `./dist/`:
-- `./dist/bin/snowleopard-shell` + 8 symlinks multi-call (`snowleopard-{dock,launchpad,downloads-fan,mission-control,wallpaper,notifications,desktop,scale-spaces}`)
+- `./dist/bin/snowleopard-shell` + 9 symlinks multi-call (`snowleopard-{barmenu,dock,launchpad,downloads-fan,mission-control,wallpaper,notifications,desktop,scale-spaces}`)
 - `./dist/bin/` — demais binários (`snowleopard-settings`, `snowleopard-spotlight`, `wf-menubar`, `wf-ws`, `wf-click`)
 - `./dist/lib/waybar-tooltip-guard.so`
 - `./dist/lib/wayfire/` — 4 plugins (`libdecoration.so`, `libanimate.so`, `libscale.so`, `libsimple-tile.so`)
@@ -146,7 +146,7 @@ mkdir -p dist/bin dist/lib/wayfire
 GTK4_FLAGS="$(pkg-config --cflags --libs gtk4 gtk4-layer-shell-0 cairo gdk-pixbuf-2.0 gio-2.0)"
 ```
 
-Compile o `snowleopard-shell` (via script recomendado, que compila os 10 módulos em paralelo e cria os 8 symlinks) e o Spotlight:
+Compile o `snowleopard-shell` (via script recomendado, que compila todos os módulos em paralelo e cria os 9 symlinks) e o Spotlight:
 
 ```bash
 # Shell Unificado (C++17 — Wallpaper, Dock, Launchpad, Downloads Fan, Mission Control, Desktop, Scale Spaces, Notificações, Audio Guard)
