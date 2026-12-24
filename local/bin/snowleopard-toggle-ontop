@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Snow Leopard Modernized — Alterna "Sempre no Topo" (always-on-top) na janela focada (Super+Shift+T)
+set -euo pipefail
+
+python3 - << 'PY'
+import glob, json, os, socket, struct, sys
+
+def find_sock():
+    env = os.environ.get("WAYFIRE_SOCKET") or os.environ.get("_WAYFIRE_SOCKET")
+    if env and os.path.exists(env):
+        return env
+    rt = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    wd = os.environ.get("WAYLAND_DISPLAY")
+    if wd:
+        cand = os.path.join(rt, f"wayfire-{wd}-.socket")
+        if os.path.exists(cand):
+            return cand
+    cands = sorted(glob.glob(os.path.join(rt, "wayfire-*.socket")), key=os.path.getmtime, reverse=True)
+    return cands[0] if cands else ""
+
+def ipc(sock_path, method, data=None):
+    fd = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    fd.settimeout(1.5)
+    fd.connect(sock_path)
+    payload = json.dumps({"method": method, "data": data or {}}).encode("utf-8")
+    fd.sendall(struct.pack("<I", len(payload)) + payload)
+    hdr = b""
+    while len(hdr) < 4:
+        chunk = fd.recv(4 - len(hdr))
+        if not chunk:
+            fd.close()
+            return {}
+        hdr += chunk
+    ln = struct.unpack("<I", hdr)[0]
+    body = b""
+    while len(body) < ln:
+        chunk = fd.recv(ln - len(body))
+        if not chunk:
+            break
+        body += chunk
+    fd.close()
+    return json.loads(body.decode("utf-8")) if body else {}
+
+sp = find_sock()
+if not sp:
+    sys.exit(0)
+res = ipc(sp, "window-rules/get-focused-view")
+info = (res or {}).get("info") or {}
+if info.get("role") != "toplevel" or not info.get("mapped"):
+    sys.exit(0)
+vid = info.get("id")
+if vid is None:
+    sys.exit(0)
+new_state = not bool(info.get("always-on-top", False))
+ipc(sp, "wm-actions/set-always-on-top", {"view_id": vid, "state": new_state})
+PY

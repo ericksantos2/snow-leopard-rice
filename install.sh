@@ -871,6 +871,7 @@ EOF
 
         local files=(
             "${HOME}/.config/environment.d/wayfire-snowleopard.conf"
+            "${HOME}/.config/environment.d/snowleopard-input.conf"
             "${HOME}/.config/wayfire.ini"
             "${HOME}/.config/waybar/config.jsonc"
             "${HOME}/.config/hypr/dock.json"
@@ -1151,6 +1152,35 @@ EOF
         chmod +x "${HOME}/.local/bin/"* 2>/dev/null || true
         chmod +x "${HOME}/.config/hypr/scripts/"*.py 2>/dev/null || true
         chmod +x "${HOME}/.config/waybar/scripts/"*.py 2>/dev/null || true
+        if [[ -f "${HOME}/.config/snowleopard/XCompose" ]]; then
+            cp "${HOME}/.config/snowleopard/XCompose" "${HOME}/.XCompose"
+        fi
+        # Habilita IME Wayland para ç/Ç em apps Chromium/Electron (Helium, Brave, Chrome, VS Code)
+        for flags_file in \
+            "${HOME}/.config/chromium-flags.conf" \
+            "${HOME}/.config/chrome-flags.conf" \
+            "${HOME}/.config/brave-flags.conf" \
+            "${HOME}/.config/helium-flags.conf" \
+            "${HOME}/.config/electron-flags.conf" \
+            "${HOME}/.config/code-flags.conf"; do
+            if [[ -f "$flags_file" ]]; then
+                grep -qxF -- "--enable-wayland-ime" "$flags_file" || echo "--enable-wayland-ime" >> "$flags_file"
+            else
+                printf '%s\n' "--enable-wayland-ime" "--ozone-platform-hint=auto" > "$flags_file"
+            fi
+        done
+        if command -v fcitx5 >/dev/null 2>&1; then
+            cat >> "${HOME}/.config/environment.d/snowleopard-input.conf" << 'IMEOF'
+GTK_IM_MODULE=fcitx
+QT_IM_MODULE=fcitx
+XMODIFIERS=@im=fcitx
+IMEOF
+        else
+            cat >> "${HOME}/.config/environment.d/snowleopard-input.conf" << 'IMEOF'
+GTK_IM_MODULE=cedilla
+QT_IM_MODULE=cedilla
+IMEOF
+        fi
     fi
 
     expand_placeholders

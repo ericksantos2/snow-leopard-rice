@@ -26,6 +26,68 @@
 #include <wayfire/plugins/common/cairo-util.hpp>
 
 #include <cairo.h>
+#include <chrono>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <sys/stat.h>
+
+static void get_ontop_border_style(float& out_width, float& out_r, float& out_g, float& out_b)
+{
+    static float s_w = 2.0f, s_r = 0.125f, s_g = 0.502f, s_b = 0.922f;
+    static time_t s_mtime = 0;
+    static auto s_last_check = std::chrono::steady_clock::now() - std::chrono::seconds(5);
+    auto now = std::chrono::steady_clock::now();
+    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - s_last_check).count() >= 450)
+    {
+        s_last_check = now;
+        const char* home = std::getenv("HOME");
+        if (home && *home)
+        {
+            std::string path = std::string(home) + "/.config/snowleopard/settings.json";
+            struct stat st{};
+            if (stat(path.c_str(), &st) == 0 && st.st_mtime != s_mtime)
+            {
+                s_mtime = st.st_mtime;
+                std::ifstream in(path);
+                if (in)
+                {
+                    std::ostringstream ss;
+                    ss << in.rdbuf();
+                    std::string txt = ss.str();
+                    auto parse_num = [&](const char* key, float def) -> float {
+                        size_t p = txt.find(key);
+                        if (p == std::string::npos) return def;
+                        p = txt.find(':', p);
+                        if (p == std::string::npos) return def;
+                        try { return std::stof(txt.substr(p + 1)); } catch (...) { return def; }
+                    };
+                    s_w = std::clamp(parse_num("\"always_on_top_border_size\"", 2.0f), 0.0f, 12.0f);
+                    size_t hp = txt.find("\"accent_color\"");
+                    if (hp != std::string::npos)
+                    {
+                        size_t q = txt.find('#', hp);
+                        if (q != std::string::npos && q + 7 <= txt.size())
+                        {
+                            try {
+                                int rv = std::stoi(txt.substr(q + 1, 2), nullptr, 16);
+                                int gv = std::stoi(txt.substr(q + 3, 2), nullptr, 16);
+                                int bv = std::stoi(txt.substr(q + 5, 2), nullptr, 16);
+                                s_r = rv / 255.0f;
+                                s_g = gv / 255.0f;
+                                s_b = bv / 255.0f;
+                            } catch (...) {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out_width = s_w;
+    out_r = s_r;
+    out_g = s_g;
+    out_b = s_b;
+}
 
 static const char *sl_rounded_vert_source =
     R"(
@@ -59,6 +121,8 @@ uniform highp float radius;
 uniform highp float active_border;
 uniform highp float border_top;
 uniform highp float draw_border;
+uniform highp float ontop_width;
+uniform highp vec3 ontop_color;
 
 void main()
 {
@@ -100,7 +164,7 @@ void main()
     }
 
     // Subtle crisp hairline rim on CSD windows so dark windows pop cleanly over dark walls
-    if (draw_border <= 0.5)
+    if (draw_border <= 0.5 && ontop_width <= 0.1)
     {
         highp float rim = smoothstep(-1.35, -0.35, dist) * (1.0 - smoothstep(0.0, 0.55, dist));
         highp vec4 rcol = (active_border > 0.5)
@@ -108,6 +172,15 @@ void main()
             : vec4(1.0, 1.0, 1.0, 0.07);
         rcol.rgb *= rcol.a;
         col = mix(col, col * (1.0 - rcol.a) + rcol, rim);
+    }
+
+    // Highlight border for windows pinned always-on-top (Super+Shift+T / PiP)
+    if (ontop_width > 0.1)
+    {
+        highp float ontop_band = smoothstep(-(ontop_width + 0.65), -(ontop_width - 0.35), dist);
+        highp vec4 ocol = vec4(ontop_color, 0.96);
+        ocol.rgb *= ocol.a;
+        col = mix(col, ocol, ontop_band);
     }
 
     gl_FragColor = col * outer_alpha;
@@ -182,6 +255,7 @@ class rounded_corners_transformer_t : public wf::scene::view_2d_transformer_t
             bool fullscreen = false;
             bool maximized  = false;
             bool active     = true;
+            bool always_top = false;
             if (auto v = self->tview.lock())
             {
                 auto& cur = v->toplevel()->current();
@@ -189,11 +263,18 @@ class rounded_corners_transformer_t : public wf::scene::view_2d_transformer_t
                 maximized  = (cur.tiled_edges == wf::TILED_EDGES_ALL) ||
                              (v->pending_tiled_edges() == wf::TILED_EDGES_ALL);
                 active = v->activated;
+                always_top = v->has_data("wm-actions-above");
                 auto geo = v->get_geometry();
                 if (geo.width > 2 && geo.height > 2)
                 {
                     win_box = geo;
                 }
+            }
+
+            float ot_w = 0.0f, ot_r = 0.125f, ot_g = 0.502f, ot_b = 0.922f;
+            if (always_top)
+            {
+                get_ontop_border_style(ot_w, ot_r, ot_g, ot_b);
             }
 
             // Keep corners razor-sharp only when fullscreen or maximized!
@@ -229,6 +310,8 @@ class rounded_corners_transformer_t : public wf::scene::view_2d_transformer_t
                 self->program.uniform1f("active_border", active ? 1.0f : 0.0f);
                 self->program.uniform1f("border_top", self->is_csd ? 0.0f : 28.0f);
                 self->program.uniform1f("draw_border", self->is_csd ? 0.0f : 1.0f);
+                self->program.uniform1f("ontop_width", ot_w);
+                self->program.uniform3f("ontop_color", ot_r, ot_g, ot_b);
                 self->program.set_active_texture(src_tex);
                 wf::gles::for_each_scissor_rect(data.target, data.damage, [&]
                 {

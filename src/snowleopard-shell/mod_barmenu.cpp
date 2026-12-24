@@ -8,6 +8,7 @@
 #include <pango/pango.h>
 #include <sys/utsname.h>
 #include <thread>
+#include <unordered_map>
 
 namespace {
 
@@ -37,6 +38,14 @@ struct BarMenuState {
     bool            closing   = false;
     int             sockFd    = -1;
     std::function<void()> pendingConfirm;
+
+    // Cache of the last real focused toplevel so switching between menus
+    // (e.g. Janela -> Arquivo) while barmenu holds EXCLUSIVE focus never loses the app.
+    int64_t         lastViewId = -1;
+    std::string     lastAppId;
+    bool            lastIsFs   = false;
+    bool            lastIsOnTop = false;
+    gint64          lastCloseUs = 0;
 };
 
 static BarMenuState* g_bm = nullptr;
@@ -179,6 +188,7 @@ button.sl-bm-aqua {
 static void closeBarMenu(BarMenuState* st) {
     if (!st || !st->win || !st->isOpen) return;
     st->isOpen = false;
+    st->lastCloseUs = g_get_monotonic_time();
     st->activeKind.clear();
     if (st->card) gtk_widget_remove_css_class(st->card, "armed");
     gtk_widget_set_visible(GTK_WIDGET(st->win), FALSE);
@@ -195,21 +205,79 @@ static std::string toLowerS(std::string s) {
     return s;
 }
 
+static std::string trimBm(const std::string& s) {
+    size_t a = s.find_first_not_of(" \t\r\n");
+    if (a == std::string::npos) return "";
+    size_t b = s.find_last_not_of(" \t\r\n");
+    return s.substr(a, b - a + 1);
+}
+
 static std::string friendlyAppName(const std::string& aid, bool isPt) {
-    std::string l = toLowerS(aid);
-    if (l == "thunar") return isPt ? "Arquivos" : "Files";
+    static int cachedPt = -1;
+    static std::unordered_map<std::string, std::string> nameMap;
+    int wantPt = isPt ? 1 : 0;
+    if (cachedPt != wantPt || nameMap.empty()) {
+        nameMap.clear();
+        cachedPt = wantPt;
+        std::vector<fs::path> dirs = {
+            fs::path(homeDir()) / ".local/share/applications",
+            "/usr/local/share/applications",
+            "/usr/share/applications",
+            "/var/lib/flatpak/exports/share/applications",
+            fs::path(homeDir()) / ".local/share/flatpak/exports/share/applications",
+        };
+        std::error_code ec;
+        for (const auto& d : dirs) {
+            if (!fs::is_directory(d, ec)) continue;
+            for (const auto& ent : fs::directory_iterator(d, ec)) {
+                if (ent.path().extension() != ".desktop") continue;
+                std::ifstream in(ent.path());
+                if (!in) continue;
+                std::string line, name, namePt, wmc;
+                bool inEntry = false;
+                while (std::getline(in, line)) {
+                    std::string t = trimBm(line);
+                    if (t == "[Desktop Entry]") { inEntry = true; continue; }
+                    if (!t.empty() && t[0] == '[') { if (inEntry) break; continue; }
+                    if (!inEntry) continue;
+                    if (name.empty() && t.rfind("Name=", 0) == 0) name = trimBm(t.substr(5));
+                    else if (namePt.empty() && t.rfind("Name[pt_BR]=", 0) == 0) namePt = trimBm(t.substr(12));
+                    else if (namePt.empty() && t.rfind("Name[pt]=", 0) == 0) namePt = trimBm(t.substr(9));
+                    else if (wmc.empty() && t.rfind("StartupWMClass=", 0) == 0) wmc = trimBm(t.substr(15));
+                }
+                std::string finalName = (isPt && !namePt.empty()) ? namePt : (!name.empty() ? name : namePt);
+                if (finalName.empty()) continue;
+                nameMap.emplace(toLowerS(ent.path().stem().string()), finalName);
+                if (!wmc.empty()) nameMap.emplace(toLowerS(wmc), finalName);
+            }
+        }
+    }
+    std::string raw = trimBm(aid);
+    std::string l = toLowerS(raw);
+    if (l == "thunar" || l == "nemo") return isPt ? "Arquivos" : "Files";
     if (l == "kitty") return "Terminal";
     if (l == "antigravity") return "Antigravity";
     if (l == "helium" || l == "helium-browser") return "Helium";
     if (l == "zen" || l == "zen-browser" || l == "app.zen_browser.zen") return "Zen Browser";
     if (l == "firefox" || l == "org.mozilla.firefox") return "Firefox";
     if (l == "google-chrome" || l == "chromium") return "Chrome";
-    if (l == "code-oss" || l == "code") return "VS Code";
-    if (l == "discord" || l == "com.discordapp.discord") return "Discord";
+    if (l == "brave" || l == "brave-browser" || l == "com.brave.browser") return "Brave";
+    if (l == "code-oss" || l == "code" || l == "visual-studio-code") return "VS Code";
+    if (l == "discord" || l == "com.discordapp.discord" || l == "discord-canary" || l == "discord-ptb" || l == "vesktop") return "Discord";
+    if (l == "spotify" || l == "com.spotify.client") return "Spotify";
     if (l == "vlc") return "VLC";
     if (l == "com.snowleopard.settings" || l == "snowleopard-settings")
         return isPt ? "Ajustes do Sistema" : "System Settings";
-    return aid.empty() ? "Desktop" : aid;
+    if (auto it = nameMap.find(l); it != nameMap.end()) return it->second;
+    if (size_t dot = l.rfind('.'); dot != std::string::npos && dot + 1 < l.size()) {
+        std::string tail = l.substr(dot + 1);
+        if (auto it = nameMap.find(tail); it != nameMap.end()) return it->second;
+        if (!tail.empty()) {
+            tail[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(tail[0])));
+            return tail;
+        }
+    }
+    return raw.empty() ? "Desktop" : raw;
 }
 
 static void getFocusedView(int64_t& outId, std::string& outAppId, bool& outFullscreen, bool& outOnTop) {
@@ -653,6 +721,18 @@ static void toggleBarMenu(BarMenuState* st, const std::string& kind) {
     std::string appId;
     bool isFs = false, isOnTop = false;
     getFocusedView(vid, appId, isFs, isOnTop);
+    bool recentClose = (st->lastCloseUs > 0 && (g_get_monotonic_time() - st->lastCloseUs) < 400000);
+    if (vid >= 0) {
+        st->lastViewId = vid;
+        st->lastAppId = appId;
+        st->lastIsFs = isFs;
+        st->lastIsOnTop = isOnTop;
+    } else if ((st->isOpen || recentClose) && st->lastViewId >= 0) {
+        vid = st->lastViewId;
+        appId = st->lastAppId;
+        isFs = st->lastIsFs;
+        isOnTop = st->lastIsOnTop;
+    }
 
     int outW = 1920;
     if (GdkMonitor* m = cursorMonitor(outW)) {

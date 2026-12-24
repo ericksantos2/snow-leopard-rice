@@ -1591,13 +1591,33 @@ class wayfire_scale_global : public wf::plugin_interface_t,
     {
         per_output_tracker_mixin_t::handle_new_output(output);
         output->connect(&on_view_set_output);
+        output->connect(&on_scale_end);
     }
 
     void handle_output_removed(wf::output_t *output) override
     {
         per_output_tracker_mixin_t::handle_output_removed(output);
         output->disconnect(&on_view_set_output);
+        output->disconnect(&on_scale_end);
     }
+
+    bool syncing_outputs = false;
+
+    wf::signal::connection_t<scale_end_signal> on_scale_end =
+        [=] (scale_end_signal*)
+    {
+        if (syncing_outputs) return;
+        syncing_outputs = true;
+        for (auto& [o, inst] : this->output_instance)
+        {
+            if (inst->is_active())
+            {
+                inst->deactivate();
+                o->render->schedule_redraw();
+            }
+        }
+        syncing_outputs = false;
+    };
 
     wf::signal::connection_t<wf::view_set_output_signal> on_view_set_output =
         [=] (wf::view_set_output_signal *ev)
@@ -1621,24 +1641,57 @@ class wayfire_scale_global : public wf::plugin_interface_t,
 
     wf::ipc_activator_t::handler_t toggle_cb = [=] (wf::output_t *output, wayfire_view)
     {
-        if (this->output_instance[output]->handle_toggle(false))
+        if (syncing_outputs) return false;
+        syncing_outputs = true;
+        bool want_close = this->output_instance.count(output) && this->output_instance[output]->is_active();
+        bool any = false;
+        for (auto& [o, inst] : this->output_instance)
         {
-            output->render->schedule_redraw();
-            return true;
+            if (want_close)
+            {
+                if (inst->is_active())
+                {
+                    inst->deactivate();
+                    o->render->schedule_redraw();
+                    any = true;
+                }
+            } else if (!inst->is_active())
+            {
+                if (inst->handle_toggle(false))
+                {
+                    o->render->schedule_redraw();
+                    any = true;
+                }
+            }
         }
-
-        return false;
+        syncing_outputs = false;
+        return any;
     };
 
     wf::ipc_activator_t::handler_t toggle_all_cb = [=] (wf::output_t *output, wayfire_view)
     {
-        if (this->output_instance[output]->handle_toggle(true))
+        if (syncing_outputs) return false;
+        syncing_outputs = true;
+        bool want_close = this->output_instance.count(output) && this->output_instance[output]->is_active();
+        bool any = false;
+        for (auto& [o, inst] : this->output_instance)
         {
-            output->render->schedule_redraw();
-            return true;
+            if (want_close)
+            {
+                if (inst->is_active())
+                {
+                    inst->deactivate();
+                    o->render->schedule_redraw();
+                    any = true;
+                }
+            } else if (inst->handle_toggle(true))
+            {
+                o->render->schedule_redraw();
+                any = true;
+            }
         }
-
-        return false;
+        syncing_outputs = false;
+        return any;
     };
 };
 

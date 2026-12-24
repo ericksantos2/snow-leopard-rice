@@ -168,22 +168,84 @@ static std::string load_lang_code() {
     return "pt_BR";
 }
 
+static std::unordered_map<std::string, std::string> build_desktop_name_map(const std::string& lang) {
+    std::unordered_map<std::string, std::string> m;
+    bool is_pt = (lang.rfind("pt", 0) == 0);
+    const char* home = std::getenv("HOME");
+    std::string dirs[] = {
+        (home ? std::string(home) : std::string("/tmp")) + "/.local/share/applications",
+        "/usr/local/share/applications",
+        "/usr/share/applications",
+        "/var/lib/flatpak/exports/share/applications",
+        (home ? std::string(home) : std::string("/tmp")) + "/.local/share/flatpak/exports/share/applications",
+    };
+    for (const auto& dir : dirs) {
+        DIR* d = opendir(dir.c_str());
+        if (!d) continue;
+        while (auto* e = readdir(d)) {
+            std::string fn = e->d_name;
+            if (fn.size() < 9 || fn.substr(fn.size() - 8) != ".desktop") continue;
+            std::ifstream in(dir + "/" + fn);
+            if (!in) continue;
+            std::string line, name, name_pt, wmc;
+            bool in_entry = false;
+            while (std::getline(in, line)) {
+                std::string t = trim(line);
+                if (t == "[Desktop Entry]") { in_entry = true; continue; }
+                if (!t.empty() && t[0] == '[') { if (in_entry) break; continue; }
+                if (!in_entry) continue;
+                if (name.empty() && t.rfind("Name=", 0) == 0) name = trim(t.substr(5));
+                else if (name_pt.empty() && t.rfind("Name[pt_BR]=", 0) == 0) name_pt = trim(t.substr(12));
+                else if (name_pt.empty() && t.rfind("Name[pt]=", 0) == 0) name_pt = trim(t.substr(9));
+                else if (wmc.empty() && t.rfind("StartupWMClass=", 0) == 0) wmc = trim(t.substr(15));
+            }
+            std::string final_name = (is_pt && !name_pt.empty()) ? name_pt : (!name.empty() ? name : name_pt);
+            if (final_name.empty()) continue;
+            std::string stem = to_lower(fn.substr(0, fn.size() - 8));
+            m.emplace(stem, final_name);
+            if (!wmc.empty()) m.emplace(to_lower(wmc), final_name);
+        }
+        closedir(d);
+    }
+    return m;
+}
+
 static std::string friendly_app_name(const std::string& aid, const std::string& lang) {
-    std::string low = to_lower(trim(aid));
+    static std::string cached_lang;
+    static std::unordered_map<std::string, std::string> name_map;
+    if (cached_lang != lang || name_map.empty()) {
+        name_map = build_desktop_name_map(lang);
+        cached_lang = lang;
+    }
+    std::string raw = trim(aid);
+    std::string low = to_lower(raw);
     bool is_pt = (lang.rfind("pt", 0) == 0);
     if (low.empty()) return "";
     if (low == "kitty") return "Terminal";
+    if (low == "thunar" || low == "nemo") return is_pt ? "Arquivos" : "Files";
     if (low == "antigravity") return "Antigravity";
-    if (low == "zen") return "Zen Browser";
-    if (low == "thunar") return is_pt ? "Arquivos" : "Files";
-    if (low == "code-oss") return "VS Code";
+    if (low == "helium" || low == "helium-browser") return "Helium";
+    if (low == "zen" || low == "zen-browser" || low == "app.zen_browser.zen") return "Zen Browser";
+    if (low == "code-oss" || low == "code" || low == "visual-studio-code") return "VS Code";
+    if (low == "discord" || low == "com.discordapp.discord" || low == "discord-canary" || low == "discord-ptb" || low == "vesktop") return "Discord";
+    if (low == "spotify" || low == "com.spotify.client") return "Spotify";
+    if (low == "brave" || low == "brave-browser" || low == "com.brave.browser") return "Brave";
     if (low == "vlc") return "VLC";
-    if (low == "discord") return "Discord";
-    if (low == "firefox") return "Firefox";
-    if (low == "google-chrome") return "Google Chrome";
+    if (low == "firefox" || low == "org.mozilla.firefox") return "Firefox";
+    if (low == "google-chrome" || low == "chromium") return "Google Chrome";
     if (low == "com.snowleopard.settings" || low == "snowleopard-settings")
         return is_pt ? "Ajustes do Sistema" : "System Settings";
-    return trim(aid);
+    if (auto it = name_map.find(low); it != name_map.end()) return it->second;
+    // Also check last segment of reverse-DNS app-id (e.g. "com.discordapp.Discord" -> "discord")
+    if (size_t dot = low.rfind('.'); dot != std::string::npos && dot + 1 < low.size()) {
+        std::string tail = low.substr(dot + 1);
+        if (auto it = name_map.find(tail); it != name_map.end()) return it->second;
+        if (!tail.empty()) {
+            tail[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(tail[0])));
+            return tail;
+        }
+    }
+    return raw;
 }
 
 static std::string slot_label(const std::string& slot, const std::string& lang) {

@@ -76,6 +76,14 @@ struct Settings {
     desktop_show_drives: bool,
     #[serde(default = "default_desktop_sort")]
     desktop_sort_by: String,
+    #[serde(default)]
+    dock_search_pill: bool,
+    #[serde(default = "default_dock_monitor")]
+    dock_monitor: String,
+    #[serde(default)]
+    primary_output: String,
+    #[serde(default = "default_ontop_border")]
+    always_on_top_border_size: i32,
 }
 
 fn default_true() -> bool {
@@ -86,6 +94,12 @@ fn default_desktop_anchor() -> String {
 }
 fn default_desktop_sort() -> String {
     "name".to_string()
+}
+fn default_dock_monitor() -> String {
+    "primary".to_string()
+}
+fn default_ontop_border() -> i32 {
+    2
 }
 fn default_blur_mode() -> String {
     "static".to_string()
@@ -186,6 +200,10 @@ impl Default for Settings {
             desktop_show_trash: true,
             desktop_show_drives: true,
             desktop_sort_by: default_desktop_sort(),
+            dock_search_pill: false,
+            dock_monitor: default_dock_monitor(),
+            primary_output: String::new(),
+            always_on_top_border_size: default_ontop_border(),
         }
     }
 }
@@ -1716,6 +1734,127 @@ fn main() {
             );
         }
         dock_pane.append(&ah_card);
+
+        // Optional Frutiger Aero "Pesquisar" pill + Dock Monitor + Always-on-Top border
+        let extra_dock_card = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+        extra_dock_card.add_css_class("pref-card");
+
+        // 1. Search pill toggle (Igor)
+        let sp_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        let sp_tcol = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        sp_tcol.set_hexpand(true);
+        let sp_t = gtk4::Label::new(Some(&tr_s(&loc, "dock.search_pill", "Botão Pesquisar na Dock")));
+        sp_t.add_css_class("card-label");
+        sp_t.set_halign(gtk4::Align::Start);
+        let sp_d = gtk4::Label::new(Some(&tr_s(
+            &loc,
+            "dock.search_pill_desc",
+            "Adiciona uma pílula Frutiger Aero na Dock que abre o Spotlight.",
+        )));
+        sp_d.add_css_class("card-desc");
+        sp_d.set_halign(gtk4::Align::Start);
+        sp_d.set_wrap(true);
+        sp_tcol.append(&sp_t);
+        sp_tcol.append(&sp_d);
+        sp_row.append(&sp_tcol);
+        let sw_sp = gtk4::Switch::new();
+        sw_sp.set_active(settings.borrow().dock_search_pill);
+        sw_sp.set_valign(gtk4::Align::Center);
+        {
+            let st = settings.clone();
+            sw_sp.connect_state_set(move |_, active| {
+                st.borrow_mut().dock_search_pill = active;
+                save_settings(&st.borrow());
+                run_apply_theme(&[]);
+                glib::Propagation::Proceed
+            });
+        }
+        sp_row.append(&sw_sp);
+        extra_dock_card.append(&sp_row);
+
+        // 2. Dock monitor selector
+        let dm_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        let dm_tcol = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        dm_tcol.set_hexpand(true);
+        let dm_t = gtk4::Label::new(Some(&tr_s(&loc, "dock.monitor", "Monitor da Dock")));
+        dm_t.add_css_class("card-label");
+        dm_t.set_halign(gtk4::Align::Start);
+        let dm_d = gtk4::Label::new(Some(&tr_s(
+            &loc,
+            "dock.monitor_desc",
+            "Escolha em qual tela exibir a Dock.",
+        )));
+        dm_d.add_css_class("card-desc");
+        dm_d.set_halign(gtk4::Align::Start);
+        dm_tcol.append(&dm_t);
+        dm_tcol.append(&dm_d);
+        dm_row.append(&dm_tcol);
+
+        let mut dm_keys: Vec<String> = vec!["primary".to_string(), "cursor".to_string()];
+        let mut dm_labels: Vec<String> = vec![
+            tr_s(&loc, "dock.mon_primary", "Monitor Principal"),
+            tr_s(&loc, "dock.mon_cursor", "Monitor do Cursor"),
+        ];
+        if let Some(dpy) = gdk::Display::default() {
+            let mons = dpy.monitors();
+            for i in 0..mons.n_items() {
+                if let Some(obj) = mons.item(i) {
+                    if let Ok(m) = obj.downcast::<gdk::Monitor>() {
+                        if let Some(conn) = m.connector() {
+                            let c = conn.to_string();
+                            if !dm_keys.contains(&c) {
+                                dm_keys.push(c.clone());
+                                dm_labels.push(c);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let dm_refs: Vec<&str> = dm_labels.iter().map(|s| s.as_str()).collect();
+        let dd_dm = gtk4::DropDown::from_strings(&dm_refs);
+        let cur_dm = settings.borrow().dock_monitor.clone();
+        if let Some(pos) = dm_keys.iter().position(|k| k == &cur_dm) {
+            dd_dm.set_selected(pos as u32);
+        }
+        dd_dm.set_valign(gtk4::Align::Center);
+        {
+            let st = settings.clone();
+            let keys = dm_keys.clone();
+            dd_dm.connect_selected_notify(move |dd| {
+                let idx = dd.selected() as usize;
+                if let Some(k) = keys.get(idx) {
+                    st.borrow_mut().dock_monitor = k.clone();
+                    save_settings(&st.borrow());
+                    run_apply_theme(&[]);
+                }
+            });
+        }
+        dm_row.append(&dd_dm);
+        extra_dock_card.append(&dm_row);
+
+        // 3. Always-on-top border thickness (Super+Shift+T)
+        {
+            let st = settings.clone();
+            add_slider_row(
+                &extra_dock_card,
+                &tr_s(&loc, "win.ontop_border", "Borda janela fixada (Super+Shift+T, px)"),
+                0.0,
+                8.0,
+                1.0,
+                settings.borrow().always_on_top_border_size as f64,
+                Rc::new(move |v| {
+                    st.borrow_mut().always_on_top_border_size = v;
+                    save_settings(&st.borrow());
+                    // Notify shell & update Wayfire decoration border option dynamically
+                    let _ = Command::new(home_dir().join(".local/bin/snowleopard-shell"))
+                        .arg("reload")
+                        .spawn();
+                }),
+            );
+        }
+
+        dock_pane.append(&extra_dock_card);
 
         stack.add_named(&wrap_scroll(&dock_pane), Some("dock"));
 

@@ -1,0 +1,5 @@
+include "%L"
+
+# Corrige ç / Ç no layout US International (us/intl)
+<dead_acute> <c> : "ç" ccedilla
+<dead_acute> <C> : "Ç" Ccedilla

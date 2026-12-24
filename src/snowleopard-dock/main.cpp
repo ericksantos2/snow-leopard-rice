@@ -237,6 +237,9 @@ struct DockSettings {
     std::string blurMode           = "static";
     std::string dockRenderMode     = "mipmap";
     int         animFpsLimit       = 0;
+    bool        dockSearchPill     = false;
+    std::string dockMonitor        = "primary"; // "primary" | "cursor" | connector name (e.g. "DP-3")
+    std::string primaryOutput      = "";
 };
 
 struct AccentPalette {
@@ -313,6 +316,9 @@ static DockSettings loadSettings() {
         s.blurMode          = j.value("blur_mode", std::string("static"));
         s.dockRenderMode    = j.value("dock_render_mode", std::string("mipmap"));
         s.animFpsLimit      = j.value("anim_fps_limit", 0);
+        s.dockSearchPill    = j.value("dock_search_pill", false);
+        s.dockMonitor       = j.value("dock_monitor", std::string("primary"));
+        s.primaryOutput     = j.value("primary_output", std::string(""));
     } catch (...) {}
     return s;
 }
@@ -1194,6 +1200,7 @@ struct CtxAction {
 struct DockItem {
     bool                     isSeparator = false;
     bool                     isDownloads = false;
+    bool                     isSearchPill = false;
     std::string              name;
     std::string              bounceKey;
     cairo_surface_t*         surf        = nullptr; // owned (refcounted via cairo_surface_reference)
@@ -1315,7 +1322,49 @@ public:
     std::thread        ipcWatchThread;
     std::thread        dgramThread;
 
+    GdkMonitor* findMonitorByConnector(const std::string& target) const {
+        if (target.empty()) return nullptr;
+        GdkDisplay* dpy = gdk_display_get_default();
+        if (!dpy) return nullptr;
+        GListModel* mons = gdk_display_get_monitors(dpy);
+        if (!mons) return nullptr;
+        guint n = g_list_model_get_n_items(mons);
+        for (guint i = 0; i < n; ++i) {
+            GdkMonitor* m = GDK_MONITOR(g_list_model_get_item(mons, i));
+            if (!m) continue;
+            const char* conn = gdk_monitor_get_connector(m);
+            if (conn && target == conn) return m;
+            g_object_unref(m);
+        }
+        return nullptr;
+    }
+
     GdkMonitor* primaryMonitor() const {
+        // 1. Honor explicit dock_monitor preference ("cursor" or connector name)
+        if (settings.dockMonitor == "cursor") {
+            json cp = wayfireCall("window-rules/get_cursor_position");
+            json outs = wayfireCall("window-rules/list-outputs");
+            if (cp.is_object() && cp.contains("pos") && cp["pos"].is_object() && outs.is_array()) {
+                double cx = cp["pos"].value("x", -1.0);
+                double cy = cp["pos"].value("y", -1.0);
+                for (const auto& o : outs) {
+                    if (!o.is_object() || !o.contains("geometry")) continue;
+                    const auto& g = o["geometry"];
+                    double ox = g.value("x", 0.0), oy = g.value("y", 0.0);
+                    double ow = g.value("width", 0.0), oh = g.value("height", 0.0);
+                    if (cx >= ox && cx < ox + ow && cy >= oy && cy < oy + oh) {
+                        if (GdkMonitor* m = findMonitorByConnector(o.value("name", std::string("")))) return m;
+                    }
+                }
+            }
+        } else if (!settings.dockMonitor.empty() && settings.dockMonitor != "primary") {
+            if (GdkMonitor* m = findMonitorByConnector(settings.dockMonitor)) return m;
+        }
+        // 2. Configured primary_output
+        if (!settings.primaryOutput.empty()) {
+            if (GdkMonitor* m = findMonitorByConnector(settings.primaryOutput)) return m;
+        }
+        // 3. Fallback: DP-3 or leftmost output
         GdkDisplay* dpy = gdk_display_get_default();
         if (!dpy) return nullptr;
         GListModel* mons = gdk_display_get_monitors(dpy);
@@ -1598,7 +1647,7 @@ public:
         double innerW = 0.0;
         for (size_t i = 0; i < items.size(); ++i) {
             if (i > 0) innerW += ITEM_GAP;
-            innerW += items[i].isSeparator ? SEP_W : BASE_SZ;
+            innerW += items[i].isSeparator ? SEP_W : (items[i].isSearchPill ? BASE_SZ * 1.5 : BASE_SZ);
         }
         restShelfW = innerW + 2.0 * sidePad();
         int maxW = std::min(screenWidth() - 16, static_cast<int>(std::ceil(restShelfW + EXTRA_W_PAD)));
@@ -1607,7 +1656,7 @@ public:
         // Compute resting centers in fixedWinW coordinates
         double curX = (static_cast<double>(fixedWinW) - innerW) * 0.5;
         for (size_t i = 0; i < items.size(); ++i) {
-            double w = items[i].isSeparator ? SEP_W : BASE_SZ;
+            double w = items[i].isSeparator ? SEP_W : (items[i].isSearchPill ? BASE_SZ * 1.5 : BASE_SZ);
             items[i].restCenterX = curX + w * 0.5;
             curX += w + ITEM_GAP;
         }
@@ -1714,7 +1763,8 @@ public:
         for (size_t i = 0; i < items.size(); ++i) {
             double sc = std::clamp(items[i].slotScale, 0.0, 1.0);
             if (i > 0) innerW += ITEM_GAP * sc;
-            innerW += items[i].isSeparator ? SEP_W : (items[i].curSize * sc);
+            double itemBaseW = items[i].isSearchPill ? (items[i].curSize * 1.5) : items[i].curSize;
+            innerW += items[i].isSeparator ? SEP_W : (itemBaseW * sc);
         }
         curShelfW = innerW + 2.0 * sidePad();
         curShelfLeft = (static_cast<double>(fixedWinW) - curShelfW) * 0.5;
@@ -1729,6 +1779,16 @@ public:
                 it.drawW = SEP_W;
                 it.drawY = bottomBaseY - BASE_SZ;
                 x += SEP_W + ITEM_GAP;
+            } else if (it.isSearchPill) {
+                double sc = std::clamp(it.slotScale, 0.0, 1.0);
+                double pw = it.curSize * 1.5 * sc;
+                double ph = it.curSize * 0.75 * sc;
+                double lift = (!settings.dockHoverEffect) ? (it.hoverAlpha * 2.5) : 0.0;
+                it.drawX = x;
+                it.drawW = pw;
+                // Center vertically relative to normal icon height
+                it.drawY = bottomBaseY - it.curSize * 0.5 - ph * 0.5 - lift;
+                x += pw + ITEM_GAP * sc;
             } else {
                 double sc = std::clamp(it.slotScale, 0.0, 1.0);
                 double w = it.curSize * sc;
@@ -2193,6 +2253,111 @@ public:
 
             double itemAlpha = std::clamp(it.slotScale, 0.0, 1.0);
             if (itemAlpha <= 0.01 || it.drawW <= 1.0) continue;
+
+            if (it.isSearchPill) {
+                double pw = it.drawW;
+                double ph = pw * 0.5; // 1.5x width, 0.75x height => ratio 2:1
+                double px = it.drawX;
+                double py = it.drawY;
+                if (i == pressedItem) {
+                    px += pw * 0.025;
+                    py += ph * 0.04;
+                    pw *= 0.95;
+                    ph *= 0.92;
+                }
+                double rad = ph * 0.5;
+
+                cairo_save(cr);
+                // Soft outer drop shadow
+                drawRRect(cr, px, py + 1.5, pw, ph, rad);
+                cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.24 * itemAlpha);
+                cairo_fill(cr);
+
+                // Translucent Frutiger Aero silver/glass pill body
+                drawRRect(cr, px, py, pw, ph, rad);
+                cairo_pattern_t* body = cairo_pattern_create_linear(0, py, 0, py + ph);
+                double br = (it.hoverAlpha > 0.01) ? 0.06 * it.hoverAlpha : 0.0;
+                if (dark) {
+                    cairo_pattern_add_color_stop_rgba(body, 0.00, 0.34 + br, 0.36 + br, 0.40 + br, 0.88 * itemAlpha);
+                    cairo_pattern_add_color_stop_rgba(body, 0.50, 0.22 + br, 0.24 + br, 0.28 + br, 0.84 * itemAlpha);
+                    cairo_pattern_add_color_stop_rgba(body, 1.00, 0.16 + br, 0.17 + br, 0.20 + br, 0.90 * itemAlpha);
+                } else {
+                    cairo_pattern_add_color_stop_rgba(body, 0.00, 0.98, 0.99, 1.00, (0.90 + br) * itemAlpha);
+                    cairo_pattern_add_color_stop_rgba(body, 0.48, 0.89, 0.91, 0.94, (0.86 + br) * itemAlpha);
+                    cairo_pattern_add_color_stop_rgba(body, 0.52, 0.83, 0.85, 0.88, (0.84 + br) * itemAlpha);
+                    cairo_pattern_add_color_stop_rgba(body, 1.00, 0.93, 0.95, 0.97, (0.92 + br) * itemAlpha);
+                }
+                cairo_set_source(cr, body);
+                cairo_fill_preserve(cr);
+                cairo_pattern_destroy(body);
+
+                // Clip inner glossy dome highlight (classic Frutiger Aero)
+                cairo_save(cr);
+                cairo_clip(cr);
+                drawRRect(cr, px + 2.0, py + 1.0, pw - 4.0, ph * 0.50, rad * 0.82);
+                cairo_pattern_t* gloss = cairo_pattern_create_linear(0, py + 1.0, 0, py + ph * 0.50);
+                cairo_pattern_add_color_stop_rgba(gloss, 0.0, 1.0, 1.0, 1.0, (dark ? 0.34 : 0.78) * itemAlpha);
+                cairo_pattern_add_color_stop_rgba(gloss, 1.0, 1.0, 1.0, 1.0, (dark ? 0.05 : 0.14) * itemAlpha);
+                cairo_set_source(cr, gloss);
+                cairo_fill(cr);
+                cairo_pattern_destroy(gloss);
+                cairo_restore(cr);
+
+                // Crisp double rim border (outer subtle dark, inner white specular)
+                drawRRect(cr, px + 0.5, py + 0.5, pw - 1.0, ph - 1.0, rad - 0.5);
+                cairo_set_source_rgba(cr, dark ? 0.0 : 0.18, dark ? 0.0 : 0.22, dark ? 0.0 : 0.28, (dark ? 0.50 : 0.38) * itemAlpha);
+                cairo_set_line_width(cr, 1.0);
+                cairo_stroke(cr);
+                drawRRect(cr, px + 1.5, py + 1.5, pw - 3.0, ph - 3.0, std::max(1.0, rad - 1.5));
+                cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, (dark ? 0.24 : 0.75) * itemAlpha);
+                cairo_set_line_width(cr, 0.9);
+                cairo_stroke(cr);
+
+                // Magnifying glass + label centered together inside pill
+                std::string label = (langCode.rfind("pt", 0) == 0) ? "Pesquisar" : "Search";
+                double fontSz = std::clamp(ph * 0.30, 8.5, 16.0);
+                cairo_select_font_face(cr, "Inter", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+                cairo_set_font_size(cr, fontSz);
+                cairo_text_extents_t te{};
+                cairo_text_extents(cr, label.c_str(), &te);
+                double icoSz = ph * 0.34;
+                double gap = ph * 0.12;
+                double totalW = icoSz + gap + te.width;
+                // Shrink slightly if text + icon overflows pill width
+                double maxInnerW = pw - ph * 0.55;
+                if (totalW > maxInnerW && maxInnerW > 8.0) {
+                    fontSz *= (maxInnerW / totalW);
+                    cairo_set_font_size(cr, fontSz);
+                    cairo_text_extents(cr, label.c_str(), &te);
+                    icoSz *= (maxInnerW / totalW);
+                    gap *= (maxInnerW / totalW);
+                    totalW = icoSz + gap + te.width;
+                }
+                double sx = px + (pw - totalW) * 0.5;
+                double cy = py + ph * 0.5;
+
+                // Vector magnifying glass
+                double gr = icoSz * 0.36;
+                double gcx = sx + gr + 0.5;
+                double gcy = cy - icoSz * 0.08;
+                cairo_set_source_rgba(cr, dark ? 0.90 : 0.22, dark ? 0.92 : 0.25, dark ? 0.96 : 0.30, 0.92 * itemAlpha);
+                cairo_set_line_width(cr, std::max(1.2, icoSz * 0.13));
+                cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+                cairo_arc(cr, gcx, gcy, gr, 0, 2.0 * M_PI);
+                cairo_stroke(cr);
+                cairo_move_to(cr, gcx + gr * 0.72, gcy + gr * 0.72);
+                cairo_line_to(cr, gcx + gr * 1.48, gcy + gr * 1.48);
+                cairo_stroke(cr);
+
+                // Label text
+                double tx = sx + icoSz + gap - te.x_bearing;
+                double ty = cy - (te.y_bearing + te.height * 0.5);
+                cairo_set_source_rgba(cr, dark ? 0.92 : 0.23, dark ? 0.94 : 0.26, dark ? 0.97 : 0.30, 0.95 * itemAlpha);
+                cairo_move_to(cr, tx, ty);
+                cairo_show_text(cr, label.c_str());
+                cairo_restore(cr);
+                continue;
+            }
 
             double ix = it.drawX;
             double iy = it.drawY;
@@ -2906,19 +3071,30 @@ public:
             }
         }
 
+        // Group Spotify miniplayer (Chromium/Chrome window with "Spotify" in title) under "spotify"
+        auto effectiveClass = [](const WayfireClient& c) -> std::string {
+            std::string lc = toLower(c.wclass);
+            std::string lt = toLower(c.title);
+            if ((lc == "chromium" || lc == "google-chrome" || lc == "chrome") &&
+                lt.find("spotify") != std::string::npos) {
+                return "spotify";
+            }
+            return c.wclass;
+        };
+
         std::set<std::string> matchedPinnedAddrs;
         std::vector<std::vector<WayfireClient>> pinnedWins(pinned.size());
         std::vector<std::vector<WayfireClient>> pinnedMinWins(pinned.size());
         for (size_t i = 0; i < pinned.size(); ++i) {
             if (pinned[i].wclass.empty()) continue;
             for (const auto& c : visibleClients) {
-                if (classMatches(pinned[i].wclass, c.wclass)) {
+                if (classMatches(pinned[i].wclass, effectiveClass(c))) {
                     pinnedWins[i].push_back(c);
                     matchedPinnedAddrs.insert(c.address);
                 }
             }
             for (const auto& c : minimizedClients) {
-                if (classMatches(pinned[i].wclass, c.wclass)) {
+                if (classMatches(pinned[i].wclass, effectiveClass(c))) {
                     pinnedMinWins[i].push_back(c);
                     matchedPinnedAddrs.insert(c.address);
                 }
@@ -2931,7 +3107,7 @@ public:
         std::set<std::string> unpinnedSeen;
         for (const auto& c : visibleClients) {
             if (matchedPinnedAddrs.count(c.address)) continue;
-            std::string k = toLower(c.wclass);
+            std::string k = toLower(effectiveClass(c));
             if (!unpinnedSeen.count(k)) {
                 unpinnedSeen.insert(k);
                 unpinnedOrder.push_back(k);
@@ -2940,7 +3116,7 @@ public:
         }
         for (const auto& c : minimizedClients) {
             if (matchedPinnedAddrs.count(c.address)) continue;
-            std::string k = toLower(c.wclass);
+            std::string k = toLower(effectiveClass(c));
             if (!unpinnedSeen.count(k)) {
                 unpinnedSeen.insert(k);
                 unpinnedOrder.push_back(k);
@@ -2955,7 +3131,7 @@ public:
             sig << "U:" << k << ":" << unpinnedGroups[k].size() << ":" << unpinnedMinGroups[k].size() << ";";
         for (const auto& mw : minimizedClients)
             sig << "M:" << mw.address << ":" << mw.wclass << ";";
-        sig << "T:" << (trashFull ? 1 : 0);
+        sig << "T:" << (trashFull ? 1 : 0) << ";SP:" << (settings.dockSearchPill ? 1 : 0);
 
         std::string curSig = sig.str();
         if (!force && curSig == lastStructSig) {
@@ -3063,7 +3239,10 @@ public:
             di.onClick = [this, wins, minWins, execCmd, bkey, isLaunchpad]() {
                 if (!wins.empty()) {
                     startBounce(bkey, false);
-                    focusOrRestoreWindow(wins[0].wfId, wins[0].minimized);
+                    // Bring ALL visible windows of this app to the front (keeping wins[0] focused on top)
+                    for (auto wit = wins.rbegin(); wit != wins.rend(); ++wit) {
+                        focusOrRestoreWindow(wit->wfId, wit->minimized);
+                    }
                 } else if (!minWins.empty()) {
                     startBounce(bkey, false);
                     restoreMinimizedWithTarget(minWins[0].wfId);
@@ -3079,6 +3258,18 @@ public:
                 }
             };
             items.push_back(std::move(di));
+
+            // Optional Frutiger Aero "Pesquisar" pill (75% H x 1.5x W) right after the first icon
+            if (idx == 0 && settings.dockSearchPill) {
+                DockItem sp;
+                sp.isSearchPill = true;
+                sp.name = (langCode.rfind("pt", 0) == 0) ? "Pesquisar" : "Search";
+                sp.bounceKey = "search-pill";
+                sp.onClick = []() {
+                    runDetached(homeDir() + "/.local/bin/snowleopard-spotlight");
+                };
+                items.push_back(std::move(sp));
+            }
         }
 
         // 2. Unpinned running apps (stays visible even when all windows are minimized, just like macOS!)
@@ -3113,7 +3304,9 @@ public:
             di.onClick = [this, wins, minWins, bkey]() {
                 startBounce(bkey, false);
                 if (!wins.empty()) {
-                    focusOrRestoreWindow(wins[0].wfId, wins[0].minimized);
+                    for (auto wit = wins.rbegin(); wit != wins.rend(); ++wit) {
+                        focusOrRestoreWindow(wit->wfId, wit->minimized);
+                    }
                 } else if (!minWins.empty()) {
                     restoreMinimizedWithTarget(minWins[0].wfId);
                 }
@@ -3322,7 +3515,12 @@ public:
     }
 
     void reloadThemeAndSettings() {
+        std::string prevMon = settings.dockMonitor;
+        std::string prevPrim = settings.primaryOutput;
+        bool prevPill = settings.dockSearchPill;
         settings = loadSettings();
+        bool monChanged = (prevMon != settings.dockMonitor || prevPrim != settings.primaryOutput);
+        bool pillChanged = (prevPill != settings.dockSearchPill);
         std::string newLang = resolveLocaleCode(settings);
         bool langChanged = (newLang != langCode);
         if (langChanged) {
@@ -3341,10 +3539,11 @@ public:
             clearIconCache();
             desktopIcons = buildDesktopIconMap();
         }
+        if (monChanged) pinToPrimaryMonitor();
         applyCss();
         applyLayerMargins();
         rebuildStaticWallpaperBlur();
-        if (langChanged || iconChanged) {
+        if (langChanged || iconChanged || pillChanged || monChanged) {
             syncDock(true);
         } else {
             recomputeFixedSurfaceGeometry();

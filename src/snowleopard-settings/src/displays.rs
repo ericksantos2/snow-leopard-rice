@@ -612,6 +612,75 @@ pub fn build_displays_page(
     let selector_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
     pane.append(&selector_row);
 
+    // --- 2b. Primary Monitor Card ---
+    let prim_card = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+    prim_card.add_css_class("pref-card");
+    let prim_tcol = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+    prim_tcol.set_hexpand(true);
+    let prim_t = gtk4::Label::new(Some(&tr_s(loc, "disp.primary", "Monitor Principal")));
+    prim_t.add_css_class("card-label");
+    prim_t.set_halign(gtk4::Align::Start);
+    let prim_d = gtk4::Label::new(Some(&tr_s(
+        loc,
+        "disp.primary_desc",
+        "Define qual tela recebe a Dock (no modo Principal) e serve de referência para XWayland.",
+    )));
+    prim_d.add_css_class("card-desc");
+    prim_d.set_halign(gtk4::Align::Start);
+    prim_d.set_wrap(true);
+    prim_tcol.append(&prim_t);
+    prim_tcol.append(&prim_d);
+    prim_card.append(&prim_tcol);
+
+    let mut prim_keys: Vec<String> = vec![String::new()];
+    let mut prim_labels: Vec<String> = vec![tr_s(loc, "disp.primary_auto", "Automático")];
+    for o in outputs_rc.borrow().iter() {
+        prim_keys.push(o.name.clone());
+        prim_labels.push(o.name.clone());
+    }
+    let prim_refs: Vec<&str> = prim_labels.iter().map(|s| s.as_str()).collect();
+    let dd_primary = gtk4::DropDown::from_strings(&prim_refs);
+    dd_primary.set_valign(gtk4::Align::Center);
+    dd_primary.set_size_request(180, -1);
+    {
+        let cfg_path = home_dir().join(".config/snowleopard/settings.json");
+        let cur_p = fs::read_to_string(&cfg_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v.get("primary_output").and_then(|x| x.as_str()).map(|s| s.to_string()))
+            .unwrap_or_default();
+        if let Some(pos) = prim_keys.iter().position(|k| k == &cur_p) {
+            dd_primary.set_selected(pos as u32);
+        }
+    }
+    {
+        let pkeys = prim_keys.clone();
+        dd_primary.connect_selected_notify(move |dd| {
+            let idx = dd.selected() as usize;
+            if let Some(sel) = pkeys.get(idx) {
+                let cfg_path = home_dir().join(".config/snowleopard/settings.json");
+                let mut val: serde_json::Value = fs::read_to_string(&cfg_path)
+                    .ok()
+                    .and_then(|s| serde_json::from_str(&s).ok())
+                    .unwrap_or_else(|| serde_json::json!({}));
+                if let Some(obj) = val.as_object_mut() {
+                    obj.insert("primary_output".to_string(), serde_json::json!(sel));
+                }
+                if let Ok(txt) = serde_json::to_string_pretty(&val) {
+                    let _ = fs::write(&cfg_path, format!("{txt}\n"));
+                }
+                if !sel.is_empty() {
+                    let _ = Command::new("xrandr").args(["--output", sel, "--primary"]).spawn();
+                }
+                let _ = Command::new(home_dir().join(".local/bin/snowleopard-shell"))
+                    .arg("reload")
+                    .spawn();
+            }
+        });
+    }
+    prim_card.append(&dd_primary);
+    pane.append(&prim_card);
+
     // --- 3. Selected Monitor Settings Card ---
     let cfg_card = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
     cfg_card.add_css_class("pref-card");
