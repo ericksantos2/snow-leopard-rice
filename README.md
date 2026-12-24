@@ -2,9 +2,21 @@
 
 Monorepo da interface desktop **Snow Leopard Modernized** construída sobre o compositor **Wayfire** (Wayland) no Arch Linux, combinando aplicativos nativos em **C++**, **C** e **Rust**, plugins customizados do Wayfire (incluindo efeito *Genie* e barra de título estilo macOS) e popovers/scripts em **Python (GTK4)**.
 
-**Acesso rápido:** [Instalação rápida](#como-instalar-installsh) · [Dependências](#dependências-arch-linux) · [Como Compilar](#como-compilar-build) · [Releases no GitHub](https://github.com/ericksantos2/snow-leopard-rice/releases) · [Arquitetura & Stack](#arquitetura--stack) · [Pós-instalação](#pós-instalação) · [Licença](#licença-e-créditos)
+**Acesso rápido:** [Showcase](#showcase) · [Instalação rápida](#como-instalar-installsh) · [Dependências](#dependências-arch-linux) · [Como Compilar](#como-compilar-build) · [Releases no GitHub](https://github.com/ericksantos2/snow-leopard-rice/releases) · [Arquitetura & Stack](#arquitetura--stack) · [Pós-instalação](#pós-instalação) · [Licença](#licença-e-créditos)
 
 > **Atalhos de instalação:** [Instalar/atualizar via `curl` (1 comando)](#modo-1--instalação-e-atualização-em-1-comando-via-curl-padrão) | [Instalar com build local (`--local`)](#modo-2--usando-binários-compilados-localmente---local) | [Publicar Releases](#preparando-e-publicando-binários-e-assets-no-github-releases) | [Estrutura do repo](#estrutura-do-monorepo)
+
+![Snow Leopard Modernized — Desktop](assets/screenshots/desktop.png)
+
+---
+
+## Showcase
+
+| Leque de Downloads & Notificações | Launchpad (Blur Kawase & Grupos) |
+| :---: | :---: |
+| ![Leque de Downloads e Notificações](assets/screenshots/downloads-fan.png) | ![Launchpad](assets/screenshots/launchpad.png) |
+| **Decoração de Janelas & Menu Global** | **Ajustes do Sistema (Rust) & Central de Notificações** |
+| ![Decoração de Janelas e Menu Global](assets/screenshots/window-decor-menubar.png) | ![Ajustes do Sistema e Central de Notificações](assets/screenshots/settings-notifications.png) |
 
 ---
 
@@ -32,6 +44,8 @@ Monorepo da interface desktop **Snow Leopard Modernized** construída sobre o co
 
 ```text
 projeto-interface/
+├── assets/
+│   └── screenshots/         # Capturas de tela do showcase usadas neste README
 ├── .config/                 # Configurações e scripts Python (instalados em ~/.config/)
 │   ├── environment.d/       # WAYFIRE_PLUGIN_PATH e cursor macOS
 │   ├── gtk-3.0/             # Tema GTK3 e CSS do Thunar/accent
