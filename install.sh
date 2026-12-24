@@ -299,7 +299,7 @@ EOF
             wayfire waybar hyprlock kitty thunar
             gtk4 gtk4-layer-shell cairo gdk-pixbuf2 pango
             python python-gobject python-cairo
-            wireplumber pipewire grim slurp wl-clipboard
+            wireplumber pipewire grim slurp satty wl-clipboard
             xdg-desktop-portal inter-font ttf-jetbrains-mono-nerd
         )
 
@@ -335,7 +335,7 @@ EOF
             # Fallback para distros não-Arch: verifica comandos essenciais e bindings GTK4
             local missing_items=()
             local cmd
-            for cmd in wayfire waybar hyprlock kitty thunar grim slurp wl-copy wpctl python3 tar xz; do
+            for cmd in wayfire waybar hyprlock kitty thunar grim slurp satty wl-copy wpctl python3 tar xz; do
                 command -v "$cmd" >/dev/null 2>&1 || missing_items+=("$cmd")
             done
             if command -v python3 >/dev/null 2>&1; then
@@ -778,6 +778,7 @@ EOF
             "${HOME}/.config/wayfire-safe.ini"
             "${HOME}/.config/waybar"
             "${HOME}/.config/snowleopard"
+            "${HOME}/.config/satty"
             "${HOME}/.config/hypr"
             "${HOME}/.config/kitty"
             "${HOME}/.config/wofi"

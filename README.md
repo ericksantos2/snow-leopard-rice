@@ -35,7 +35,8 @@ Monorepo da interface desktop **Snow Leopard Modernized** construída sobre o co
 | **Guard de Tooltip Waybar**                        | C              | `LD_PRELOAD` (`libdl`)                                      | `src/waybar-tooltip-guard/`                                      | `lib/waybar-tooltip-guard.so`                              |
 | **Helper de Clique Wayland**                       | C              | `wayland-client`                                            | `src/wf-click/`                                                  | `bin/wf-click`                                             |
 | **Plugins Wayfire customizados**                   | C++17          | Wayfire `0.11.0`, `wf-config`, `wlroots`, Cairo, Pango      | `wayfire-plugins/`                                               | `lib/wayfire/lib{decoration,animate,scale,simple-tile}.so` |
-| **Notificações / Desktop / Screenshot / Popovers** | Python 3       | PyGObject (GTK4), `gtk4-layer-shell` (`ctypes`), Cairo      | `.config/hypr/scripts/`, `.config/waybar/scripts/`, `local/bin/` | Scripts interpretados                                      |
+| **Notificações / Desktop / Popovers**              | Python 3       | PyGObject (GTK4), `gtk4-layer-shell` (`ctypes`), Cairo      | `.config/hypr/scripts/`, `.config/waybar/scripts/`, `local/bin/` | Scripts interpretados                                      |
+| **Screenshot (Multi-Monitor + Freeze)**            | Rust / C       | `satty` (GTK4) + `grim` + `wf-ws` + `wl-clipboard`          | `.config/satty/`, `local/bin/snowleopard-screenshot`             | Nativo (sem Python)                                        |
 | **SDDM / Plymouth**                                | QML / Plymouth | QtQuick (SDDM), Plymouth script                             | `local/share/snowleopard-{sddm,plymouth}/`                       | Temas opcionais                                            |
 
 ---
@@ -50,9 +51,10 @@ projeto-interface/
 │   ├── environment.d/       # WAYFIRE_PLUGIN_PATH e cursor macOS
 │   ├── gtk-3.0/             # Tema GTK3 e CSS do Thunar/accent
 │   ├── gtk-4.0/             # Tema GTK4 e accent
-│   ├── hypr/                # hyprlock.conf, dock.json e scripts (notificações, desktop, screenshot)
+│   ├── hypr/                # hyprlock.conf, dock.json e scripts (notificações e desktop)
 │   ├── kitty/               # Tema Frosted Aurora do Kitty
 │   ├── qt5ct/ & qt6ct/      # Configuração de fontes/estilo Qt
+│   ├── satty/               # Configuração do editor/captura de tela Satty (freeze-frame)
 │   ├── snowleopard/         # settings.json, theme_lib.py, locales (pt_BR / en_US) e grupos do Launchpad
 │   ├── waybar/              # config.jsonc, CSS (dark/light/accent) e popovers (Arch, App, Volume, Calendário)
 │   ├── wayfire.ini          # Configuração principal do Wayfire
@@ -82,8 +84,8 @@ sudo pacman -S --needed \
   wayfire waybar hyprlock kitty thunar wofi \
   gtk4 gtk4-layer-shell cairo gdk-pixbuf2 pango \
   python python-gobject python-cairo \
-  wireplumber pipewire grim slurp wl-clipboard \
-  qt5ct qt6ct xdg-desktop-portal curl
+  wireplumber pipewire grim slurp satty wl-clipboard \
+  xdg-desktop-portal inter-font ttf-jetbrains-mono-nerd curl git tar xz
 ```
 
 **Fontes e extras recomendados (repositórios oficiais / AUR):**

@@ -396,7 +396,7 @@ class ContextualMenuWindow(Gtk.ApplicationWindow):
                 if not has_win:
                     self._add_item("Abrir Arquivos", "Super+E", lambda: run_bg("thunar"))
                     self._add_item("Novo Terminal", "Super+T", lambda: run_bg("kitty"))
-                    self._add_item("Capturar Tela...", "Print", lambda: run_bg(os.path.expanduser("~/.config/hypr/scripts/screenshot.py")))
+                    self._add_item("Capturar Tela...", "Print", lambda: run_bg(os.path.expanduser("~/.local/bin/snowleopard-screenshot")))
                 if has_win:
                     self._add_sep()
                     self._add_item("Fechar Janela", "Super+Q", lambda: wayfire_call("window-rules/close-view", {"id": vid}))

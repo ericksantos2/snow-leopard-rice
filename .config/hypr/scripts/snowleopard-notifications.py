@@ -785,11 +785,14 @@ class HighSierraNotificationCenter(Gtk.ApplicationWindow):
         self.ram_name_lbl.set_text(self._t("nc.ram", "Memória RAM"))
         self.disk_name_lbl.set_text(self._t("nc.disk", "Disco (Arch Linux)"))
         self.cal_title_lbl.set_text(self._t("nc.calendar", "Calendário").upper())
+        if hasattr(self, "cal_today_btn"):
+            self.cal_today_btn.set_label(self._t("cal.today", "Hoje"))
         self.clear_btn.set_label(self._t("nc.clear", "Limpar Tudo"))
         if recreate_calendar and hasattr(self, "cal_body"):
             self.cal_body.remove(self.calendar)
             self.calendar = Gtk.Calendar()
             self.cal_body.append(self.calendar)
+        self.reset_calendar_today()
         self.refresh_today_widgets()
         self.rebuild_notifications_list()
 
@@ -829,12 +832,19 @@ class HighSierraNotificationCenter(Gtk.ApplicationWindow):
             return False
         return True
 
+    def reset_calendar_today(self) -> None:
+        if hasattr(self, "calendar") and self.calendar is not None:
+            now = GLib.DateTime.new_now_local()
+            if now is not None:
+                self.calendar.select_day(now)
+
     def animate_open(self) -> None:
         close_other_popovers("notifications")
         try:
             open(f"/run/user/{os.getuid()}/snowleopard-overlay-open", "w").write("nc\n")
         except OSError:
             pass
+        self.reset_calendar_today()
         self.refresh_today_widgets()
         self.rebuild_notifications_list()
         if not self.get_visible():
@@ -864,6 +874,7 @@ class HighSierraNotificationCenter(Gtk.ApplicationWindow):
             self.btn_today.add_css_class("active")
             self.btn_notifs.remove_css_class("active")
             self.stack.set_visible_child_name("today")
+            self.reset_calendar_today()
             self.refresh_today_widgets()
         else:
             self.btn_notifs.add_css_class("active")
@@ -952,7 +963,7 @@ class HighSierraNotificationCenter(Gtk.ApplicationWindow):
             "clicked",
             lambda *_: (
                 self.animate_close(),
-                subprocess.Popen([os.path.expanduser("~/.config/hypr/scripts/screenshot.py")]),
+                subprocess.Popen([os.path.expanduser("~/.local/bin/snowleopard-screenshot")]),
             ),
         )
         action_row.append(self.btn_shot)
@@ -1021,6 +1032,12 @@ class HighSierraNotificationCenter(Gtk.ApplicationWindow):
         cal_card, self.cal_body, self.cal_title_lbl = self._make_widget_card(
             self._t("nc.calendar", "Calendário"), "x-office-calendar-symbolic"
         )
+        cal_hdr = cal_card.get_first_child()
+        if cal_hdr is not None:
+            self.cal_today_btn = Gtk.Button(label=self._t("cal.today", "Hoje"))
+            self.cal_today_btn.add_css_class("action-pill")
+            self.cal_today_btn.connect("clicked", lambda *_: self.reset_calendar_today())
+            cal_hdr.append(self.cal_today_btn)
         self.calendar = Gtk.Calendar()
         self.cal_body.append(self.calendar)
         box.append(cal_card)

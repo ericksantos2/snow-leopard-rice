@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Snow Leopard Modernized — Captura de Tela Multi-Monitor com Freeze-Frame
+# Usa grim (snapshot instantâneo) + satty (Rust/GTK4) — zero Python!
+#
+# Modos:
+#   (padrão) / screen : Congela o monitor onde o mouse está e abre o Satty
+#                       em tela cheia no modo recorte/anotação (Enter salva+copia)
+#   area / all-edit   : Congela TODOS os monitores e abre o Satty para recorte
+#   full              : Salva e copia imediatamente o monitor ativo (sem editor)
+#   all               : Salva e copia imediatamente todos os monitores
+# ==============================================================================
+set -euo pipefail
+
+MODE="${1:-screen}"
+SAVE_DIR="${HOME}/Imagens/Screenshots"
+mkdir -p "$SAVE_DIR"
+
+# Evita abrir dois Satty ao mesmo tempo se apertar Print duas vezes
+if [[ "$MODE" != "full" && "$MODE" != "all" ]] && pgrep -x satty >/dev/null 2>&1; then
+    exit 0
+fi
+
+# Detecta o monitor sob o cursor / focado via wf-ws (C++ / Wayfire IPC)
+ACTIVE_OUTPUT=""
+if [[ -x "${HOME}/.local/bin/wf-ws" ]]; then
+    ACTIVE_OUTPUT="$("${HOME}/.local/bin/wf-ws" focused-output 2>/dev/null || true)"
+fi
+
+TS="$(date +%Y-%m-%d_%H-%M-%S)"
+OUT_FILE="${SAVE_DIR}/Screenshot_${TS}.png"
+
+notify_saved() {
+    local file="$1"
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -a "Screenshot" -i "$file" "Screenshot" \
+            "Salvo em ~/Imagens/Screenshots e copiado! ($(basename "$file"))" 2>/dev/null || true
+    fi
+}
+
+case "$MODE" in
+    full)
+        if [[ -n "$ACTIVE_OUTPUT" ]]; then
+            grim -o "$ACTIVE_OUTPUT" "$OUT_FILE"
+        else
+            grim "$OUT_FILE"
+        fi
+        wl-copy --type image/png < "$OUT_FILE"
+        notify_saved "$OUT_FILE"
+        ;;
+    all)
+        grim "$OUT_FILE"
+        wl-copy --type image/png < "$OUT_FILE"
+        notify_saved "$OUT_FILE"
+        ;;
+    area|all-edit)
+        # Congela TODOS os monitores no instante exato do Print e abre o Satty
+        grim - | satty \
+            --filename - \
+            --fullscreen all \
+            --initial-tool crop \
+            --no-window-decoration \
+            --output-filename "$OUT_FILE" \
+            --copy-command wl-copy \
+            --save-after-copy \
+            --early-exit \
+            --actions-on-enter save-to-clipboard,save-to-file,exit \
+            --actions-on-escape exit
+        ;;
+    screen|*)
+        # Congela o monitor sob o cursor/foco no instante exato do Print e abre o Satty
+        if [[ -n "$ACTIVE_OUTPUT" ]]; then
+            grim -o "$ACTIVE_OUTPUT" - | satty \
+                --filename - \
+                --fullscreen current-screen \
+                --initial-tool crop \
+                --no-window-decoration \
+                --output-filename "$OUT_FILE" \
+                --copy-command wl-copy \
+                --save-after-copy \
+                --early-exit \
+                --actions-on-enter save-to-clipboard,save-to-file,exit \
+                --actions-on-escape exit
+        else
+            grim - | satty \
+                --filename - \
+                --fullscreen current-screen \
+                --initial-tool crop \
+                --no-window-decoration \
+                --output-filename "$OUT_FILE" \
+                --copy-command wl-copy \
+                --save-after-copy \
+                --early-exit \
+                --actions-on-enter save-to-clipboard,save-to-file,exit \
+                --actions-on-escape exit
+        fi
+        ;;
+esac

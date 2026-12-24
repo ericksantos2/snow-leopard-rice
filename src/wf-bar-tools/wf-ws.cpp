@@ -171,6 +171,48 @@ int main(int argc, char** argv) {
     if (argc < 2) return 1;
     std::string cmd = argv[1];
 
+    if (cmd == "focused-output") {
+        std::string sock = find_socket();
+        if (sock.empty()) return 1;
+        json outputs = ipc_call(sock, "window-rules/list-outputs");
+        if (outputs.is_array() && !outputs.empty()) {
+            json cp = ipc_call(sock, "window-rules/get_cursor_position");
+            if (cp.is_object() && cp.contains("pos") && cp["pos"].is_object()) {
+                double cx = cp["pos"].value("x", -1.0);
+                double cy = cp["pos"].value("y", -1.0);
+                for (const auto& o : outputs) {
+                    if (!o.contains("geometry")) continue;
+                    const auto& g = o["geometry"];
+                    double gx = g.value("x", 0.0), gy = g.value("y", 0.0);
+                    double gw = g.value("width", 0.0), gh = g.value("height", 0.0);
+                    if (cx >= gx && cx < gx + gw && cy >= gy && cy < gy + gh) {
+                        std::string nm = o.value("name", "");
+                        if (!nm.empty()) {
+                            std::printf("%s\n", nm.c_str());
+                            return 0;
+                        }
+                    }
+                }
+            }
+        }
+        json foc = ipc_call(sock, "window-rules/get-focused-output");
+        if (foc.is_object() && foc.contains("info") && foc["info"].is_object()) {
+            std::string nm = foc["info"].value("name", "");
+            if (!nm.empty()) {
+                std::printf("%s\n", nm.c_str());
+                return 0;
+            }
+        }
+        if (outputs.is_array() && !outputs.empty()) {
+            std::string nm = outputs[0].value("name", "");
+            if (!nm.empty()) {
+                std::printf("%s\n", nm.c_str());
+                return 0;
+            }
+        }
+        return 1;
+    }
+
     if (cmd == "next" || cmd == "prev") {
         std::string sock = find_socket();
         if (sock.empty()) return 0;
