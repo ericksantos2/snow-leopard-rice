@@ -78,6 +78,8 @@ struct DesktopState {
     bool            showTrash    = true;
     bool            showDrives   = true;
     std::string     sortBy       = "name";      // name | type | date | size
+    bool            darkMode     = false;       // synced to system theme (dark_mode), NOT app_dark_mode
+    bool            blurOff      = false;       // true when blur_mode == "off"
 
     std::vector<DeskItem*> items;
     std::unordered_map<std::string, std::pair<int, int>> savedPos;
@@ -133,6 +135,24 @@ static std::string tr(DesktopState* st, const std::string& key, const std::strin
 
 static void applyDesktopCss(DesktopState* st) {
     if (!st) return;
+    // Match neutral charcoal dark theme from snowleopard-settings (no bluish tint!)
+    // and clean Snow Leopard light theme; 100% opaque when blur_mode == "off".
+    const std::string popBg = st->darkMode
+        ? (st->blurOff
+            ? "linear-gradient(to bottom, #2c2c2c 0%, #202020 100%)"
+            : "linear-gradient(to bottom, rgba(44, 44, 44, 0.94) 0%, rgba(30, 30, 30, 0.94) 100%)")
+        : (st->blurOff
+            ? "linear-gradient(to bottom, #f7f7f9 0%, #eceef2 100%)"
+            : "linear-gradient(to bottom, rgba(247, 247, 249, 0.94) 0%, rgba(235, 237, 241, 0.94) 100%)");
+    const char* popBorder = st->darkMode ? "rgba(255, 255, 255, 0.14)" : "rgba(0, 0, 0, 0.14)";
+    const char* popFg     = st->darkMode ? "#f0f0f0" : "#181818";
+    const char* popShadow = st->darkMode
+        ? "0 14px 36px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.08)"
+        : "0 10px 28px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.85)";
+    const char* sepCol    = st->darkMode ? "rgba(255, 255, 255, 0.11)" : "rgba(0, 0, 0, 0.11)";
+    const char* entBg     = st->darkMode ? "#181818" : "#ffffff";
+    const char* entBorder = st->darkMode ? "rgba(255, 255, 255, 0.20)" : "rgba(0, 0, 0, 0.22)";
+
     std::ostringstream css;
     css << R"CSS(
 window.desktop-win {
@@ -168,24 +188,32 @@ window.desktop-win {
     text-shadow: 0 1px 4px rgba(0, 0, 0, 0.94), 0 0 2px rgba(0, 0, 0, 0.85);
 }
 popover.desk-popover > contents {
-    background: linear-gradient(to bottom, rgba(42, 46, 56, 0.95), rgba(26, 29, 36, 0.95));
-    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: )CSS" << popBg << R"CSS(;
+    border: 1px solid )CSS" << popBorder << R"CSS(;
     border-radius: 11px;
     padding: 5px;
-    color: #edf1f8;
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.52);
+    color: )CSS" << popFg << R"CSS(;
+    box-shadow: )CSS" << popShadow << R"CSS(;
 }
 button.desk-ctx-item {
     background: transparent;
     background-image: none;
     box-shadow: none;
+    outline: none;
     border: none;
     border-radius: 6px;
     padding: 5px 12px;
     min-height: 24px;
-    color: #edf1f8;
+    color: )CSS" << popFg << R"CSS(;
     font-size: 12.5px;
     font-weight: 500;
+    transition: none;
+}
+button.desk-ctx-item:focus,
+button.desk-ctx-item:focus-visible {
+    background: transparent;
+    outline: none;
+    box-shadow: none;
 }
 button.desk-ctx-item:hover {
     background: linear-gradient(to bottom, )CSS" << st->pal.light << ", " << st->pal.base << R"CSS();
@@ -196,19 +224,20 @@ button.desk-ctx-item.danger:hover {
     color: #ffffff;
 }
 separator.desk-sep {
-    background: rgba(255, 255, 255, 0.14);
+    background: )CSS" << sepCol << R"CSS(;
     min-height: 1px;
     margin: 4px 6px;
 }
 .desk-prompt-box {
     padding: 10px 12px;
     min-width: 248px;
+    color: )CSS" << popFg << R"CSS(;
 }
 entry.desk-entry {
-    background: rgba(18, 21, 28, 0.90);
-    border: 1px solid rgba(255, 255, 255, 0.24);
+    background: )CSS" << entBg << R"CSS(;
+    border: 1px solid )CSS" << entBorder << R"CSS(;
     border-radius: 7px;
-    color: #ffffff;
+    color: )CSS" << popFg << R"CSS(;
     padding: 5px 10px;
 }
 entry.desk-entry:focus {
@@ -715,6 +744,8 @@ static void addCtxAction(GtkWidget* box, GtkWidget* pop, const std::string& lbl,
                          std::function<void()> cb, bool danger = false) {
     GtkWidget* b = gtk_button_new_with_label(lbl.c_str());
     gtk_widget_add_css_class(b, "desk-ctx-item");
+    gtk_widget_set_focusable(b, FALSE);
+    gtk_widget_set_focus_on_click(b, FALSE);
     if (danger) gtk_widget_add_css_class(b, "danger");
     if (GtkWidget* ch = gtk_button_get_child(GTK_BUTTON(b)); ch && GTK_IS_LABEL(ch)) {
         gtk_widget_set_halign(ch, GTK_ALIGN_START);
@@ -758,6 +789,7 @@ static GtkWidget* createBasePopover(DesktopState* st, double x, double y, GtkWid
         1, 1
     };
     gtk_popover_set_pointing_to(GTK_POPOVER(pop), &rect);
+    gtk_popover_set_offset(GTK_POPOVER(pop), 6, 4);
     gtk_widget_set_halign(pop, GTK_ALIGN_START);
     gtk_widget_set_valign(pop, GTK_ALIGN_START);
     st->activePopover = pop;
@@ -1174,6 +1206,8 @@ static void loadSettingsAndApply(DesktopState* st) {
 
     std::string themeName = cfg.value("icon_theme", "WhiteSur");
     bool dark = cfg.value("dark_mode", false);
+    st->darkMode = dark;
+    st->blurOff  = (cfg.value("blur_mode", "static") == "off");
     if (themeName == "WhiteSur") themeName = dark ? "WhiteSur-dark" : "WhiteSur-light";
     if (!st->theme) {
         st->theme = gtk_icon_theme_new();

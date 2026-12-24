@@ -581,21 +581,28 @@ class ArchMenuApp(Gtk.Application):
         from theme_lib import accent_palette, load_settings
         cfg = load_settings()
         dark = bool(cfg.get("dark_mode", False))
+        blur_off = (cfg.get("blur_mode", "static") == "off")
         pal = accent_palette(cfg.get("accent_color", "#2080eb"))
-        dark_css = """
-        window { color: #edf1f8; }
+        dark_bg = "linear-gradient(to bottom, #2c2c2c 0%, #202020 100%)" if blur_off else "linear-gradient(to bottom, rgba(44, 44, 44, 0.72) 0%, rgba(30, 30, 30, 0.68) 100%)"
+        dark_css = f"""
+        window {{ color: #f0f0f0; }}
+        .popover-card {{
+            background: {dark_bg};
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            box-shadow: 0 16px 40px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+        }}
+        button.menu-item {{ color: #f0f0f0; }}
+        .item-icon {{ color: #b4b4b4; }}
+        .item-hint {{ color: #9a9a9a; }}
+        separator.menu-sep {{ background: rgba(255, 255, 255, 0.11); }}
+        .about-title, .spec-val {{ color: #f4f4f4; }}
+        .about-sub, .spec-key {{ color: #a4a4a4; }}
+        """ if dark else ("""
         .popover-card {
-            background: linear-gradient(to bottom, rgba(38, 42, 52, 0.68) 0%, rgba(26, 29, 36, 0.64) 100%);
-            border: 1px solid rgba(255, 255, 255, 0.16);
-            box-shadow: 0 16px 40px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+            background: linear-gradient(to bottom, #f7f7f9 0%, #eceef2 100%);
+            border: 1px solid rgba(0, 0, 0, 0.14);
         }
-        button.menu-item { color: #edf1f8; }
-        .item-icon { color: #a8b2c4; }
-        .item-hint { color: #909ab0; }
-        separator.menu-sep { background: rgba(255, 255, 255, 0.12); }
-        .about-title, .spec-val { color: #f2f5fa; }
-        .about-sub, .spec-key { color: #9ea8ba; }
-        """ if dark else ""
+        """ if blur_off else "")
         acc_css = f"""
         .about-logo {{ color: {pal['base']}; }}
         button.menu-item:hover, button.aqua-btn {{

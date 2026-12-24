@@ -190,7 +190,7 @@ class ContextualMenuWindow(Gtk.ApplicationWindow):
             LayerShell.init_for_window(self)
             if self._cm and self._cm[0] is not None:
                 LayerShell.set_monitor(self, self._cm[0])
-            LayerShell.set_namespace(self, "snowleopard-appmenu")
+            LayerShell.set_namespace(self, "snowleopard-popover")
             LayerShell.set_layer(self, LayerShell.Layer.OVERLAY)
             LayerShell.set_anchor(self, LayerShell.Edge.TOP, True)
             LayerShell.set_anchor(self, LayerShell.Edge.BOTTOM, True)
@@ -533,8 +533,25 @@ class AppMenuApp(Gtk.Application):
     def do_activate(self):
         from theme_lib import accent_palette
         cfg = load_settings()
+        dark = bool(cfg.get("dark_mode", False))
+        blur_off = (cfg.get("blur_mode", "static") == "off")
         pal = accent_palette(cfg.get("accent_color", "#2080eb"))
-        css = CSS_DARK if cfg.get("dark_mode", False) else CSS_LIGHT
+        css = CSS_DARK if dark else CSS_LIGHT
+        if dark:
+            bg = "linear-gradient(to bottom, #2c2c2c 0%, #202020 100%)" if blur_off else "linear-gradient(to bottom, rgba(44, 44, 44, 0.72) 0%, rgba(30, 30, 30, 0.68) 100%)"
+            css += f"""
+        .popover-card {{
+            background: {bg};
+            border: 1px solid rgba(255, 255, 255, 0.14);
+        }}
+        """
+        elif blur_off:
+            css += """
+        .popover-card {
+            background: linear-gradient(to bottom, #f7f7f9 0%, #eceef2 100%);
+            border: 1px solid rgba(0, 0, 0, 0.14);
+        }
+        """
         css += f"""
         button.menu-item:hover {{
             background: {pal['base']};

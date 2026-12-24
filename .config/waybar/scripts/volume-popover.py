@@ -1048,8 +1048,16 @@ class AudioPopoverApp(Gtk.Application):
         super().__init__(application_id=APP_ID)
 
     def do_activate(self):
+        cfg = load_sl_settings()
+        dark = bool(cfg.get("dark_mode", False))
+        blur_off = (cfg.get("blur_mode", "static") == "off")
         provider = Gtk.CssProvider()
-        css_text = CSS + CSS_MIXER_EXTRA + (CSS_DARK_OVERRIDES if is_dark_mode() else "")
+        css_text = CSS + CSS_MIXER_EXTRA + (CSS_DARK_OVERRIDES if dark else "")
+        if dark:
+            bg = "linear-gradient(to bottom, #2c2c2c 0%, #202020 100%)" if blur_off else "linear-gradient(to bottom, rgba(44, 44, 44, 0.72) 0%, rgba(30, 30, 30, 0.68) 100%)"
+            css_text += f"\n.popover-card {{ background: {bg}; border: 1px solid rgba(255, 255, 255, 0.14); }}\n"
+        elif blur_off:
+            css_text += "\n.popover-card { background: linear-gradient(to bottom, #f7f7f9 0%, #eceef2 100%); border: 1px solid rgba(0, 0, 0, 0.14); }\n"
         provider.load_from_data(css_text.encode("utf-8"))
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(),

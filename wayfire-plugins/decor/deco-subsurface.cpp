@@ -72,18 +72,17 @@ void main()
     highp vec2 p = vec2(uv.x * size.x, (1.0 - uv.y) * size.y);
     highp vec2 local_p = p - win_rect.xy;
     highp vec2 win_sz = win_rect.zw;
-    if (local_p.x < 0.0 || local_p.y < 0.0 || local_p.x > win_sz.x || local_p.y > win_sz.y)
-    {
-        gl_FragColor = col;
-        return;
-    }
 
+    // Single unified SDF rounded-rectangle clip across the ENTIRE surface
+    // (including any client-side shadow margin outside win_rect so zero grey/blue
+    // square corner triangles can ever bleed outside the rounded curve!).
     highp float r = min(radius, min(win_sz.x, win_sz.y) * 0.5);
     highp vec2 half_sz = win_sz * 0.5;
     highp vec2 q = abs(local_p - half_sz) - (half_sz - vec2(r));
     highp float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 
-    highp float outer_alpha = 1.0 - smoothstep(-0.65, 0.45, dist);
+    // Smooth subpixel anti-aliased outer mask (Wayfire expects premultiplied RGBA!)
+    highp float outer_alpha = 1.0 - smoothstep(-0.75, 0.55, dist);
     if (outer_alpha <= 0.001)
     {
         gl_FragColor = vec4(0.0);
@@ -98,6 +97,17 @@ void main()
             : vec4(0.55, 0.56, 0.60, 0.65);
         bcol.rgb *= bcol.a;
         col = mix(col, bcol, border_band);
+    }
+
+    // Subtle crisp hairline rim on CSD windows so dark windows pop cleanly over dark walls
+    if (draw_border <= 0.5)
+    {
+        highp float rim = smoothstep(-1.35, -0.35, dist) * (1.0 - smoothstep(0.0, 0.55, dist));
+        highp vec4 rcol = (active_border > 0.5)
+            ? vec4(1.0, 1.0, 1.0, 0.14)
+            : vec4(1.0, 1.0, 1.0, 0.07);
+        rcol.rgb *= rcol.a;
+        col = mix(col, col * (1.0 - rcol.a) + rcol, rim);
     }
 
     gl_FragColor = col * outer_alpha;
@@ -186,13 +196,10 @@ class rounded_corners_transformer_t : public wf::scene::view_2d_transformer_t
                 }
             }
 
-            // CSD apps with native shadow padding (e.g. Electron: Antigravity, Discord, Helium)
-            // already draw their own rounded corners and drop shadow — skip double-clipping so
-            // no grey/dark corner triangles appear behind their curves!
-            const bool csd_has_shadow = self->is_csd &&
-                ((src_box.width > win_box.width + 2.0) || (src_box.height > win_box.height + 2.0));
-
-            if (fullscreen || maximized || csd_has_shadow)
+            // Keep corners razor-sharp only when fullscreen or maximized!
+            // All floating windows (SSD + CSD: Antigravity, Helium, Discord, Kitty, Thunar)
+            // receive the unified SDF rounded-corner clip with zero shadow-triangle artifacts.
+            if (fullscreen || maximized)
             {
                 wf::geometry_t dst_box{x, y, w, h};
                 data.pass->add_texture(tex, data.target, dst_box, data.damage);
