@@ -12,6 +12,7 @@ Este arquivo define as convenções deste monorepo (**Snow Leopard Modernized �
   * `refactor: ...` — refatoração sem mudança de comportamento
 * Exemplo: `docs: adiciona links rápidos no README e define repositório no install.sh`
 * Respostas, comentários novos e documentação também devem ser preferencialmente em **português (pt-BR)**.
+* **Git push:** agentes podem fazer **commits locais**, mas **NUNCA devem executar `git push` sozinhos**. O `git push` só deve ser feito quando o usuário pedir explicitamente na mensagem (ou deixado para o próprio usuário fazer manualmente).
 
 ## Regras do Monorepo
 
