@@ -950,6 +950,75 @@ PYEOF
     }
 
     # --------------------------------------------------------------------------
+    # Configura variáveis de ambiente de login (WAYFIRE_PLUGIN_PATH, PATH, cursor)
+    # para que os plugins customizados (decoração arredondada, Genie, etc.) carreguem
+    # tanto via SDDM quanto via TTY (Bash, Zsh e Fish).
+    # --------------------------------------------------------------------------
+    configure_shell_environment() {
+        log "Configurando variáveis de ambiente do Wayfire no login (~/.profile, ~/.bash_profile)..."
+        if [[ "$DRY_RUN" -eq 1 ]]; then
+            echo "  [dry-run] adicionar bloco SNOWLEOPARD_ENV em ~/.profile e ~/.bash_profile (e zsh/fish se presentes)"
+            return 0
+        fi
+
+        python3 - "$HOME" <<'PYEOF'
+import os, re, shutil, sys
+from pathlib import Path
+
+home = Path(sys.argv[1])
+
+posix_block = """# SNOWLEOPARD_ENV_START
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) export PATH="$HOME/.local/bin:$PATH" ;;
+esac
+export WAYFIRE_PLUGIN_PATH="$HOME/.local/lib/wayfire:/usr/lib/wayfire"
+export WAYFIRE_PLUGIN_XML_PATH="/usr/share/wayfire/metadata"
+export XCURSOR_THEME="macOS"
+export XCURSOR_SIZE=24
+# SNOWLEOPARD_ENV_END
+"""
+
+def upsert_block(path: Path, block: str) -> None:
+    if path.exists():
+        txt = path.read_text(encoding="utf-8")
+    else:
+        txt = ""
+    pattern = re.compile(r"# SNOWLEOPARD_ENV_START\n.*?# SNOWLEOPARD_ENV_END\n?", re.DOTALL)
+    if pattern.search(txt):
+        new_txt = pattern.sub(block, txt)
+    else:
+        sep = "\n" if txt and not txt.endswith("\n") else ""
+        pad = "\n" if txt else ""
+        new_txt = txt + sep + pad + block
+    path.write_text(new_txt, encoding="utf-8")
+
+# Sempre configura ~/.profile e ~/.bash_profile (lidos por SDDM, GDM e login Bash)
+upsert_block(home / ".profile", posix_block)
+upsert_block(home / ".bash_profile", posix_block)
+
+# Se usar Zsh, também configura ~/.zprofile
+if (home / ".zprofile").exists() or (home / ".zshrc").exists() or shutil.which("zsh"):
+    upsert_block(home / ".zprofile", posix_block)
+
+# Se usar Fish, cria conf.d/snowleopard.fish
+if (home / ".config" / "fish").exists() or shutil.which("fish"):
+    fish_conf = home / ".config" / "fish" / "conf.d" / "snowleopard.fish"
+    fish_conf.parent.mkdir(parents=True, exist_ok=True)
+    fish_conf.write_text(
+        "# Gerenciado pelo instalador Snow Leopard Modernized\n"
+        "fish_add_path -p \"$HOME/.local/bin\"\n"
+        "set -gx WAYFIRE_PLUGIN_PATH \"$HOME/.local/lib/wayfire:/usr/lib/wayfire\"\n"
+        "set -gx WAYFIRE_PLUGIN_XML_PATH \"/usr/share/wayfire/metadata\"\n"
+        "set -gx XCURSOR_THEME \"macOS\"\n"
+        "set -gx XCURSOR_SIZE 24\n",
+        encoding="utf-8",
+    )
+PYEOF
+        ok "Variáveis WAYFIRE_PLUGIN_PATH, WAYFIRE_PLUGIN_XML_PATH, PATH e cursor configuradas."
+    }
+
+    # --------------------------------------------------------------------------
     # Registro da versão instalada em ~/.config/snowleopard/installed-version
     # --------------------------------------------------------------------------
     write_installed_version() {
@@ -1033,6 +1102,7 @@ EOF
     expand_placeholders
     restore_user_prefs_after_update
     add_detected_browser_to_dock
+    configure_shell_environment
     write_installed_version
 
     if [[ "$DRY_RUN" -eq 0 ]]; then
@@ -1220,7 +1290,8 @@ EOF
         echo "  • Reinicie a sessão do Wayfire (ou rode snowleopard-apply-theme) para carregar os novos binários/plugins."
     else
         log "Instalação concluída!"
-        echo "  • Certifique-se de que ~/.local/bin está no seu PATH."
+        echo "  • Se for iniciar o Wayfire agora neste mesmo terminal, rode: source ~/.profile && wayfire"
+        echo "    (ou faça logout/login pelo SDDM para carregar WAYFIRE_PLUGIN_PATH automaticamente)."
         echo "  • Ajuste os nomes/resoluções dos seus monitores em ~/.config/wayfire.ini ([output:...])."
         echo "  • Para atualizar no futuro, basta rodar o mesmo comando curl novamente!"
         echo "  • Opcionais (requerem sudo):"
