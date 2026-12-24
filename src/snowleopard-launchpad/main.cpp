@@ -24,9 +24,15 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
 
+#ifdef SNOWLEOPARD_SHELL_MODULE
+extern "C" void sl_dock_reload();
+#endif
+
+namespace {
 namespace fs = std::filesystem;
 
 static std::string getRuntimeDir() {
@@ -319,13 +325,18 @@ static std::vector<DesktopApp> scanDesktopApps(bool isPt) {
 static void launchApp(const DesktopApp& app) {
     pid_t pid = fork();
     if (pid == 0) {
-        setsid();
-        if (app.terminal) {
-            execlp("kitty", "kitty", "-e", "sh", "-c", app.exec.c_str(), nullptr);
-        } else {
-            execl("/bin/sh", "sh", "-c", app.exec.c_str(), nullptr);
+        if (fork() == 0) {
+            setsid();
+            if (app.terminal) {
+                execlp("kitty", "kitty", "-e", "sh", "-c", app.exec.c_str(), nullptr);
+            } else {
+                execl("/bin/sh", "sh", "-c", app.exec.c_str(), nullptr);
+            }
+            _exit(127);
         }
-        _exit(127);
+        _exit(0);
+    } else if (pid > 0) {
+        waitpid(pid, nullptr, 0);
     }
 }
 
@@ -1031,10 +1042,14 @@ static void pinAppToDock(const DesktopApp& app) {
     std::ofstream out(cfgPath);
     out << txt;
     out.close();
-    // Notify Dock
+    // Notify Dock (avoid SIGUSR2 in unified shell mode so only Dock reloads)
+#ifdef SNOWLEOPARD_SHELL_MODULE
+    sl_dock_reload();
+#else
     std::ifstream pidIn(getRuntimeDir() + "/snowleopard-dock.pid");
     pid_t dpid = 0;
     if (pidIn >> dpid && dpid > 0) kill(dpid, SIGUSR2);
+#endif
 }
 
 static void removeAppFromAllGroups(LaunchpadState* st, const std::string& stem) {
@@ -1754,6 +1769,31 @@ static void onActivate(GtkApplication* app, gpointer userData) {
     }
 }
 
+static LaunchpadState* g_lpState = nullptr;
+
+} // namespace
+
+#ifdef SNOWLEOPARD_SHELL_MODULE
+extern "C" void sl_launchpad_init(GtkApplication* app) {
+    g_lpState = new LaunchpadState();
+    onActivate(app, g_lpState);
+}
+extern "C" void sl_launchpad_reload() {
+    if (!g_lpState) return;
+    reloadIconsAndApps(g_lpState);
+    applyCss(g_lpState);
+    updateLocaleTexts(g_lpState);
+    rebuildGrid(g_lpState, gtk_editable_get_text(GTK_EDITABLE(g_lpState->searchEntry)));
+}
+extern "C" void sl_launchpad_shutdown() {
+    if (!g_lpState) return;
+    freeAppTextures(g_lpState);
+    if (g_lpState->sockFd >= 0) close(g_lpState->sockFd);
+    unlink(getSockPath().c_str());
+    delete g_lpState;
+    g_lpState = nullptr;
+}
+#else
 int main(int argc, char** argv) {
     // Sub-millisecond fast client path BEFORE touching GTK!
     for (int i = 1; i < argc; ++i) {
@@ -1778,3 +1818,4 @@ int main(int argc, char** argv) {
     g_object_unref(app);
     return status;
 }
+#endif

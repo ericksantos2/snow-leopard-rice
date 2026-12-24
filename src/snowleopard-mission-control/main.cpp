@@ -36,11 +36,13 @@
 #include <unordered_map>
 #include <vector>
 
+namespace {
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 
 static const std::set<std::string> IGNORED_CLASSES = {
     "com.snowleopard.dock",
+    "com.snowleopard.shell",
     "com.snowleopard.audiopopover",
     "com.snowleopard.archmenu",
     "com.snowleopard.appmenu",
@@ -1402,6 +1404,29 @@ static void onActivate(GtkApplication* app, gpointer data) {
     }
 }
 
+static McState* g_mcState = nullptr;
+
+} // namespace
+
+#ifdef SNOWLEOPARD_SHELL_MODULE
+extern "C" void sl_mission_control_init(GtkApplication* app) {
+    g_mcState = new McState();
+    onActivate(app, g_mcState);
+}
+extern "C" void sl_mission_control_reload() {
+    if (!g_mcState) return;
+    reloadTheme(g_mcState);
+}
+extern "C" void sl_mission_control_shutdown() {
+    if (!g_mcState) return;
+    g_mcState->stopping.store(true);
+    if (g_mcState->ipcThread.joinable()) g_mcState->ipcThread.detach();
+    if (g_mcState->sockFd >= 0) close(g_mcState->sockFd);
+    unlink(sockPath().c_str());
+    delete g_mcState;
+    g_mcState = nullptr;
+}
+#else
 int main(int argc, char** argv) {
     bool wantToggle = false;
     bool wantClose  = false;
@@ -1432,3 +1457,4 @@ int main(int argc, char** argv) {
     g_object_unref(app);
     return status;
 }
+#endif

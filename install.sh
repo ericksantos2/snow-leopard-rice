@@ -299,7 +299,7 @@ EOF
             wayfire waybar hyprlock kitty thunar
             gtk4 gtk4-layer-shell cairo gdk-pixbuf2 pango
             python python-gobject python-cairo
-            wireplumber pipewire grim slurp satty wl-clipboard
+            wireplumber pipewire ffmpeg grim slurp satty wl-clipboard
             xdg-desktop-portal inter-font ttf-jetbrains-mono-nerd
         )
 
@@ -335,7 +335,7 @@ EOF
             # Fallback para distros não-Arch: verifica comandos essenciais e bindings GTK4
             local missing_items=()
             local cmd
-            for cmd in wayfire waybar hyprlock kitty thunar grim slurp satty wl-copy wpctl python3 tar xz; do
+            for cmd in wayfire waybar hyprlock kitty thunar ffmpeg grim slurp satty wl-copy wpctl python3 tar xz; do
                 command -v "$cmd" >/dev/null 2>&1 || missing_items+=("$cmd")
             done
             if command -v python3 >/dev/null 2>&1; then
@@ -615,10 +615,14 @@ EOF
         [[ "$DRY_RUN" -eq 1 ]] && return 0
 
         local required=(
+            "bin/snowleopard-shell"
             "bin/snowleopard-dock"
             "bin/snowleopard-downloads-fan"
             "bin/snowleopard-launchpad"
             "bin/snowleopard-mission-control"
+            "bin/snowleopard-notifications"
+            "bin/snowleopard-desktop"
+            "bin/snowleopard-scale-spaces"
             "bin/snowleopard-settings"
             "bin/snowleopard-spotlight"
             "bin/snowleopard-wallpaper"
@@ -1116,16 +1120,21 @@ EOF
 
     log "Instalando scripts, ícones, .desktop e temas SDDM/Plymouth em ~/.local/ e ~/.icons/..."
     run_cmd mkdir -p "${HOME}/.local/bin" "${HOME}/.local/lib/wayfire" "${HOME}/.local/share" "${HOME}/.icons/default"
-    run_cmd cp -a "${REPO_DIR}/local/bin/." "${HOME}/.local/bin/"
+    run_cmd cp -af --remove-destination "${REPO_DIR}/local/bin/." "${HOME}/.local/bin/"
     run_cmd cp -a "${REPO_DIR}/local/share/." "${HOME}/.local/share/"
     run_cmd cp -a "${REPO_DIR}/local/icons/default/index.theme" "${HOME}/.icons/default/index.theme"
+    # Remove scripts residentes obsoletos de versões anteriores (agora integrados ao snowleopard-shell em C++)
+    run_cmd rm -f \
+        "${HOME}/.local/bin/snowleopard-audio-mixer-guard" \
+        "${HOME}/.config/hypr/scripts/snowleopard-notifications.py" \
+        "${HOME}/.config/hypr/scripts/snowleopard-desktop.py"
     ok "Scripts e ativos copiados."
 
     if [[ "$MODE" != "configs-only" ]]; then
         log "Instalando binários compilados e plugins do Wayfire..."
-        run_cmd cp -a "${STAGED_BINARIES_DIR}/bin/." "${HOME}/.local/bin/"
-        run_cmd cp -a "${STAGED_BINARIES_DIR}/lib/waybar-tooltip-guard.so" "${HOME}/.local/lib/"
-        run_cmd cp -a "${STAGED_BINARIES_DIR}/lib/wayfire/." "${HOME}/.local/lib/wayfire/"
+        run_cmd cp -af --remove-destination "${STAGED_BINARIES_DIR}/bin/." "${HOME}/.local/bin/"
+        run_cmd cp -af --remove-destination "${STAGED_BINARIES_DIR}/lib/waybar-tooltip-guard.so" "${HOME}/.local/lib/"
+        run_cmd cp -af --remove-destination "${STAGED_BINARIES_DIR}/lib/wayfire/." "${HOME}/.local/lib/wayfire/"
         ok "Binários e plugins instalados em ~/.local/bin e ~/.local/lib/wayfire."
     fi
 

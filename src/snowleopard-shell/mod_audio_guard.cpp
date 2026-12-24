@@ -1,0 +1,146 @@
+// Snow Leopard Modernized — Native C++17 PipeWire/PulseAudio Per-App Volume Guard
+// Replaces snowleopard-audio-mixer-guard Python daemon (0% CPU while idle, ~0 extra RAM).
+
+#include "shell.hpp"
+
+#include <atomic>
+#include <regex>
+#include <thread>
+#include <unordered_map>
+
+namespace {
+
+using namespace sl;
+
+static std::atomic<bool> g_stop{false};
+static std::thread g_thread;
+
+static std::string normalizeAppKey(const std::string& raw) {
+    static const std::unordered_map<std::string, std::string> aliases = {
+        {"zen-bin", "zen"}, {"zen-alpha", "zen"}, {"zen browser", "zen"},
+        {"firefox-esr", "firefox"}, {"firefox-bin", "firefox"}, {"mozilla firefox", "firefox"},
+        {"google-chrome", "chrome"}, {"chrome", "chrome"}, {"chromium-browser", "chromium"},
+        {"electron", "electron"}, {"antigravity", "antigravity"}, {"discord", "discord"},
+        {"vesktop", "vesktop"}, {"spotify", "spotify"}, {"vlc", "vlc"}, {"mpv", "mpv"},
+    };
+    std::string s = raw;
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (s.empty()) return "";
+    if (auto it = aliases.find(s); it != aliases.end()) return it->second;
+
+    for (const char* suf : {".bin", "-bin", ".exe", ".appimage"}) {
+        size_t slen = std::strlen(suf);
+        if (s.size() > slen && s.substr(s.size() - slen) == suf) {
+            s.resize(s.size() - slen);
+            break;
+        }
+    }
+    if (auto it = aliases.find(s); it != aliases.end()) return it->second;
+
+    auto dot = s.rfind('.');
+    if (dot != std::string::npos && dot > 0) s = s.substr(dot + 1);
+
+    std::string clean;
+    bool prevDash = false;
+    for (char c : s) {
+        if (std::isalnum(static_cast<unsigned char>(c))) {
+            clean.push_back(c);
+            prevDash = false;
+        } else if (!prevDash && !clean.empty()) {
+            clean.push_back('-');
+            prevDash = true;
+        }
+    }
+    while (!clean.empty() && clean.back() == '-') clean.pop_back();
+    if (auto it = aliases.find(clean); it != aliases.end()) return it->second;
+    return clean;
+}
+
+static std::string runCapture(const char* cmd) {
+    FILE* fp = popen(cmd, "r");
+    if (!fp) return "";
+    std::string out;
+    char buf[4096];
+    while (size_t n = fread(buf, 1, sizeof(buf), fp)) out.append(buf, n);
+    pclose(fp);
+    return out;
+}
+
+static void applySavedForIndex(const std::string& idxStr) {
+    std::ifstream in(homeDir() + "/.cache/snowleopard-app-volumes.json");
+    if (!in) return;
+    json cache;
+    try { in >> cache; } catch (...) { return; }
+    if (!cache.is_object() || cache.empty()) return;
+
+    std::string raw = runCapture("pactl --format=json list sink-inputs 2>/dev/null");
+    if (raw.empty()) return;
+    json arr;
+    try { arr = json::parse(raw); } catch (...) { return; }
+    if (!arr.is_array()) return;
+
+    for (const auto& inp : arr) {
+        if (!inp.is_object()) continue;
+        std::string curIdx;
+        if (inp.contains("index")) {
+            if (inp["index"].is_number()) curIdx = std::to_string(inp["index"].get<int>());
+            else if (inp["index"].is_string()) curIdx = inp["index"].get<std::string>();
+        }
+        if (curIdx != idxStr) continue;
+
+        std::string appName, binary;
+        if (inp.contains("properties") && inp["properties"].is_object()) {
+            const auto& props = inp["properties"];
+            appName = props.value("application.name", "");
+            binary  = props.value("application.process.binary", "");
+        }
+        std::string k1 = normalizeAppKey(binary);
+        std::string k2 = normalizeAppKey(appName);
+        const json* matched = nullptr;
+        if (!k1.empty() && cache.contains(k1) && cache[k1].is_object()) matched = &cache[k1];
+        else if (!k2.empty() && cache.contains(k2) && cache[k2].is_object()) matched = &cache[k2];
+
+        if (matched) {
+            int vol = std::clamp(matched->value("volume", 100), 0, 150);
+            bool mute = matched->value("mute", false);
+            spawnArgv({"pactl", "set-sink-input-volume", idxStr, std::to_string(vol) + "%"});
+            spawnArgv({"pactl", "set-sink-input-mute", idxStr, mute ? "1" : "0"});
+        }
+        break;
+    }
+}
+
+static void watcherLoop() {
+    std::regex pat(R"(Event 'new' on sink-input #(\d+))");
+    while (!g_stop.load()) {
+        FILE* fp = popen("pactl subscribe 2>/dev/null", "r");
+        if (!fp) {
+            sleep(2);
+            continue;
+        }
+        char line[512];
+        while (!g_stop.load() && fgets(line, sizeof(line), fp)) {
+            std::string s(line);
+            std::smatch m;
+            if (std::regex_search(s, m, pat) && m.size() >= 2) {
+                applySavedForIndex(m[1].str());
+            }
+        }
+        pclose(fp);
+        if (!g_stop.load()) sleep(2);
+    }
+}
+
+} // namespace
+
+extern "C" void sl_audio_guard_start() {
+    g_stop.store(false);
+    g_thread = std::thread(watcherLoop);
+}
+
+extern "C" void sl_audio_guard_stop() {
+    g_stop.store(true);
+    if (g_thread.joinable()) g_thread.detach();
+}

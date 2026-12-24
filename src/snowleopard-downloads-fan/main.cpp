@@ -17,9 +17,11 @@
 #include <string>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
 
+namespace {
 namespace fs = std::filesystem;
 
 static std::string getRuntimeDir() {
@@ -106,9 +108,14 @@ static FanSettings loadSettings() {
 static void spawnDetached(const std::string& cmd) {
     pid_t pid = fork();
     if (pid == 0) {
-        setsid();
-        execl("/bin/sh", "sh", "-c", cmd.c_str(), nullptr);
-        _exit(127);
+        if (fork() == 0) {
+            setsid();
+            execl("/bin/sh", "sh", "-c", cmd.c_str(), nullptr);
+            _exit(127);
+        }
+        _exit(0);
+    } else if (pid > 0) {
+        waitpid(pid, nullptr, 0);
     }
 }
 
@@ -772,6 +779,24 @@ static void onActivate(GtkApplication* app, gpointer userData) {
     loadRecentDownloads(st);
 }
 
+static FanState* g_fanState = nullptr;
+
+} // namespace
+
+#ifdef SNOWLEOPARD_SHELL_MODULE
+extern "C" void sl_downloads_fan_init(GtkApplication* app) {
+    g_fanState = new FanState();
+    onActivate(app, g_fanState);
+}
+extern "C" void sl_downloads_fan_shutdown() {
+    if (!g_fanState) return;
+    freeItems(g_fanState);
+    if (g_fanState->sockFd >= 0) close(g_fanState->sockFd);
+    unlink(getSockPath().c_str());
+    delete g_fanState;
+    g_fanState = nullptr;
+}
+#else
 int main(int argc, char** argv) {
     // Sub-millisecond fast client path BEFORE touching GTK!
     for (int i = 1; i < argc; ++i) {
@@ -802,3 +827,4 @@ int main(int argc, char** argv) {
     g_object_unref(app);
     return status;
 }
+#endif

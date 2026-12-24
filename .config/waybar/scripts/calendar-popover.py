@@ -391,7 +391,7 @@ class CalendarPopoverWindow(Gtk.ApplicationWindow):
             "clicked",
             lambda *_: (
                 self.close(),
-                subprocess.Popen([os.path.expanduser("~/.config/hypr/scripts/snowleopard-notifications.py"), "--toggle"]),
+                subprocess.Popen([os.path.expanduser("~/.local/bin/snowleopard-notifications"), "--toggle"]),
             ),
         )
         foot.append(btn_nc)

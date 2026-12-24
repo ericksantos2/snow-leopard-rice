@@ -141,6 +141,6 @@
         "format": "",
         "tooltip": false,
         "cursor": false,
-        "on-click": "__HOME__/.config/hypr/scripts/snowleopard-notifications.py --toggle"
+        "on-click": "__HOME__/.local/bin/snowleopard-notifications --toggle"
     }
 }

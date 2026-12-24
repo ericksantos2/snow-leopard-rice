@@ -46,6 +46,7 @@
 #include <unordered_map>
 #include <vector>
 
+namespace {
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 
@@ -64,6 +65,7 @@ static constexpr int    FIXED_WIN_H = 114;     // headroom for 70px magnified ic
 
 static const std::set<std::string> IGNORED_CLASSES = {
     "com.snowleopard.dock",
+    "com.snowleopard.shell",
     "com.snowleopard.audiopopover",
     "com.snowleopard.archmenu",
     "com.snowleopard.appmenu",
@@ -162,18 +164,23 @@ static void runDetached(const std::string& cmd) {
     if (cmd.empty()) return;
     pid_t pid = fork();
     if (pid == 0) {
-        setsid();
-        // Ensure child apps always have ~/.local/bin, Flatpak exports, and XWayland DISPLAY even at early session autostart
-        const char* curPath = std::getenv("PATH");
-        std::string newPath = homeDir() + "/.local/bin:/var/lib/flatpak/exports/bin:/usr/local/bin:/usr/bin";
-        if (curPath && *curPath) newPath += std::string(":") + curPath;
-        setenv("PATH", newPath.c_str(), 1);
-        const char* disp = std::getenv("DISPLAY");
-        if ((!disp || !*disp) && access("/tmp/.X11-unix/X0", F_OK) == 0) {
-            setenv("DISPLAY", ":0", 1);
+        if (fork() == 0) {
+            setsid();
+            // Ensure child apps always have ~/.local/bin, Flatpak exports, and XWayland DISPLAY even at early session autostart
+            const char* curPath = std::getenv("PATH");
+            std::string newPath = homeDir() + "/.local/bin:/var/lib/flatpak/exports/bin:/usr/local/bin:/usr/bin";
+            if (curPath && *curPath) newPath += std::string(":") + curPath;
+            setenv("PATH", newPath.c_str(), 1);
+            const char* disp = std::getenv("DISPLAY");
+            if ((!disp || !*disp) && access("/tmp/.X11-unix/X0", F_OK) == 0) {
+                setenv("DISPLAY", ":0", 1);
+            }
+            execl("/bin/sh", "sh", "-c", cmd.c_str(), nullptr);
+            _exit(127);
         }
-        execl("/bin/sh", "sh", "-c", cmd.c_str(), nullptr);
-        _exit(127);
+        _exit(0);
+    } else if (pid > 0) {
+        waitpid(pid, nullptr, 0);
     }
 }
 
@@ -1096,7 +1103,7 @@ static std::string buildPopoverCss(bool darkMode, const std::string& accentHex) 
     AccentPalette pal = buildAccentPalette(accentHex);
     std::ostringstream os;
     os << R"CSS(
-window {
+window.dock-win {
     background: transparent;
     font-family: "Adwaita Sans", "Inter", sans-serif;
 }
@@ -3447,6 +3454,7 @@ static void onActivate(GtkApplication* app, gpointer) {
         gdk_display_get_default(), GTK_STYLE_PROVIDER(dock->cssProv), GTK_STYLE_PROVIDER_PRIORITY_USER);
 
     dock->window = gtk_application_window_new(app);
+    gtk_widget_add_css_class(dock->window, "dock-win");
     gtk_window_set_title(GTK_WINDOW(dock->window), "Snow Leopard Dock");
     gtk_window_set_decorated(GTK_WINDOW(dock->window), FALSE);
     gtk_window_set_resizable(GTK_WINDOW(dock->window), FALSE);
@@ -3677,6 +3685,23 @@ static void onActivate(GtkApplication* app, gpointer) {
     dock->startWatchers();
 }
 
+} // namespace
+
+#ifdef SNOWLEOPARD_SHELL_MODULE
+extern "C" void sl_dock_init(GtkApplication* app) {
+    onActivate(app, nullptr);
+}
+extern "C" void sl_dock_reload() {
+    onSigusr2(nullptr);
+}
+extern "C" void sl_dock_shutdown() {
+    if (g_dock) {
+        g_dock->stopping.store(true);
+        if (g_dock->ipcWatchThread.joinable()) g_dock->ipcWatchThread.detach();
+        if (g_dock->dgramThread.joinable()) g_dock->dgramThread.detach();
+    }
+}
+#else
 int main(int argc, char** argv) {
     {
         std::ofstream p(pidFilePath());
@@ -3698,3 +3723,4 @@ int main(int argc, char** argv) {
     g_object_unref(app);
     return status;
 }
+#endif

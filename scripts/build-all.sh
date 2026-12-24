@@ -25,9 +25,11 @@ Compila todos os binários e bibliotecas da interface para um diretório de saí
 Opções:
   --out DIR               Diretório de saída (padrão: ./dist)
   --only TARGETS          Compila apenas os alvos listados (separados por vírgula)
-                          Alvos: dock, downloads-fan, launchpad, mission-control,
-                                 spotlight, wallpaper, wf-bar-tools, tooltip-guard,
-                                 wf-click, settings, wayfire-plugins
+                          Alvos padrão: shell, spotlight, wf-bar-tools, tooltip-guard,
+                                        wf-click, settings, wayfire-plugins
+                          Standalone (debug): standalone-dock, standalone-downloads-fan,
+                                              standalone-launchpad, standalone-mission-control,
+                                              standalone-wallpaper
   --skip-rust             Pula a compilação do snowleopard-settings (Rust)
   --skip-wayfire-plugins  Pula a compilação dos plugins customizados do Wayfire
   -h, --help              Mostra esta ajuda
@@ -72,6 +74,11 @@ should_build() {
     [[ ",${ONLY_TARGETS}," == *",${target},"* ]]
 }
 
+should_build_explicit() {
+    local target="$1"
+    [[ -n "$ONLY_TARGETS" && ",${ONLY_TARGETS}," == *",${target},"* ]]
+}
+
 log() {
     printf '\033[1;34m==>\033[0m %s\n' "$*"
 }
@@ -81,14 +88,81 @@ mkdir -p "$OUT_DIR/bin" "$OUT_DIR/lib/wayfire"
 # ------------------------------------------------------------------------------
 # 1. Aplicativos GTK4 + LayerShell em C++
 # ------------------------------------------------------------------------------
-if should_build "dock" || should_build "downloads-fan" || should_build "launchpad" || \
-   should_build "mission-control" || should_build "spotlight" || should_build "wallpaper"; then
+if should_build "shell" || should_build "spotlight" || \
+   should_build_explicit "standalone-dock" || should_build_explicit "standalone-downloads-fan" || \
+   should_build_explicit "standalone-launchpad" || should_build_explicit "standalone-mission-control" || \
+   should_build_explicit "standalone-wallpaper"; then
     GTK4_CFLAGS="$(pkg-config --cflags gtk4 gtk4-layer-shell-0 cairo gdk-pixbuf-2.0 gio-2.0)"
     GTK4_LIBS="$(pkg-config --libs gtk4 gtk4-layer-shell-0 cairo gdk-pixbuf-2.0 gio-2.0)"
 fi
 
-if should_build "dock"; then
-    log "Compilando snowleopard-dock (C++17)..."
+if should_build "shell"; then
+    log "Compilando snowleopard-shell unificado (C++17 / 9 módulos em 1 contexto GPU GTK4)..."
+    OBJ_DIR="$(mktemp -d)"
+    trap 'rm -rf "${OBJ_DIR:-}"' EXIT
+
+    SHELL_INC="-I$REPO_ROOT/src/snowleopard-shell"
+    SHELL_SRCS=(
+        "main:$REPO_ROOT/src/snowleopard-shell/main.cpp:"
+        "mod_wallpaper:$REPO_ROOT/src/snowleopard-shell/mod_wallpaper.cpp:"
+        "mod_desktop:$REPO_ROOT/src/snowleopard-shell/mod_desktop.cpp:"
+        "mod_scale_spaces:$REPO_ROOT/src/snowleopard-shell/mod_scale_spaces.cpp:"
+        "mod_notifications:$REPO_ROOT/src/snowleopard-shell/mod_notifications.cpp:"
+        "mod_audio_guard:$REPO_ROOT/src/snowleopard-shell/mod_audio_guard.cpp:"
+        "mod_dock:$REPO_ROOT/src/snowleopard-dock/main.cpp:-DSNOWLEOPARD_SHELL_MODULE"
+        "mod_launchpad:$REPO_ROOT/src/snowleopard-launchpad/main.cpp:-DSNOWLEOPARD_SHELL_MODULE"
+        "mod_downloads_fan:$REPO_ROOT/src/snowleopard-downloads-fan/main.cpp:-DSNOWLEOPARD_SHELL_MODULE"
+        "mod_mission_control:$REPO_ROOT/src/snowleopard-mission-control/main.cpp:-DSNOWLEOPARD_SHELL_MODULE"
+    )
+
+    PIDS=()
+    OBJS=()
+    for entry in "${SHELL_SRCS[@]}"; do
+        IFS=':' read -r name src extra_flag <<< "$entry"
+        obj="$OBJ_DIR/${name}.o"
+        OBJS+=("$obj")
+        (
+            # shellcheck disable=SC2086
+            "$CXX" -std=c++17 -O2 -Wall -Wextra $SHELL_INC $extra_flag $GTK4_CFLAGS \
+                -c "$src" -o "$obj"
+        ) &
+        PIDS+=("$!")
+    done
+
+    FAIL=0
+    for pid in "${PIDS[@]}"; do
+        if ! wait "$pid"; then
+            FAIL=1
+        fi
+    done
+    if [[ "$FAIL" -ne 0 ]]; then
+        echo "ERRO: falha ao compilar um ou mais módulos de snowleopard-shell." >&2
+        exit 1
+    fi
+
+    # shellcheck disable=SC2086
+    "$CXX" -std=c++17 -O2 "${OBJS[@]}" \
+        -o "$OUT_DIR/bin/snowleopard-shell" \
+        $GTK4_LIBS -lm -pthread
+
+    # Symlinks multi-call para despacho CLI sub-milissegundo e compatibilidade retroativa
+    for link_name in \
+        snowleopard-dock \
+        snowleopard-downloads-fan \
+        snowleopard-launchpad \
+        snowleopard-mission-control \
+        snowleopard-wallpaper \
+        snowleopard-notifications \
+        snowleopard-desktop \
+        snowleopard-scale-spaces; do
+        ln -sf snowleopard-shell "$OUT_DIR/bin/${link_name}"
+    done
+    rm -rf "$OBJ_DIR"
+    OBJ_DIR=""
+fi
+
+if should_build_explicit "standalone-dock"; then
+    log "Compilando snowleopard-dock standalone (C++17)..."
     # shellcheck disable=SC2086
     "$CXX" -std=c++17 -O2 -Wall -Wextra \
         "$REPO_ROOT/src/snowleopard-dock/main.cpp" \
@@ -96,8 +170,8 @@ if should_build "dock"; then
         $GTK4_CFLAGS $GTK4_LIBS -lm -pthread
 fi
 
-if should_build "downloads-fan"; then
-    log "Compilando snowleopard-downloads-fan (C++17)..."
+if should_build_explicit "standalone-downloads-fan"; then
+    log "Compilando snowleopard-downloads-fan standalone (C++17)..."
     # shellcheck disable=SC2086
     "$CXX" -std=c++17 -O2 -Wall -Wextra \
         "$REPO_ROOT/src/snowleopard-downloads-fan/main.cpp" \
@@ -105,8 +179,8 @@ if should_build "downloads-fan"; then
         $GTK4_CFLAGS $GTK4_LIBS -lm -pthread
 fi
 
-if should_build "launchpad"; then
-    log "Compilando snowleopard-launchpad (C++17)..."
+if should_build_explicit "standalone-launchpad"; then
+    log "Compilando snowleopard-launchpad standalone (C++17)..."
     # shellcheck disable=SC2086
     "$CXX" -std=c++17 -O2 -Wall -Wextra \
         "$REPO_ROOT/src/snowleopard-launchpad/main.cpp" \
@@ -114,8 +188,8 @@ if should_build "launchpad"; then
         $GTK4_CFLAGS $GTK4_LIBS -lm -pthread
 fi
 
-if should_build "mission-control"; then
-    log "Compilando snowleopard-mission-control (C++17)..."
+if should_build_explicit "standalone-mission-control"; then
+    log "Compilando snowleopard-mission-control standalone (C++17)..."
     # shellcheck disable=SC2086
     "$CXX" -std=c++17 -O2 -Wall -Wextra \
         "$REPO_ROOT/src/snowleopard-mission-control/main.cpp" \
@@ -132,8 +206,8 @@ if should_build "spotlight"; then
         $GTK4_CFLAGS $GTK4_LIBS -lm -pthread
 fi
 
-if should_build "wallpaper"; then
-    log "Compilando snowleopard-wallpaper (C++17)..."
+if should_build_explicit "standalone-wallpaper"; then
+    log "Compilando snowleopard-wallpaper standalone (C++17)..."
     # shellcheck disable=SC2086
     "$CXX" -std=c++17 -O2 -Wall -Wextra \
         "$REPO_ROOT/src/snowleopard-wallpaper/main.cpp" \

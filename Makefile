@@ -1,4 +1,4 @@
-.PHONY: all build build-cpp build-c build-rust build-wayfire-plugins package package-assets install-local clean help
+.PHONY: all build build-shell build-cpp build-c build-rust build-wayfire-plugins package package-assets install-local clean help
 
 DIST_DIR ?= dist
 
@@ -7,7 +7,8 @@ all: build
 help:
 	@echo "Alvos disponíveis:"
 	@echo "  make build                 - Compila tudo (C++, C, Rust e plugins Wayfire) em ./dist/"
-	@echo "  make build-cpp             - Compila apenas os binários C++"
+	@echo "  make build-shell           - Compila apenas o daemon unificado snowleopard-shell"
+	@echo "  make build-cpp             - Compila apenas os binários C++ (shell, spotlight, wf-bar-tools)"
 	@echo "  make build-c               - Compila apenas os utilitários C"
 	@echo "  make build-rust            - Compila apenas snowleopard-settings (Rust)"
 	@echo "  make build-wayfire-plugins - Compila apenas os 4 plugins customizados do Wayfire"
@@ -19,8 +20,11 @@ help:
 build:
 	./scripts/build-all.sh --out "$(DIST_DIR)"
 
+build-shell:
+	./scripts/build-all.sh --out "$(DIST_DIR)" --only shell
+
 build-cpp:
-	./scripts/build-all.sh --out "$(DIST_DIR)" --only dock,downloads-fan,launchpad,mission-control,spotlight,wallpaper,wf-bar-tools
+	./scripts/build-all.sh --out "$(DIST_DIR)" --only shell,spotlight,wf-bar-tools
 
 build-c:
 	./scripts/build-all.sh --out "$(DIST_DIR)" --only tooltip-guard,wf-click

@@ -24,18 +24,17 @@ Monorepo da interface desktop **Snow Leopard Modernized** construída sobre o co
 
 | Componente                                         | Linguagem      | Stack / Bibliotecas                                         | Origem                                                           | Artefato                                                   |
 | :------------------------------------------------- | :------------- | :---------------------------------------------------------- | :--------------------------------------------------------------- | :--------------------------------------------------------- |
+| **Shell Unificado** *(9 módulos em 1 contexto GPU)* | C++17         | GTK4, `gtk4-layer-shell`, Cairo, GdkPixbuf, GIO/GDBus, `nlohmann/json` | `src/snowleopard-shell/` + `src/snowleopard-{dock,launchpad,downloads-fan,mission-control}/` | `bin/snowleopard-shell` + 8 symlinks multi-call            |
+| ↳ *Wallpaper Retina* (`ffmpeg` Lanczos + Unsharp)  | C++17          | Integrado ao `snowleopard-shell` (hot-swap ao vivo)         | `src/snowleopard-shell/mod_wallpaper.cpp`                        | `bin/snowleopard-wallpaper` *(symlink)*                    |
+| ↳ *Dock, Launchpad, Leque de Downloads, Mission Control* | C++17    | Integrados ao `snowleopard-shell`                           | `src/snowleopard-{dock,launchpad,downloads-fan,mission-control}/` | `bin/snowleopard-{dock,launchpad,downloads-fan,mission-control}` *(symlinks)* |
+| ↳ *Notificações (D-Bus), Desktop, Scale Spaces, Audio Guard* | C++17 | Integrados ao `snowleopard-shell` (zero Python residente)   | `src/snowleopard-shell/mod_{notifications,desktop,scale_spaces,audio_guard}.cpp` | `bin/snowleopard-{notifications,desktop,scale-spaces}` *(symlinks)* |
 | **Ajustes do Sistema**                             | Rust           | `gtk4` (`v4_12`), `serde`, `serde_json`                     | `src/snowleopard-settings/`                                      | `bin/snowleopard-settings`                                 |
-| **Dock**                                           | C++17          | GTK4, `gtk4-layer-shell`, Cairo, GdkPixbuf, `nlohmann/json` | `src/snowleopard-dock/`                                          | `bin/snowleopard-dock`                                     |
-| **Launchpad**                                      | C++17          | GTK4, `gtk4-layer-shell`, Cairo, GdkPixbuf                  | `src/snowleopard-launchpad/`                                     | `bin/snowleopard-launchpad`                                |
-| **Spotlight**                                      | C++23          | GTK4, `gtk4-layer-shell`                                    | `src/snowleopard-spotlight/`                                     | `bin/snowleopard-spotlight`                                |
-| **Mission Control**                                | C++17          | GTK4, `gtk4-layer-shell`, Cairo, GdkPixbuf, `nlohmann/json` | `src/snowleopard-mission-control/`                               | `bin/snowleopard-mission-control`                          |
-| **Leque de Downloads**                             | C++17          | GTK4, `gtk4-layer-shell`, Cairo, GdkPixbuf                  | `src/snowleopard-downloads-fan/`                                 | `bin/snowleopard-downloads-fan`                            |
-| **Wallpaper Daemon**                               | C++17          | GTK4, `gtk4-layer-shell`                                    | `src/snowleopard-wallpaper/`                                     | `bin/snowleopard-wallpaper`                                |
+| **Spotlight** *(sob demanda)*                      | C++23          | GTK4, `gtk4-layer-shell`                                    | `src/snowleopard-spotlight/`                                     | `bin/snowleopard-spotlight`                                |
 | **Menu/Workspaces Waybar**                         | C++17          | Wayfire IPC (Unix socket), `nlohmann/json`                  | `src/wf-bar-tools/`                                              | `bin/wf-menubar`, `bin/wf-ws`                              |
 | **Guard de Tooltip Waybar**                        | C              | `LD_PRELOAD` (`libdl`)                                      | `src/waybar-tooltip-guard/`                                      | `lib/waybar-tooltip-guard.so`                              |
 | **Helper de Clique Wayland**                       | C              | `wayland-client`                                            | `src/wf-click/`                                                  | `bin/wf-click`                                             |
 | **Plugins Wayfire customizados**                   | C++17          | Wayfire `0.11.0`, `wf-config`, `wlroots`, Cairo, Pango      | `wayfire-plugins/`                                               | `lib/wayfire/lib{decoration,animate,scale,simple-tile}.so` |
-| **Notificações / Desktop / Popovers**              | Python 3       | PyGObject (GTK4), `gtk4-layer-shell` (`ctypes`), Cairo      | `.config/hypr/scripts/`, `.config/waybar/scripts/`, `local/bin/` | Scripts interpretados                                      |
+| **Popovers da Waybar / Aplicador de Tema** *(sob demanda)* | Python 3 | PyGObject (GTK4), `gtk4-layer-shell` (`ctypes`), Cairo      | `.config/waybar/scripts/`, `local/bin/snowleopard-apply-theme`   | Scripts sob demanda (0 MB em repouso)                      |
 | **Screenshot (Multi-Monitor + Freeze)**            | Rust / C       | `satty` (GTK4) + `grim` + `wf-ws` + `wl-clipboard`          | `.config/satty/`, `local/bin/snowleopard-screenshot`             | Nativo (sem Python)                                        |
 | **SDDM / Plymouth**                                | QML / Plymouth | QtQuick (SDDM), Plymouth script                             | `local/share/snowleopard-{sddm,plymouth}/`                       | Temas opcionais                                            |
 
@@ -51,17 +50,17 @@ projeto-interface/
 │   ├── environment.d/       # WAYFIRE_PLUGIN_PATH e cursor macOS
 │   ├── gtk-3.0/             # Tema GTK3 e CSS do Thunar/accent
 │   ├── gtk-4.0/             # Tema GTK4 e accent
-│   ├── hypr/                # hyprlock.conf, dock.json e scripts (notificações e desktop)
+│   ├── hypr/                # hyprlock.conf e dock.json
 │   ├── kitty/               # Tema Frosted Aurora do Kitty
 │   ├── qt5ct/ & qt6ct/      # Configuração de fontes/estilo Qt
 │   ├── satty/               # Configuração do editor/captura de tela Satty (freeze-frame)
 │   ├── snowleopard/         # settings.json, theme_lib.py, locales (pt_BR / en_US) e grupos do Launchpad
-│   ├── waybar/              # config.jsonc, CSS (dark/light/accent) e popovers (Arch, App, Volume, Calendário)
+│   ├── waybar/              # config.jsonc, CSS (dark/light/accent) e popovers sob demanda (Arch, App, Volume, Calendário)
 │   ├── wayfire.ini          # Configuração principal do Wayfire
 │   ├── wayfire-safe.ini     # Configuração mínima do modo de segurança
 │   └── wofi/                # Estilo do Wofi
 ├── local/                   # Scripts e ativos (instalados em ~/.local/ e ~/.icons/)
-│   ├── bin/                 # Scripts Python/Bash (apply-theme, scale-spaces, audio-mixer-guard, lock, wrappers)
+│   ├── bin/                 # Scripts Bash/Python sob demanda (apply-theme, screenshot, lock, instaladores, wrappers)
 │   ├── icons/default/       # Herança de cursor macOS
 │   └── share/               # .desktop, SVGs próprios, temas SDDM e Plymouth
 ├── src/                     # Código-fonte dos binários compilados (C++, C e Rust)
@@ -84,7 +83,7 @@ sudo pacman -S --needed \
   wayfire waybar hyprlock kitty thunar wofi \
   gtk4 gtk4-layer-shell cairo gdk-pixbuf2 pango \
   python python-gobject python-cairo \
-  wireplumber pipewire grim slurp satty wl-clipboard \
+  wireplumber pipewire ffmpeg grim slurp satty wl-clipboard \
   xdg-desktop-portal inter-font ttf-jetbrains-mono-nerd curl git tar xz
 ```
 
@@ -116,27 +115,29 @@ make build
 ```
 
 Todos os artefatos compilados serão gerados em `./dist/`:
-- `./dist/bin/` — 10 binários (`snowleopard-*`, `wf-menubar`, `wf-ws`, `wf-click`)
+- `./dist/bin/snowleopard-shell` + 8 symlinks multi-call (`snowleopard-{dock,launchpad,downloads-fan,mission-control,wallpaper,notifications,desktop,scale-spaces}`)
+- `./dist/bin/` — demais binários (`snowleopard-settings`, `snowleopard-spotlight`, `wf-menubar`, `wf-ws`, `wf-click`)
 - `./dist/lib/waybar-tooltip-guard.so`
 - `./dist/lib/wayfire/` — 4 plugins (`libdecoration.so`, `libanimate.so`, `libscale.so`, `libsimple-tile.so`)
 
 Você também pode compilar apenas partes específicas:
 
 ```bash
-make build-cpp              # apenas os binários C++
+make build-shell            # apenas o daemon unificado snowleopard-shell
+make build-cpp              # apenas os binários C++ (shell, spotlight, wf-bar-tools)
 make build-c                # apenas waybar-tooltip-guard.so e wf-click
 make build-rust             # apenas snowleopard-settings
 make build-wayfire-plugins  # apenas os 4 plugins do Wayfire
 
 # ou escolhendo alvos individuais:
-./scripts/build-all.sh --only dock,spotlight,settings
+./scripts/build-all.sh --only shell,spotlight,settings
 ```
 
 ---
 
 ### Opção B — Comandos manuais por componente
 
-#### 1. Aplicativos GTK4 + LayerShell em C++
+#### 1. Shell Unificado (`snowleopard-shell`) e Spotlight em C++
 
 Defina primeiro as flags compartilhadas:
 
@@ -145,26 +146,14 @@ mkdir -p dist/bin dist/lib/wayfire
 GTK4_FLAGS="$(pkg-config --cflags --libs gtk4 gtk4-layer-shell-0 cairo gdk-pixbuf-2.0 gio-2.0)"
 ```
 
-Compile cada aplicativo:
+Compile o `snowleopard-shell` (via script recomendado, que compila os 10 módulos em paralelo e cria os 8 symlinks) e o Spotlight:
 
 ```bash
-# Dock (C++17)
-g++ -std=c++17 -O2 src/snowleopard-dock/main.cpp -o dist/bin/snowleopard-dock $GTK4_FLAGS -lm -pthread
+# Shell Unificado (C++17 — Wallpaper, Dock, Launchpad, Downloads Fan, Mission Control, Desktop, Scale Spaces, Notificações, Audio Guard)
+./scripts/build-all.sh --only shell
 
-# Leque de Downloads (C++17)
-g++ -std=c++17 -O2 src/snowleopard-downloads-fan/main.cpp -o dist/bin/snowleopard-downloads-fan $GTK4_FLAGS -lm -pthread
-
-# Launchpad (C++17)
-g++ -std=c++17 -O2 src/snowleopard-launchpad/main.cpp -o dist/bin/snowleopard-launchpad $GTK4_FLAGS -lm -pthread
-
-# Mission Control (C++17)
-g++ -std=c++17 -O2 src/snowleopard-mission-control/main.cpp -o dist/bin/snowleopard-mission-control $GTK4_FLAGS -lm -pthread
-
-# Spotlight (C++23)
+# Spotlight (C++23 — processo sob demanda)
 g++ -std=c++23 -O2 src/snowleopard-spotlight/main.cpp -o dist/bin/snowleopard-spotlight $GTK4_FLAGS -lm -pthread
-
-# Wallpaper Daemon (C++17)
-g++ -std=c++17 -O2 src/snowleopard-wallpaper/main.cpp -o dist/bin/snowleopard-wallpaper $GTK4_FLAGS -lm -pthread
 ```
 
 #### 2. Ferramentas IPC da Waybar em C++

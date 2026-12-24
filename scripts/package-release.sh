@@ -92,10 +92,14 @@ if [[ "$PACK_BINARIES" -eq 1 ]]; then
     fi
 
     REQUIRED_FILES=(
+        "bin/snowleopard-shell"
         "bin/snowleopard-dock"
         "bin/snowleopard-downloads-fan"
         "bin/snowleopard-launchpad"
         "bin/snowleopard-mission-control"
+        "bin/snowleopard-notifications"
+        "bin/snowleopard-desktop"
+        "bin/snowleopard-scale-spaces"
         "bin/snowleopard-settings"
         "bin/snowleopard-spotlight"
         "bin/snowleopard-wallpaper"
