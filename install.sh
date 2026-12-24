@@ -21,6 +21,8 @@
 set -euo pipefail
 
 main() {
+    local ORIG_ARGS=("$@")
+
     # ==========================================================================
     # CONFIGURAÇÃO DO REPOSITÓRIO GITHUB
     # ==========================================================================
@@ -33,8 +35,10 @@ main() {
 
     local SELF_PATH="${BASH_SOURCE[0]:-}"
     local SCRIPT_DIR=""
+    local INVOKED_VIA_PIPE=1
     if [[ -n "$SELF_PATH" && -e "$SELF_PATH" ]]; then
         SCRIPT_DIR="$(cd "$(dirname "$SELF_PATH")" && pwd)"
+        INVOKED_VIA_PIPE=0
     fi
 
     local ARCH
@@ -47,6 +51,7 @@ main() {
     local LOCAL_PATH=""
     local LOCAL_ASSETS_PATH=""
     local SKIP_ASSETS=0
+    local SKIP_DEPS=0
     local FORCE=0
     local RESET_CONFIGS=0
     local CHECK_UPDATE_ONLY=0
@@ -104,6 +109,7 @@ Opções de Ícones e Cursores (WhiteSur + macOS):
   --skip-assets           Não baixa nem instala o pacote de ícones/cursores macOS
 
 Outras opções:
+  --skip-deps             Ignora a verificação de dependências do sistema (não recomendado)
   --skip-backup           Não cria backup automático das configs existentes
   --dry-run               Mostra o que seria feito sem alterar arquivos
   --with-sddm             Ao final, executa sudo snowleopard-install-sddm
@@ -154,6 +160,10 @@ EOF
                 ;;
             --skip-assets)
                 SKIP_ASSETS=1
+                shift
+                ;;
+            --skip-deps)
+                SKIP_DEPS=1
                 shift
                 ;;
             --force)
@@ -249,6 +259,103 @@ EOF
 
     is_repo_configured() {
         [[ -n "$GITHUB_REPO" && "$GITHUB_REPO" != "SEU_USUARIO/projeto-interface" ]]
+    }
+
+    # Monta o comando exato para reexecutar o instalador (local ou via curl) com uma flag extra
+    format_rerun_cmd() {
+        local extra_flag="$1"
+        local args_str=""
+        local arg
+        for arg in "${ORIG_ARGS[@]}"; do
+            [[ "$arg" == "$extra_flag" ]] && continue
+            args_str+=" $(printf '%q' "$arg")"
+        done
+        args_str+=" ${extra_flag}"
+
+        if [[ "$INVOKED_VIA_PIPE" -eq 1 ]]; then
+            printf 'curl -fsSL https://raw.githubusercontent.com/%s/%s/install.sh | bash -s --%s' \
+                "$GITHUB_REPO" "$CLONE_BRANCH" "$args_str"
+        else
+            printf '%s%s' "${SELF_PATH:-./install.sh}" "$args_str"
+        fi
+    }
+
+    # Verifica dependências de runtime antes de instalar (sem instalar pacotes automaticamente)
+    check_runtime_dependencies() {
+        if [[ "$SKIP_DEPS" -eq 1 ]]; then
+            warn "Verificação de dependências ignorada (--skip-deps)."
+            return 0
+        fi
+
+        log "Verificando dependências de runtime da interface..."
+
+        local runtime_pkgs=(
+            wayfire waybar hyprlock kitty thunar
+            gtk4 gtk4-layer-shell cairo gdk-pixbuf2 pango
+            python python-gobject python-cairo
+            wireplumber pipewire grim slurp wl-clipboard
+            xdg-desktop-portal inter-font ttf-jetbrains-mono-nerd
+        )
+
+        # Se estiver rodando via curl (fora do clone), também exige git/curl/tar/xz
+        if [[ -z "$SCRIPT_DIR" || ! -d "${SCRIPT_DIR}/.config" ]]; then
+            runtime_pkgs+=(git curl tar xz)
+        fi
+
+        local missing_pkgs=()
+        if command -v pacman >/dev/null 2>&1; then
+            local missing_out
+            missing_out="$(pacman -T "${runtime_pkgs[@]}" 2>/dev/null || true)"
+            if [[ -n "$missing_out" ]]; then
+                while IFS= read -r line; do
+                    [[ -n "$line" ]] && missing_pkgs+=("$line")
+                done <<< "$missing_out"
+            fi
+
+            if [[ "${#missing_pkgs[@]}" -gt 0 ]]; then
+                err "Dependências obrigatórias ausentes no sistema:"
+                printf '  • %s\n' "${missing_pkgs[@]}" >&2
+                echo "" >&2
+                echo "Para instalar todas as dependências que faltam (Arch Linux):" >&2
+                echo "  sudo pacman -S --needed ${missing_pkgs[*]}" >&2
+                echo "" >&2
+                echo "Depois de instalar, rode o instalador novamente." >&2
+                echo "Ou, se quiser ignorar esta verificação (não recomendado), rode com --skip-deps:" >&2
+                echo "  $(format_rerun_cmd "--skip-deps")" >&2
+                exit 1
+            fi
+            ok "Todas as dependências de runtime estão instaladas."
+        else
+            # Fallback para distros não-Arch: verifica comandos essenciais e bindings GTK4
+            local missing_items=()
+            local cmd
+            for cmd in wayfire waybar hyprlock kitty thunar grim slurp wl-copy wpctl python3 tar xz; do
+                command -v "$cmd" >/dev/null 2>&1 || missing_items+=("$cmd")
+            done
+            if command -v python3 >/dev/null 2>&1; then
+                if ! python3 -c "import gi; gi.require_version('Gtk', '4.0'); import cairo" >/dev/null 2>&1; then
+                    missing_items+=("python-gobject/gtk4/python-cairo")
+                fi
+            fi
+            if command -v ldconfig >/dev/null 2>&1; then
+                if ! ldconfig -p 2>/dev/null | grep -q 'libgtk4-layer-shell\.so'; then
+                    missing_items+=("gtk4-layer-shell")
+                fi
+            fi
+
+            if [[ "${#missing_items[@]}" -gt 0 ]]; then
+                err "Dependências obrigatórias ausentes no sistema:"
+                printf '  • %s\n' "${missing_items[@]}" >&2
+                echo "" >&2
+                echo "Instale os pacotes equivalentes na sua distribuição (no Arch Linux):" >&2
+                echo "  sudo pacman -S --needed ${runtime_pkgs[*]}" >&2
+                echo "" >&2
+                echo "Ou, se quiser ignorar esta verificação (não recomendado), rode com --skip-deps:" >&2
+                echo "  $(format_rerun_cmd "--skip-deps")" >&2
+                exit 1
+            fi
+            ok "Dependências essenciais detectadas."
+        fi
     }
 
     # Compara duas versões semver (ex.: v1.1.0 vs v1.0.0) usando sort -V
@@ -351,7 +458,7 @@ EOF
                 if [[ "$cmp" == "eq" ]]; then
                     ok "Snow Leopard Modernized já está na versão mais recente (${INSTALLED_VERSION})!"
                     echo "  Para reinstalar mesmo assim, passe --force:"
-                    echo "    curl -fsSL https://raw.githubusercontent.com/${GITHUB_REPO}/main/install.sh | bash -s -- --force"
+                    echo "    $(format_rerun_cmd "--force")"
                     exit 0
                 elif [[ "$cmp" == "gt" ]]; then
                     IS_UPDATE=1
@@ -376,6 +483,8 @@ EOF
     elif [[ -n "$INSTALLED_VERSION" ]]; then
         IS_UPDATE=1
     fi
+
+    check_runtime_dependencies
 
     # --------------------------------------------------------------------------
     # Diretório temporário (limpo automaticamente ao sair)

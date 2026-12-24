@@ -318,6 +318,7 @@ Se preferir compilar localmente em vez de baixar os binários do GitHub:
 ./install.sh --check-update             # Verifica versão instalada vs. último release
 ./install.sh --force                    # Força reinstalação mesmo já estando atualizado
 ./install.sh --reset-configs            # Na atualização, sobrescreve também settings/dock/launchpad
+./install.sh --skip-deps                # Ignora a verificação de dependências (não recomendado)
 ./install.sh --dry-run --local ./dist   # Simula a instalação sem modificar arquivos
 ./install.sh --skip-assets              # Pula o download/instalação dos ícones e cursores
 ./install.sh --configs-only             # Instala apenas configs/scripts/temas (sem mexer nos binários)
