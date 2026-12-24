@@ -60,6 +60,7 @@ main() {
     local WITH_SDDM=0
     local WITH_BOOT=0
     local WITH_SAFE_SESSION=0
+    local NO_MENU=0
 
     log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
     ok()   { printf '\033[1;32m  ✓\033[0m %s\n' "$*"; }
@@ -115,6 +116,7 @@ Outras opções:
   --with-sddm             Ao final, executa sudo snowleopard-install-sddm
   --with-boot             Ao final, executa sudo snowleopard-install-boot (Plymouth)
   --with-safe-session     Ao final, registra a sessão "Wayfire Segurança"
+  --no-menu               Não exibe o menu interativo de extras ao final da instalação
   -h, --help              Mostra esta ajuda
 
 Exemplos:
@@ -221,6 +223,10 @@ EOF
                 ;;
             --with-safe-session)
                 WITH_SAFE_SESSION=1
+                shift
+                ;;
+            --no-menu)
+                NO_MENU=1
                 shift
                 ;;
             -h|--help)
@@ -994,6 +1000,145 @@ EOF
             done
         fi
     fi
+
+    # --------------------------------------------------------------------------
+    # Menu interativo pós-instalação (Tab / ↑↓ navega, Espaço marca, Enter confirma)
+    # --------------------------------------------------------------------------
+    show_post_install_menu() {
+        # Pula o menu se dry-run, --no-menu, já passou flags --with-*, ou sem TTY interativo
+        if [[ "$DRY_RUN" -eq 1 || "$NO_MENU" -eq 1 ]]; then
+            return 0
+        fi
+        if [[ "$WITH_SDDM" -eq 1 || "$WITH_BOOT" -eq 1 || "$WITH_SAFE_SESSION" -eq 1 ]]; then
+            return 0
+        fi
+        if [[ ! -r /dev/tty || ! -w /dev/tty ]]; then
+            return 0
+        fi
+
+        local items=(
+            "Instalar tema SDDM Snow Leopard (tela de login — requer sudo)"
+            "Registrar sessão 'Wayfire Segurança' no login (requer sudo)"
+            "Instalar tema de boot Plymouth (logo Arch — requer sudo)"
+        )
+        local selected=(0 0 0)
+        local cursor=0
+        local total_rows=4   # 3 opções + 1 botão Finalizar/Aplicar
+        local drawn=0
+
+        # Garante restauração do cursor se usuário cancelar com Ctrl+C
+        trap 'printf "\033[?25h" >/dev/tty 2>/dev/null || true; rm -rf "${TMP_DIR:-}"' EXIT
+
+        printf '\n' >/dev/tty
+        printf '\033[?25l' >/dev/tty
+
+        draw_menu() {
+            if [[ "$drawn" -eq 1 ]]; then
+                # Volta para o início do bloco do menu (3 cabeçalho + 4 linhas + 1 rodapé = 8 linhas)
+                printf '\033[8A' >/dev/tty
+            fi
+            drawn=1
+
+            local sel_count=$(( selected[0] + selected[1] + selected[2] ))
+            printf '\r\033[2K\033[1;36m┌────────────────────────────────────────────────────────────────────┐\033[0m\n' >/dev/tty
+            printf '\r\033[2K\033[1;36m│  Extras opcionais pós-instalação                                   │\033[0m\n' >/dev/tty
+            printf '\r\033[2K\033[1;36m└────────────────────────────────────────────────────────────────────┘\033[0m\n' >/dev/tty
+
+            local i mark prefix color_on color_off
+            for i in 0 1 2; do
+                if [[ "${selected[$i]}" -eq 1 ]]; then
+                    mark="\033[1;32m[x]\033[0m"
+                else
+                    mark="[ ]"
+                fi
+                if [[ "$cursor" -eq "$i" ]]; then
+                    prefix="\033[1;34m❯\033[0m"
+                    color_on="\033[1m"
+                    color_off="\033[0m"
+                else
+                    prefix=" "
+                    color_on=""
+                    color_off=""
+                fi
+                printf '\r\033[2K  %b %b %b%s%b\n' "$prefix" "$mark" "$color_on" "${items[$i]}" "$color_off" >/dev/tty
+            done
+
+            local action_label
+            if [[ "$sel_count" -eq 0 ]]; then
+                action_label="Finalizar sem instalar extras"
+            elif [[ "$sel_count" -eq 1 ]]; then
+                action_label="Aplicar 1 extra selecionado e finalizar"
+            else
+                action_label="Aplicar ${sel_count} extras selecionados e finalizar"
+            fi
+
+            if [[ "$cursor" -eq 3 ]]; then
+                printf '\r\033[2K  \033[1;34m❯\033[0m \033[1;32m→ %s\033[0m\n' "$action_label" >/dev/tty
+            else
+                printf '\r\033[2K    \033[2m→ %s\033[0m\n' "$action_label" >/dev/tty
+            fi
+
+            printf '\r\033[2K\033[2m  Tab / ↑↓: navegar  •  Espaço: marcar  •  Enter: confirmar  •  Esc/q: pular\033[0m\n' >/dev/tty
+        }
+
+        draw_menu
+
+        local key seq
+        while true; do
+            IFS= read -rsn1 key </dev/tty || break
+            case "$key" in
+                $'\t'|'j'|'J')
+                    cursor=$(( (cursor + 1) % total_rows ))
+                    ;;
+                'k'|'K')
+                    cursor=$(( (cursor - 1 + total_rows) % total_rows ))
+                    ;;
+                ' ')
+                    if [[ "$cursor" -lt 3 ]]; then
+                        selected[$cursor]=$(( 1 - selected[$cursor] ))
+                    fi
+                    ;;
+                ''|$'\n'|$'\r')
+                    # Se nada estiver marcado e o cursor estiver em uma das 3 opções, marca ela
+                    local sel_count=$(( selected[0] + selected[1] + selected[2] ))
+                    if [[ "$sel_count" -eq 0 && "$cursor" -lt 3 ]]; then
+                        selected[$cursor]=1
+                    fi
+                    break
+                    ;;
+                'q'|'Q')
+                    selected=(0 0 0)
+                    break
+                    ;;
+                $'\x1b')
+                    # Lê sequência de escape (setas ↑/↓ ou Shift+Tab)
+                    seq=""
+                    if IFS= read -rsn1 -t 0.05 seq </dev/tty; then
+                        if [[ "$seq" == "[" ]]; then
+                            IFS= read -rsn1 -t 0.05 seq </dev/tty || seq=""
+                            case "$seq" in
+                                'A'|'Z') cursor=$(( (cursor - 1 + total_rows) % total_rows )) ;;
+                                'B')     cursor=$(( (cursor + 1) % total_rows )) ;;
+                            esac
+                        fi
+                    else
+                        # Esc puro -> pular
+                        selected=(0 0 0)
+                        break
+                    fi
+                    ;;
+            esac
+            draw_menu
+        done
+
+        printf '\033[?25h\n' >/dev/tty
+
+        WITH_SDDM="${selected[0]}"
+        WITH_SAFE_SESSION="${selected[1]}"
+        WITH_BOOT="${selected[2]}"
+    }
+
+    show_post_install_menu
 
     if [[ "$WITH_SAFE_SESSION" -eq 1 ]]; then
         log "Instalando sessão Wayfire Segurança..."

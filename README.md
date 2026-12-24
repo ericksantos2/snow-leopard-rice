@@ -319,12 +319,15 @@ Se preferir compilar localmente em vez de baixar os binários do GitHub:
 ./install.sh --force                    # Força reinstalação mesmo já estando atualizado
 ./install.sh --reset-configs            # Na atualização, sobrescreve também settings/dock/launchpad
 ./install.sh --skip-deps                # Ignora a verificação de dependências (não recomendado)
+./install.sh --no-menu                  # Pula o menu interativo de extras pós-instalação
 ./install.sh --dry-run --local ./dist   # Simula a instalação sem modificar arquivos
 ./install.sh --skip-assets              # Pula o download/instalação dos ícones e cursores
 ./install.sh --configs-only             # Instala apenas configs/scripts/temas (sem mexer nos binários)
 ./install.sh --skip-backup              # Pula o backup automático
 ./install.sh --local ./dist --with-sddm --with-boot --with-safe-session
 ```
+
+> Ao finalizar a instalação num terminal interativo (inclusive via `curl | bash`), o `install.sh` exibe um menu onde você pode navegar com **Tab** / **↑↓**, marcar/desmarcar com **Espaço** e confirmar com **Enter** para instalar o tema **SDDM**, registrar a sessão **Wayfire Segurança**, instalar o **Plymouth** ou apenas finalizar.
 
 ---
 
