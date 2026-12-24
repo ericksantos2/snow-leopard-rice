@@ -1,5 +1,6 @@
 #!/bin/bash
-# Instala o tema Snow Leopard Modernized no SDDM e ativa em /etc/sddm.conf.d/10-snowleopard.conf
+# Instala o SDDM (se ausente), instala o tema Snow Leopard Modernized,
+# configura /etc/sddm.conf.d/10-snowleopard.conf e ativa o serviço sddm.service.
 set -euo pipefail
 
 if [ "$EUID" -ne 0 ]; then
@@ -17,6 +18,26 @@ if [ ! -d "$SRC_DIR" ]; then
     exit 1
 fi
 
+# 1. Instala o SDDM e dependências Qt6/QML caso não estejam instalados
+if ! command -v sddm >/dev/null 2>&1 || [ ! -d /usr/lib/qt6/qml/QtQuick/Effects ]; then
+    if command -v pacman >/dev/null 2>&1; then
+        echo "==> Instalando SDDM e módulos Qt6/QML necessários..."
+        pacman -S --needed --noconfirm sddm qt6-declarative qt6-svg
+    else
+        echo "ERRO: SDDM ou Qt6 Quick Effects não encontrados. Instale 'sddm', 'qt6-declarative' e 'qt6-svg' na sua distribuição e rode este script novamente." >&2
+        exit 1
+    fi
+fi
+
+# 2. Instala o cursor macOS em /usr/share/icons para que o SDDM consiga carregá-lo
+if [ ! -d /usr/share/icons/macOS ] && [ -d "${USER_HOME}/.local/share/icons/macOS" ]; then
+    echo "==> Copiando cursor macOS para /usr/share/icons/macOS..."
+    mkdir -p /usr/share/icons
+    cp -a "${USER_HOME}/.local/share/icons/macOS" /usr/share/icons/macOS
+fi
+
+# 3. Copia os arquivos do tema Snow Leopard
+echo "==> Instalando tema Snow Leopard em $DST_DIR..."
 mkdir -p "$DST_DIR" /etc/sddm.conf.d
 cp -f "$SRC_DIR/metadata.desktop" "$DST_DIR/"
 cp -f "$SRC_DIR/Main.qml" "$DST_DIR/"
@@ -39,5 +60,19 @@ CursorTheme=macOS
 CursorSize=24
 EOF
 
-echo "✓ Tema Snow Leopard instalado em $DST_DIR e ativado no SDDM!"
+# 4. Ativa o serviço do SDDM no systemd
+if command -v systemctl >/dev/null 2>&1; then
+    echo "==> Ativando sddm.service no systemd..."
+    if systemctl is-enabled sddm.service >/dev/null 2>&1; then
+        echo "  ✓ sddm.service já estava ativado."
+    else
+        if ! systemctl enable sddm.service 2>/dev/null; then
+            echo "  ! Outro display manager estava ativo; substituindo por sddm.service..."
+            systemctl enable --force sddm.service
+        fi
+        echo "  ✓ sddm.service ativado para o próximo boot."
+    fi
+fi
+
+echo "✓ SDDM + Tema Snow Leopard instalados e ativados!"
 echo "  (wallpaper.jpg e theme.conf agora sincronizam automaticamente ao trocar tema/wallpaper nos Ajustes)"

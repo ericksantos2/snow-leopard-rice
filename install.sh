@@ -904,6 +904,52 @@ PYEOF
     }
 
     # --------------------------------------------------------------------------
+    # Detecta navegador instalado para adicionar à Dock padrão em instalações novas
+    # --------------------------------------------------------------------------
+    add_detected_browser_to_dock() {
+        [[ "$DRY_RUN" -eq 1 ]] && return 0
+        # Não modifica dock.json preservada de uma instalação anterior
+        if [[ "$IS_UPDATE" -eq 1 && "$RESET_CONFIGS" -eq 0 && -f "${TMP_DIR}/preserved/.config/hypr/dock.json" ]]; then
+            return 0
+        fi
+        local dock_file="${HOME}/.config/hypr/dock.json"
+        [[ -f "$dock_file" ]] || return 0
+
+        python3 - "$dock_file" <<'PYEOF'
+import json, shutil, sys
+from pathlib import Path
+
+dock_p = Path(sys.argv[1])
+candidates = [
+    ("firefox",              "firefox|Firefox|org.mozilla.firefox",         "firefox",              "Firefox"),
+    ("zen-browser",          "zen|zen-browser|app.zen_browser.zen",         "zen-browser",          "Zen Browser"),
+    ("helium-browser",       "helium",                                      "helium-browser",       "Helium Browser"),
+    ("chromium",             "chromium|Chromium",                           "chromium",             "Chromium"),
+    ("google-chrome-stable", "google-chrome|Google-chrome",                 "google-chrome",        "Google Chrome"),
+    ("brave",                "brave-browser|Brave-browser",                 "brave-browser",        "Brave"),
+    ("vivaldi-stable",       "vivaldi-stable|Vivaldi-stable",               "vivaldi",              "Vivaldi"),
+    ("librewolf",            "librewolf|LibreWolf",                         "librewolf",            "LibreWolf"),
+]
+
+found = None
+for cmd, cls, icon, name in candidates:
+    if shutil.which(cmd):
+        found = {"class": cls, "exec": cmd, "icon": icon, "name": name}
+        break
+
+if found:
+    data = json.loads(dock_p.read_text(encoding="utf-8"))
+    pinned = data.get("pinned", [])
+    if not any(item.get("exec") == found["exec"] for item in pinned):
+        # Insere logo após o Launchpad (índice 2)
+        insert_idx = 2 if len(pinned) >= 2 else len(pinned)
+        pinned.insert(insert_idx, found)
+        data["pinned"] = pinned
+        dock_p.write_text(json.dumps(data, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
+PYEOF
+    }
+
+    # --------------------------------------------------------------------------
     # Registro da versão instalada em ~/.config/snowleopard/installed-version
     # --------------------------------------------------------------------------
     write_installed_version() {
@@ -986,6 +1032,7 @@ EOF
 
     expand_placeholders
     restore_user_prefs_after_update
+    add_detected_browser_to_dock
     write_installed_version
 
     if [[ "$DRY_RUN" -eq 0 ]]; then

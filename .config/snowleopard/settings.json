@@ -14,11 +14,7 @@
   "accent_color": "#2080eb",
   "language": "pt_BR",
   "wallpaper": "__HOME__/.local/share/snowleopard-sddm/wallpaper.jpg",
-  "wallpaper_folders": [
-    "__HOME__/Imagens/Wallpapers de macOS",
-    "__HOME__/Imagens/Wallpapers de macOS/Somente do Sonoma",
-    "__HOME__/Imagens/Wallpapers/2026"
-  ],
+  "wallpaper_folders": [],
   "icon_theme": "WhiteSur",
   "show_volume_mixer": true,
   "blur_mode": "static",

@@ -105,16 +105,32 @@ fn default_wallpaper() -> String {
         .to_string()
 }
 fn default_wallpaper_folders() -> Vec<String> {
-    vec![
-        home_dir()
-            .join("Imagens/Wallpapers de macOS")
-            .to_string_lossy()
-            .to_string(),
-        home_dir()
-            .join("Imagens/Wallpapers de macOS/Somente do Sonoma")
-            .to_string_lossy()
-            .to_string(),
-    ]
+    Vec::new()
+}
+
+fn detect_monitor_max_hz() -> i32 {
+    let mut max_hz = 0;
+    if let Some(display) = gdk::Display::default() {
+        let monitors = display.monitors();
+        for i in 0..monitors.n_items() {
+            if let Some(obj) = monitors.item(i) {
+                if let Ok(mon) = obj.downcast::<gdk::Monitor>() {
+                    let mhz = mon.refresh_rate();
+                    if mhz > 0 {
+                        let hz = (mhz + 500) / 1000;
+                        if hz > max_hz {
+                            max_hz = hz;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if max_hz > 0 {
+        max_hz
+    } else {
+        60
+    }
 }
 fn default_icon_theme() -> String {
     "WhiteSur".to_string()
@@ -2141,7 +2157,7 @@ fn main() {
         let s_adv = gtk4::Label::new(Some(&tr_s(
             &loc,
             "adv.subtitle",
-            "Ajuste blur, taxa de quadros das animações e otimizações para jogos e vídeos em 165 Hz.",
+            "Ajuste blur, taxa de quadros das animações e otimizações para jogos e vídeos.",
         )));
         s_adv.add_css_class("pane-subtitle");
         s_adv.set_halign(gtk4::Align::Start);
@@ -2289,21 +2305,32 @@ fn main() {
         fps_card.append(&fps_t);
         fps_card.append(&fps_d);
 
+        let max_hz = detect_monitor_max_hz();
+        let native_base = tr_s(&loc, "adv.fps_native", "Nativo")
+            .replace(" (Monitor)", "")
+            .trim()
+            .to_string();
+        let mut fps_specs: Vec<(i32, String)> = vec![(0, format!("{} ({} Hz)", native_base, max_hz))];
+        for &cap in &[240, 144, 120, 60, 30] {
+            if cap < max_hz {
+                fps_specs.push((cap, format!("{} FPS", cap)));
+            }
+        }
+        let cols = (fps_specs.len() as u32).clamp(2, 5);
         let fps_row = gtk4::FlowBox::new();
         fps_row.set_selection_mode(gtk4::SelectionMode::None);
         fps_row.set_homogeneous(true);
-        fps_row.set_min_children_per_line(4);
-        fps_row.set_max_children_per_line(4);
+        fps_row.set_min_children_per_line(cols);
+        fps_row.set_max_children_per_line(cols);
         fps_row.set_column_spacing(8);
         fps_row.set_row_spacing(8);
-        let fps_specs = [
-            (0, tr_s(&loc, "adv.fps_native", "Nativo (Monitor)")),
-            (120, "120 FPS".to_string()),
-            (60, "60 FPS".to_string()),
-            (30, "30 FPS".to_string()),
-        ];
         let fps_btns: Rc<RefCell<Vec<(i32, gtk4::Button)>>> = Rc::new(RefCell::new(Vec::new()));
-        let cur_fps = settings.borrow().anim_fps_limit;
+        let saved_fps = settings.borrow().anim_fps_limit;
+        let cur_fps = if fps_specs.iter().any(|(v, _)| *v == saved_fps) {
+            saved_fps
+        } else {
+            0
+        };
         for (fval, flbl) in fps_specs {
             let b = gtk4::Button::new();
             let lw = gtk4::Label::new(Some(&flbl));
@@ -2401,7 +2428,7 @@ fn main() {
         dr_card.add_css_class("pref-card");
         let dr_text = gtk4::Box::new(gtk4::Orientation::Vertical, 3);
         dr_text.set_hexpand(true);
-        let dr_t = gtk4::Label::new(Some(&tr_s(&loc, "adv.dyn_repaint", "Compensação Dinâmica de Frame (165 Hz)")));
+        let dr_t = gtk4::Label::new(Some(&tr_s(&loc, "adv.dyn_repaint", "Compensação Dinâmica de Frame")));
         dr_t.add_css_class("card-label");
         dr_t.set_halign(gtk4::Align::Start);
         let dr_d = gtk4::Label::new(Some(&tr_s(
