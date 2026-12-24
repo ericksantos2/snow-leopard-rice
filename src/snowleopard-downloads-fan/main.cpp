@@ -291,11 +291,29 @@ static void refreshTheme(FanState* st) {
     gtk_icon_theme_set_theme_name(st->theme, themeName.c_str());
 }
 
+static fs::path resolveDownloadsDir() {
+    const char* homeEnv = std::getenv("HOME");
+    std::string home = homeEnv ? std::string(homeEnv) : "/tmp";
+    std::error_code ec;
+    const char* xdg = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
+    if (xdg && xdg[0] != '\0' && std::string(xdg) != home) {
+        fs::path p(xdg);
+        if (fs::is_directory(p, ec)) return p;
+        fs::create_directories(p, ec);
+        if (fs::is_directory(p, ec)) return p;
+    }
+    for (const char* name : {"Downloads", "Transferências", "Descargas"}) {
+        fs::path cand = fs::path(home) / name;
+        if (fs::is_directory(cand, ec)) return cand;
+    }
+    fs::path fallback = fs::path(home) / "Downloads";
+    fs::create_directories(fallback, ec);
+    return fallback;
+}
+
 static void loadRecentDownloads(FanState* st) {
     freeItems(st);
-    const char* home = std::getenv("HOME");
-    if (!home) return;
-    fs::path dlDir = fs::path(home) / "Downloads";
+    fs::path dlDir = resolveDownloadsDir();
     std::error_code ec;
     if (!fs::is_directory(dlDir, ec)) return;
 
@@ -608,8 +626,13 @@ static void onCanvasClick(GtkGestureClick*, int, double x, double y, gpointer us
     int h = hitTest(st, x, y);
     if (h == 99) {
         closeFan(st);
-        const char* home = std::getenv("HOME");
-        if (home) spawnDetached("thunar '" + std::string(home) + "/Downloads'");
+        std::string dlPath = resolveDownloadsDir().string();
+        std::string esc;
+        for (char c : dlPath) {
+            if (c == '\'') esc += "'\\''";
+            else esc += c;
+        }
+        spawnDetached("thunar '" + esc + "'");
         return;
     }
     if (h >= 0 && h < static_cast<int>(st->items.size())) {

@@ -1019,6 +1019,47 @@ PYEOF
     }
 
     # --------------------------------------------------------------------------
+    # Garante que a pasta de Downloads (e Desktop / Screenshots) exista
+    # Respeita xdg-user-dirs (~/.config/user-dirs.dirs) se já configurada
+    # --------------------------------------------------------------------------
+    ensure_user_dirs() {
+        log "Verificando pastas do usuário (Downloads, Desktop, Screenshots)..."
+        if [[ "$DRY_RUN" -eq 1 ]]; then
+            echo "  [dry-run] garantir existência de XDG_DOWNLOAD_DIR (ou ~/Downloads), Desktop e Screenshots"
+            return 0
+        fi
+
+        local dl_dir=""
+        if command -v xdg-user-dir >/dev/null 2>&1; then
+            dl_dir="$(xdg-user-dir DOWNLOAD 2>/dev/null || true)"
+        elif [[ -f "${HOME}/.config/user-dirs.dirs" ]]; then
+            local raw_dl
+            raw_dl="$(grep -E '^XDG_DOWNLOAD_DIR=' "${HOME}/.config/user-dirs.dirs" | head -n1 | cut -d= -f2- | tr -d '"' || true)"
+            dl_dir="${raw_dl/\$HOME/$HOME}"
+        fi
+
+        if [[ -n "$dl_dir" && "$dl_dir" != "$HOME" ]]; then
+            mkdir -p "$dl_dir"
+        elif [[ -d "${HOME}/Downloads" ]]; then
+            dl_dir="${HOME}/Downloads"
+        elif [[ -d "${HOME}/Transferências" ]]; then
+            dl_dir="${HOME}/Transferências"
+        elif [[ -d "${HOME}/Descargas" ]]; then
+            dl_dir="${HOME}/Descargas"
+        else
+            dl_dir="${HOME}/Downloads"
+            mkdir -p "$dl_dir"
+        fi
+
+        # Garante também pasta Desktop e Screenshots
+        if [[ ! -d "${HOME}/Desktop" && ! -d "${HOME}/Área de Trabalho" ]]; then
+            mkdir -p "${HOME}/Desktop"
+        fi
+        mkdir -p "${HOME}/Imagens/Screenshots"
+        ok "Pasta de Downloads pronta: ${dl_dir}"
+    }
+
+    # --------------------------------------------------------------------------
     # Registro da versão instalada em ~/.config/snowleopard/installed-version
     # --------------------------------------------------------------------------
     write_installed_version() {
@@ -1103,6 +1144,7 @@ EOF
     restore_user_prefs_after_update
     add_detected_browser_to_dock
     configure_shell_environment
+    ensure_user_dirs
     write_installed_version
 
     if [[ "$DRY_RUN" -eq 0 ]]; then

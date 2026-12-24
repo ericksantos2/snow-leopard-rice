@@ -3215,7 +3215,32 @@ public:
 
         // 4. Downloads Fan
         {
-            std::string dlPath = homeDir() + "/Downloads";
+            auto resolveDownloadsDir = []() -> std::string {
+                std::string home = homeDir();
+                std::error_code ec;
+                const char* xdg = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
+                if (xdg && xdg[0] != '\0' && std::string(xdg) != home) {
+                    if (fs::is_directory(xdg, ec)) return std::string(xdg);
+                    fs::create_directories(xdg, ec);
+                    if (fs::is_directory(xdg, ec)) return std::string(xdg);
+                }
+                for (const char* name : {"Downloads", "Transferências", "Descargas"}) {
+                    std::string cand = home + "/" + name;
+                    if (fs::is_directory(cand, ec)) return cand;
+                }
+                std::string fallback = home + "/Downloads";
+                fs::create_directories(fallback, ec);
+                return fallback;
+            };
+            auto openDownloadsDir = [resolveDownloadsDir]() {
+                std::string p = resolveDownloadsDir();
+                std::string esc;
+                for (char c : p) {
+                    if (c == '\'') esc += "'\\''";
+                    else esc += c;
+                }
+                runDetached("thunar '" + esc + "'");
+            };
             auto openDlFan = [this]() {
                 double winLeft = (static_cast<double>(screenWidth()) - static_cast<double>(fixedWinW)) * 0.5;
                 int xPos = screenWidth() / 2 + 200;
@@ -3233,10 +3258,10 @@ public:
             dl.name = t("dock.downloads", "Downloads");
             dl.surf = getCachedIconSurf("folder-download", "folder", true);
             dl.onClick = openDlFan;
-            dl.onMiddleClick = [dlPath]() { runDetached("thunar '" + dlPath + "'"); };
+            dl.onMiddleClick = openDownloadsDir;
             dl.ctxActions = {
                 {t("dock.show_fan", "Mostrar Leque (5 Recentes)"), openDlFan, false},
-                {t("dock.open_downloads", "Abrir Pasta Downloads"), [dlPath]() { runDetached("thunar '" + dlPath + "'"); }, false},
+                {t("dock.open_downloads", "Abrir Pasta Downloads"), openDownloadsDir, false},
             };
             items.push_back(std::move(dl));
         }
