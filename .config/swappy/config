@@ -1,0 +1,10 @@
+[Default]
+save_dir=__HOME__/Imagens/Screenshots
+save_filename_format=Screenshot_%Y-%m-%d_%H-%M-%S.png
+show_panel=false
+line_size=4
+text_size=20
+text_font=Inter
+paint_mode=brush
+early_exit=true
+fill_shape=false

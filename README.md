@@ -35,7 +35,7 @@ Monorepo da interface desktop **Snow Leopard Modernized** construída sobre o co
 | **Helper de Clique Wayland**                       | C              | `wayland-client`                                            | `src/wf-click/`                                                  | `bin/wf-click`                                             |
 | **Plugins Wayfire customizados**                   | C++17          | Wayfire `0.11.0`, `wf-config`, `wlroots`, Cairo, Pango      | `wayfire-plugins/`                                               | `lib/wayfire/lib{decoration,animate,scale,simple-tile}.so` |
 | **Popovers da Waybar / Aplicador de Tema** *(sob demanda)* | Python 3 | PyGObject (GTK4), `gtk4-layer-shell` (`ctypes`), Cairo      | `.config/waybar/scripts/`, `local/bin/snowleopard-apply-theme`   | Scripts sob demanda (0 MB em repouso)                      |
-| **Screenshot (Multi-Monitor + Freeze)**            | Rust / C       | `satty` (GTK4) + `grim` + `wf-ws` + `wl-clipboard`          | `.config/satty/`, `local/bin/snowleopard-screenshot`             | Nativo (sem Python)                                        |
+| **Screenshot (Multi-Monitor)**                     | C / Wayland    | `grim` + `slurp` + `swappy` + `wf-ws` + `wl-clipboard`      | `.config/swappy/`, `local/bin/snowleopard-screenshot`            | Nativo (sem Python)                                        |
 | **SDDM / Plymouth**                                | QML / Plymouth | QtQuick (SDDM), Plymouth script                             | `local/share/snowleopard-{sddm,plymouth}/`                       | Temas opcionais                                            |
 
 ---
@@ -53,7 +53,7 @@ projeto-interface/
 │   ├── hypr/                # hyprlock.conf e dock.json
 │   ├── kitty/               # Tema Frosted Aurora do Kitty
 │   ├── qt5ct/ & qt6ct/      # Configuração de fontes/estilo Qt
-│   ├── satty/               # Configuração do editor/captura de tela Satty (freeze-frame)
+│   ├── swappy/              # Configuração do editor de captura de tela Swappy (grim + slurp + swappy)
 │   ├── snowleopard/         # settings.json, theme_lib.py, locales (pt_BR / en_US) e grupos do Launchpad
 │   ├── waybar/              # config.jsonc, CSS (dark/light/accent) e popovers sob demanda (Arch, App, Volume, Calendário)
 │   ├── wayfire.ini          # Configuração principal do Wayfire
@@ -83,7 +83,7 @@ sudo pacman -S --needed \
   wayfire waybar hyprlock kitty thunar wofi \
   gtk4 gtk4-layer-shell cairo gdk-pixbuf2 pango \
   python python-gobject python-cairo \
-  wireplumber pipewire ffmpeg grim slurp satty wl-clipboard \
+  wireplumber pipewire ffmpeg wlr-randr grim slurp swappy wl-clipboard \
   xdg-desktop-portal inter-font ttf-jetbrains-mono-nerd curl git tar xz
 ```
 

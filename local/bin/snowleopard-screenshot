@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Snow Leopard Modernized — Captura de Tela Multi-Monitor com Freeze-Frame
-# Usa grim (snapshot instantâneo) + satty (Rust/GTK4) — zero Python!
+# Snow Leopard Modernized — Captura de Tela Multi-Monitor (grim + slurp + swappy)
+# Mesma stack limpa do SolDoesTech (sem abrir janela cheia sobre a área de trabalho).
+# Se `wayfreeze` estiver instalado, congela a tela automaticamente durante o recorte.
 #
 # Modos:
-#   (padrão) / screen : Congela o monitor onde o mouse está e abre o Satty
-#                       em tela cheia no modo recorte/anotação (Enter salva+copia)
-#   area / all-edit   : Congela TODOS os monitores e abre o Satty para recorte
-#   full              : Salva e copia imediatamente o monitor ativo (sem editor)
-#   all               : Salva e copia imediatamente todos os monitores
+#   (padrão) / area : Seleciona área com slurp e abre a região recortada no Swappy
+#   quick           : Seleciona área com slurp, salva e copia direto (sem editor)
+#   full            : Salva e copia imediatamente o monitor onde o mouse está
+#   all             : Salva e copia imediatamente todos os monitores
 # ==============================================================================
 set -euo pipefail
 
-MODE="${1:-screen}"
+MODE="${1:-area}"
 SAVE_DIR="${HOME}/Imagens/Screenshots"
 mkdir -p "$SAVE_DIR"
 
-# Evita abrir dois Satty ao mesmo tempo se apertar Print duas vezes
-if [[ "$MODE" != "full" && "$MODE" != "all" ]] && pgrep -x satty >/dev/null 2>&1; then
+# Evita múltiplas instâncias simultâneas do slurp
+if [[ "$MODE" != "full" && "$MODE" != "all" ]] && pgrep -x slurp >/dev/null 2>&1; then
     exit 0
 fi
 
@@ -38,6 +38,22 @@ notify_saved() {
     fi
 }
 
+select_region() {
+    local freeze_pid=""
+    if command -v wayfreeze >/dev/null 2>&1; then
+        wayfreeze --hide-cursor >/dev/null 2>&1 &
+        freeze_pid=$!
+        sleep 0.08
+    fi
+    local geom=""
+    geom="$(slurp -b 00000044 -c 2080ebff -s 2080eb22 -w 2 2>/dev/null || true)"
+    if [[ -n "$freeze_pid" ]]; then
+        kill "$freeze_pid" 2>/dev/null || true
+        wait "$freeze_pid" 2>/dev/null || true
+    fi
+    printf '%s' "$geom"
+}
+
 case "$MODE" in
     full)
         if [[ -n "$ACTIVE_OUTPUT" ]]; then
@@ -53,46 +69,22 @@ case "$MODE" in
         wl-copy --type image/png < "$OUT_FILE"
         notify_saved "$OUT_FILE"
         ;;
-    area|all-edit)
-        # Congela TODOS os monitores no instante exato do Print e abre o Satty
-        grim - | satty \
-            --filename - \
-            --fullscreen all \
-            --initial-tool crop \
-            --no-window-decoration \
-            --output-filename "$OUT_FILE" \
-            --copy-command wl-copy \
-            --save-after-copy \
-            --early-exit \
-            --actions-on-enter save-to-clipboard,save-to-file,exit \
-            --actions-on-escape exit
+    quick)
+        GEOM="$(select_region)"
+        [[ -z "$GEOM" ]] && exit 0
+        grim -g "$GEOM" "$OUT_FILE"
+        wl-copy --type image/png < "$OUT_FILE"
+        notify_saved "$OUT_FILE"
         ;;
-    screen|*)
-        # Congela o monitor sob o cursor/foco no instante exato do Print e abre o Satty
-        if [[ -n "$ACTIVE_OUTPUT" ]]; then
-            grim -o "$ACTIVE_OUTPUT" - | satty \
-                --filename - \
-                --fullscreen current-screen \
-                --initial-tool crop \
-                --no-window-decoration \
-                --output-filename "$OUT_FILE" \
-                --copy-command wl-copy \
-                --save-after-copy \
-                --early-exit \
-                --actions-on-enter save-to-clipboard,save-to-file,exit \
-                --actions-on-escape exit
+    area|screen|*)
+        GEOM="$(select_region)"
+        [[ -z "$GEOM" ]] && exit 0
+        if command -v swappy >/dev/null 2>&1; then
+            grim -g "$GEOM" - | swappy -f -
         else
-            grim - | satty \
-                --filename - \
-                --fullscreen current-screen \
-                --initial-tool crop \
-                --no-window-decoration \
-                --output-filename "$OUT_FILE" \
-                --copy-command wl-copy \
-                --save-after-copy \
-                --early-exit \
-                --actions-on-enter save-to-clipboard,save-to-file,exit \
-                --actions-on-escape exit
+            grim -g "$GEOM" "$OUT_FILE"
+            wl-copy --type image/png < "$OUT_FILE"
+            notify_saved "$OUT_FILE"
         fi
         ;;
 esac

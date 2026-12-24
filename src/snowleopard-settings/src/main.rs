@@ -2,6 +2,8 @@ use gtk4::gdk;
 use gtk4::gdk_pixbuf::Pixbuf;
 use gtk4::gio;
 use gtk4::glib;
+mod about;
+mod displays;
 mod sound;
 
 use gtk4::prelude::*;
@@ -935,19 +937,23 @@ fn main() {
 
         let nav_specs = [
             ("appearance", tr_s(&loc, "nav.appearance", "Aparência"), "preferences-desktop-theme"),
-            ("dock", tr_s(&loc, "nav.dock", "Dock & Ícones"), "preferences-desktop-display"),
+            ("dock", tr_s(&loc, "nav.dock", "Dock & Ícones"), "user-desktop"),
+            ("displays", tr_s(&loc, "nav.displays", "Telas"), "preferences-desktop-display"),
             ("sound", tr_s(&loc, "nav.sound", "Som"), "audio-volume-high"),
             ("wallpaper", tr_s(&loc, "nav.wallpaper", "Plano de Fundo"), "preferences-desktop-wallpaper"),
             ("keybinds", tr_s(&loc, "nav.keybinds", "Atalhos do Sistema"), "preferences-desktop-keyboard"),
             ("advanced", tr_s(&loc, "nav.advanced", "Avançado"), "preferences-system"),
+            ("about", tr_s(&loc, "nav.about", "Sobre"), "help-about"),
         ];
         let nav_buttons: Rc<RefCell<Vec<(String, gtk4::Button)>>> = Rc::new(RefCell::new(Vec::new()));
         let sound_refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+        let displays_refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
 
         let switch_tab: Rc<dyn Fn(&str)> = {
             let stack_c = stack.clone();
             let nav_c = nav_buttons.clone();
             let sref_c = sound_refresh_slot.clone();
+            let dref_c = displays_refresh_slot.clone();
             Rc::new(move |tab_id: &str| {
                 stack_c.set_visible_child_name(tab_id);
                 for (bid, b) in nav_c.borrow().iter() {
@@ -959,6 +965,10 @@ fn main() {
                 }
                 if tab_id == "sound" {
                     if let Some(rf) = sref_c.borrow().as_ref() {
+                        rf();
+                    }
+                } else if tab_id == "displays" {
+                    if let Some(rf) = dref_c.borrow().as_ref() {
                         rf();
                     }
                 }
@@ -2499,6 +2509,20 @@ fn main() {
         adv_pane.append(&prio_card);
 
         stack.add_named(&wrap_scroll(&adv_pane), Some("advanced"));
+
+        // =====================================================================
+        // PAGE: DISPLAYS (Telas & Monitores)
+        // =====================================================================
+        let (displays_pane, displays_refresh) = displays::build_displays_page(&loc);
+        *displays_refresh_slot.borrow_mut() = Some(displays_refresh);
+        stack.add_named(&wrap_scroll(&displays_pane), Some("displays"));
+
+        // =====================================================================
+        // PAGE: ABOUT (Sobre)
+        // =====================================================================
+        let about_pane = about::build_about_page(&loc);
+        stack.add_named(&wrap_scroll(&about_pane), Some("about"));
+
         let start_tab = desired_act
             .borrow_mut()
             .take()
