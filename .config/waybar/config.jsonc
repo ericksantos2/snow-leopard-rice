@@ -112,8 +112,18 @@
     "wireplumber": {
         "format": "{icon}",
         "format-muted": "󰖁",
+        "format-muted-zero": "󰖁",
+        "format-muted-low": "󰖁",
+        "format-muted-high": "󰖁",
+        "format-zero": "󰕿",
+        "format-low": "󰖀",
+        "format-high": "󰕾",
+        "states": {
+            "zero": 0,
+            "low": 1,
+            "high": 50
+        },
         "format-icons": [
-            "󰕿",
             "󰖀",
             "󰕾"
         ],

@@ -112,8 +112,39 @@ static void applySavedForIndex(const std::string& idxStr) {
     }
 }
 
+static bool readDefaultSinkVolume(int& outPct, bool& outMuted) {
+    std::string raw = runCapture("wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null");
+    if (raw.empty()) return false;
+    // Expected format: "Volume: 0.30" or "Volume: 0.30 [MUTED]"
+    auto pos = raw.find(':');
+    if (pos == std::string::npos) return false;
+    // Locale-independent float parse (LC_ALL=pt_BR.UTF-8 uses ',' while wpctl prints '.')
+    std::istringstream iss(raw.substr(pos + 1));
+    iss.imbue(std::locale::classic());
+    double val = 0.0;
+    if (!(iss >> val)) return false;
+    outPct = std::clamp(static_cast<int>(std::lround(val * 100.0)), 0, 150);
+    outMuted = (raw.find("MUTED") != std::string::npos);
+    return true;
+}
+
+static bool isVolumePopoverOpen() {
+    std::ifstream in(runtimeDir() + "/snowleopard-volume-popover.pid");
+    pid_t pid = 0;
+    if (in >> pid && pid > 0) {
+        return (kill(pid, 0) == 0);
+    }
+    return false;
+}
+
 static void watcherLoop() {
-    std::regex pat(R"(Event 'new' on sink-input #(\d+))");
+    std::regex newInputPat(R"(Event 'new' on sink-input #(\d+))");
+    std::regex sinkChangePat(R"(Event 'change' on (sink|server))");
+
+    int lastPct = -1;
+    bool lastMuted = false;
+    readDefaultSinkVolume(lastPct, lastMuted);
+
     while (!g_stop.load()) {
         FILE* fp = popen("pactl subscribe 2>/dev/null", "r");
         if (!fp) {
@@ -124,8 +155,20 @@ static void watcherLoop() {
         while (!g_stop.load() && fgets(line, sizeof(line), fp)) {
             std::string s(line);
             std::smatch m;
-            if (std::regex_search(s, m, pat) && m.size() >= 2) {
+            if (std::regex_search(s, m, newInputPat) && m.size() >= 2) {
                 applySavedForIndex(m[1].str());
+            } else if (std::regex_search(s, sinkChangePat)) {
+                int pct = -1;
+                bool muted = false;
+                if (readDefaultSinkVolume(pct, muted)) {
+                    if (lastPct >= 0 && (pct != lastPct || muted != lastMuted)) {
+                        if (!isVolumePopoverOpen()) {
+                            sl_osd_show_volume(pct, muted);
+                        }
+                    }
+                    lastPct = pct;
+                    lastMuted = muted;
+                }
             }
         }
         pclose(fp);

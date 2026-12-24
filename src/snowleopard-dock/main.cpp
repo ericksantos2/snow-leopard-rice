@@ -845,44 +845,49 @@ static bool isNativeMacosThemeIcon(const std::string& path) {
 static cairo_user_data_key_t kIconMipKey{};
 
 struct IconMipPair {
-    cairo_surface_t* rest46 = nullptr; // Pre-filtered ONCE with CAIRO_FILTER_BEST at resting size (46px)
-    cairo_surface_t* zoom72 = nullptr; // Pre-filtered ONCE with CAIRO_FILTER_BEST at zoom ceiling (72px)
+    int sf = 1;
+    cairo_surface_t* rest46 = nullptr; // Pre-filtered ONCE with CAIRO_FILTER_BEST at resting size (46*sf px)
+    cairo_surface_t* zoom70 = nullptr; // Pre-filtered ONCE with CAIRO_FILTER_BEST at peak hover (70*sf px)
 };
 
 static void destroyIconMipPair(void* p) {
     auto* m = static_cast<IconMipPair*>(p);
     if (!m) return;
     if (m->rest46) cairo_surface_destroy(m->rest46);
-    if (m->zoom72) cairo_surface_destroy(m->zoom72);
+    if (m->zoom70) cairo_surface_destroy(m->zoom70);
     delete m;
 }
 
-static cairo_surface_t* prefilterIconMip(cairo_surface_t* src, int dstSz) {
+static cairo_surface_t* prefilterIconMip(cairo_surface_t* src, int logicalSz, int sf) {
     int sw = cairo_image_surface_get_width(src);
     int sh = cairo_image_surface_get_height(src);
     if (sw <= 0 || sh <= 0) return nullptr;
-    cairo_surface_t* out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, dstSz, dstSz);
+    int pxSz = std::max(1, logicalSz * std::max(1, sf));
+    cairo_surface_t* out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pxSz, pxSz);
     cairo_t* cr = cairo_create(out);
     cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
-    double sc = double(dstSz) / double(std::max(sw, sh));
+    double sc = double(pxSz) / double(std::max(sw, sh));
     double dw = sw * sc, dh = sh * sc;
-    cairo_translate(cr, (dstSz - dw) * 0.5, (dstSz - dh) * 0.5);
+    cairo_translate(cr, (pxSz - dw) * 0.5, (pxSz - dh) * 0.5);
     cairo_scale(cr, sc, sc);
     cairo_set_source_surface(cr, src, 0.0, 0.0);
     cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
     cairo_paint(cr);
     cairo_destroy(cr);
+    cairo_surface_set_device_scale(out, std::max(1, sf), std::max(1, sf));
     return out;
 }
 
-static IconMipPair* getOrBuildIconMips(cairo_surface_t* src) {
+static IconMipPair* getOrBuildIconMips(cairo_surface_t* src, int sf) {
     if (!src) return nullptr;
+    sf = std::max(1, sf);
     if (auto* existing = static_cast<IconMipPair*>(cairo_surface_get_user_data(src, &kIconMipKey))) {
-        return existing;
+        if (existing->sf == sf) return existing;
     }
     auto* m = new IconMipPair();
-    m->rest46 = prefilterIconMip(src, static_cast<int>(BASE_SZ));
-    m->zoom72 = prefilterIconMip(src, static_cast<int>(MAX_SZ) + 2);
+    m->sf = sf;
+    m->rest46 = prefilterIconMip(src, static_cast<int>(BASE_SZ), sf);
+    m->zoom70 = prefilterIconMip(src, static_cast<int>(MAX_SZ), sf);
     cairo_surface_set_user_data(src, &kIconMipKey, m, destroyIconMipPair);
     return m;
 }
@@ -2221,27 +2226,43 @@ public:
                 cairo_stroke(cr);
             }
 
-            // Icon surface scaled smoothly at subpixel precision
+            // Icon surface scaled smoothly (pixel-snapped 1:1 blit at rest/peak for razor sharpness!)
             if (it.surf) {
+                int widgetSf = canvas ? std::max(1, gtk_widget_get_scale_factor(GTK_WIDGET(canvas))) : 1;
                 cairo_surface_t* drawSurf = it.surf;
                 cairo_filter_t drawFilter = (settings.dockRenderMode == "sharp") ? CAIRO_FILTER_BEST : CAIRO_FILTER_BILINEAR;
+                double drawX = ix;
+                double drawY = iy;
+                double logicalSw = static_cast<double>(cairo_image_surface_get_width(it.surf));
+                double logicalSh = static_cast<double>(cairo_image_surface_get_height(it.surf));
+
                 if (settings.dockRenderMode == "mipmap" || settings.dockRenderMode.empty()) {
-                    if (IconMipPair* mips = getOrBuildIconMips(it.surf)) {
+                    if (IconMipPair* mips = getOrBuildIconMips(it.surf, widgetSf)) {
                         if (std::fabs(isz - BASE_SZ) < 0.35 && mips->rest46) {
                             drawSurf = mips->rest46;
-                            drawFilter = CAIRO_FILTER_BILINEAR;
-                        } else if (mips->zoom72) {
-                            drawSurf = mips->zoom72;
-                            drawFilter = CAIRO_FILTER_BILINEAR;
+                            logicalSw = BASE_SZ;
+                            logicalSh = BASE_SZ;
+                            drawX = std::round(ix);
+                            drawY = std::round(iy);
+                            drawFilter = CAIRO_FILTER_NEAREST;
+                        } else if (std::fabs(isz - MAX_SZ) < 0.35 && mips->zoom70) {
+                            drawSurf = mips->zoom70;
+                            logicalSw = MAX_SZ;
+                            logicalSh = MAX_SZ;
+                            drawX = std::round(ix);
+                            drawY = std::round(iy);
+                            drawFilter = CAIRO_FILTER_NEAREST;
+                        } else {
+                            // Mid-zoom transition: single-pass crisp box filter from full 140px source
+                            drawSurf = it.surf;
+                            drawFilter = CAIRO_FILTER_GOOD;
                         }
                     }
                 }
-                int sw0 = cairo_image_surface_get_width(drawSurf);
-                int sh0 = cairo_image_surface_get_height(drawSurf);
-                double sc = isz / std::max(1, std::max(sw0, sh0));
+                double sc = isz / std::max(1.0, std::max(logicalSw, logicalSh));
                 cairo_save(cr);
-                cairo_translate(cr, ix, iy);
-                if (std::fabs(sc - 1.0) > 0.002) {
+                cairo_translate(cr, drawX, drawY);
+                if (std::fabs(sc - 1.0) > 0.008) {
                     cairo_scale(cr, sc, sc);
                 }
                 cairo_set_source_surface(cr, drawSurf, 0, 0);

@@ -108,6 +108,7 @@ if should_build "shell"; then
         "mod_desktop:$REPO_ROOT/src/snowleopard-shell/mod_desktop.cpp:"
         "mod_scale_spaces:$REPO_ROOT/src/snowleopard-shell/mod_scale_spaces.cpp:"
         "mod_notifications:$REPO_ROOT/src/snowleopard-shell/mod_notifications.cpp:"
+        "mod_osd:$REPO_ROOT/src/snowleopard-shell/mod_osd.cpp:"
         "mod_audio_guard:$REPO_ROOT/src/snowleopard-shell/mod_audio_guard.cpp:"
         "mod_dock:$REPO_ROOT/src/snowleopard-dock/main.cpp:-DSNOWLEOPARD_SHELL_MODULE"
         "mod_launchpad:$REPO_ROOT/src/snowleopard-launchpad/main.cpp:-DSNOWLEOPARD_SHELL_MODULE"

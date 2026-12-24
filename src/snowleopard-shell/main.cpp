@@ -66,6 +66,7 @@ static void reloadAllModules() {
     sl_desktop_reload();
     sl_scale_spaces_reload();
     sl_notifications_reload();
+    sl_osd_reload();
 }
 
 static gboolean onSigusr1(gpointer) {
@@ -133,6 +134,7 @@ static void onActivate(GtkApplication* app, gpointer) {
     sl_mission_control_init(app);
     sl_scale_spaces_init(app);
     sl_notifications_init(app);
+    sl_osd_init(app);
     sl_audio_guard_start();
 }
 
@@ -246,6 +248,7 @@ int main(int argc, char** argv) {
     int status = g_application_run(G_APPLICATION(app), 0, nullptr);
 
     sl_audio_guard_stop();
+    sl_osd_shutdown();
     sl_notifications_shutdown();
     sl_scale_spaces_shutdown();
     sl_desktop_shutdown();
