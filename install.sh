@@ -1437,6 +1437,9 @@ IMEOF
 
     expand_placeholders
     restore_user_prefs_after_update
+    if [[ "$DRY_RUN" -eq 0 && -x "${HOME}/.local/bin/snowleopard-apply-theme" && -f "${HOME}/.config/snowleopard/settings.json" ]]; then
+        "${HOME}/.local/bin/snowleopard-apply-theme" >/dev/null 2>&1 || true
+    fi
     add_detected_browser_to_dock
     configure_shell_environment
     ensure_user_dirs
