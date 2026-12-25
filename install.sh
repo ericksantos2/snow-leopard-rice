@@ -314,7 +314,7 @@ EOF
         log "Verificando dependências de runtime da interface..."
 
         local runtime_pkgs=(
-            wayfire waybar hyprlock kitty nemo nemo-fileroller ffmpegthumbnailer
+            wayfire waybar hyprlock kitty nemo nemo-fileroller ffmpegthumbnailer playerctl
             gtk4 gtk4-layer-shell cairo gdk-pixbuf2 pango
             python python-gobject python-cairo
             wireplumber pipewire ffmpeg wlr-randr grim slurp swappy wl-clipboard
