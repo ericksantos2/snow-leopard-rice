@@ -753,26 +753,15 @@ box.lp-group-plate {
 }
 box.lp-modal-bg {
     background: rgba(8, 11, 18, 0.46);
-    opacity: 0.0;
-    transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-box.lp-modal-bg.lp-modal-visible {
-    opacity: 1.0;
 }
 box.lp-group-modal {
-    background: )CSS" << (cfg.darkMode ? "rgba(34, 34, 34, 0.90)" : "rgba(242, 246, 252, 0.86)") << R"CSS(;
+    background: )CSS" << (cfg.darkMode ? "rgba(34, 34, 34, 0.92)" : "rgba(242, 246, 252, 0.88)") << R"CSS(;
     border: 1px solid rgba(255, 255, 255, )CSS" << (cfg.darkMode ? "0.22" : "0.70") << R"CSS();
     border-radius: 24px;
     padding: 24px 28px;
     min-width: 560px;
     min-height: 360px;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.52);
-    transform: translate(0px, 0px) scale(1.0);
-    opacity: 1.0;
-    transition: transform 270ms cubic-bezier(0.16, 1, 0.3, 1), opacity 190ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-box.lp-group-modal.lp-modal-closing {
-    transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1), opacity 165ms cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
 }
 entry.lp-group-title {
     background: transparent;
@@ -843,11 +832,13 @@ struct LaunchpadState {
     std::vector<AppGroup>   groups;
     int             openGroupIdx = -1;
     bool            modalClosing = false;
-    guint           modalOpenTickId = 0;
-    guint           modalCloseTid   = 0;
-    int             modalOpenTicks  = 0;
-    double          modalOriginDx   = 0.0;
-    double          modalOriginDy   = 18.0;
+    guint           modalAnimTickId = 0;
+    double          modalAnimT      = 0.0;
+    double          modalAnimFrom   = 0.0;
+    double          modalAnimTo     = 1.0;
+    double          modalAnimDurUs  = 160000.0;
+    gint64          modalAnimStartUs = 0;
+    gint64          modalAnimLastUs  = 0;
     bool            isOpen       = false;
     bool            closing      = false;
     double          animT        = 0.0;
@@ -1483,36 +1474,13 @@ static GtkWidget* makeGroupTile(LaunchpadState* st, int groupIdx) {
     return btn;
 }
 
-static void setModalOriginCss(LaunchpadState* st, double dx, double dy) {
-    if (!st->modalAnimCss) {
-        st->modalAnimCss = gtk_css_provider_new();
-        gtk_style_context_add_provider_for_display(
-            gdk_display_get_default(),
-            GTK_STYLE_PROVIDER(st->modalAnimCss),
-            GTK_STYLE_PROVIDER_PRIORITY_USER + 1);
-    }
-    char dxBuf[G_ASCII_DTOSTR_BUF_SIZE];
-    char dyBuf[G_ASCII_DTOSTR_BUF_SIZE];
-    g_ascii_formatd(dxBuf, sizeof(dxBuf), "%.1f", dx);
-    g_ascii_formatd(dyBuf, sizeof(dyBuf), "%.1f", dy);
-    std::string css =
-        "box.lp-group-modal.lp-modal-from {\n"
-        "    transform: translate(" + std::string(dxBuf) + "px, " + std::string(dyBuf) + "px) scale(0.22);\n"
-        "    opacity: 0.0;\n"
-        "}\n";
-    gtk_css_provider_load_from_string(st->modalAnimCss, css.c_str());
-}
-
 static void destroyGroupModalImmediate(LaunchpadState* st) {
-    if (st->modalCloseTid) {
-        g_source_remove(st->modalCloseTid);
-        st->modalCloseTid = 0;
+    if (st->modalAnimTickId && st->modalBg) {
+        gtk_widget_remove_tick_callback(st->modalBg, st->modalAnimTickId);
     }
-    if (st->modalOpenTickId && st->modalCard) {
-        gtk_widget_remove_tick_callback(st->modalCard, st->modalOpenTickId);
-    }
-    st->modalOpenTickId = 0;
-    st->modalOpenTicks = 0;
+    st->modalAnimTickId = 0;
+    st->modalAnimT = 0.0;
+    st->modalAnimLastUs = 0;
     st->modalClosing = false;
     st->openGroupIdx = -1;
     if (st->backdrop) {
@@ -1523,6 +1491,51 @@ static void destroyGroupModalImmediate(LaunchpadState* st) {
         st->modalBg = nullptr;
         st->modalCard = nullptr;
     }
+}
+
+static gboolean onModalAnimTick(GtkWidget*, GdkFrameClock*, gpointer d) {
+    auto* st = static_cast<LaunchpadState*>(d);
+    if (!st->modalBg || !st->modalCard) {
+        st->modalAnimTickId = 0;
+        return G_SOURCE_REMOVE;
+    }
+    gint64 now = g_get_monotonic_time();
+    double u = std::clamp(double(now - st->modalAnimStartUs) / std::max(1.0, st->modalAnimDurUs), 0.0, 1.0);
+    if (u < 1.0 && st->cfg.animFpsLimit > 0 && st->modalAnimLastUs > 0) {
+        gint64 minStepUs = 1000000LL / std::max(15, st->cfg.animFpsLimit);
+        if ((now - st->modalAnimLastUs) < (minStepUs - 1200)) {
+            return G_SOURCE_CONTINUE;
+        }
+    }
+    st->modalAnimLastUs = now;
+    double ease = 1.0 - std::pow(1.0 - u, 3.0);
+    st->modalAnimT = st->modalAnimFrom + (st->modalAnimTo - st->modalAnimFrom) * ease;
+    gtk_widget_set_opacity(st->modalBg, std::clamp(st->modalAnimT, 0.0, 1.0));
+    int yOff = static_cast<int>(std::round((1.0 - st->modalAnimT) * 18.0));
+    gtk_widget_set_margin_top(st->modalCard, yOff);
+
+    if (u >= 1.0) {
+        st->modalAnimTickId = 0;
+        if (st->modalClosing) {
+            destroyGroupModalImmediate(st);
+        }
+        return G_SOURCE_REMOVE;
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static void startModalAnim(LaunchpadState* st, double toVal, double durMs) {
+    if (!st->modalBg || !st->modalCard) return;
+    if (st->modalAnimTickId) {
+        gtk_widget_remove_tick_callback(st->modalBg, st->modalAnimTickId);
+        st->modalAnimTickId = 0;
+    }
+    st->modalAnimFrom = st->modalAnimT;
+    st->modalAnimTo = toVal;
+    st->modalAnimDurUs = std::max(1.0, durMs * 1000.0);
+    st->modalAnimStartUs = g_get_monotonic_time();
+    st->modalAnimLastUs = 0;
+    st->modalAnimTickId = gtk_widget_add_tick_callback(st->modalBg, onModalAnimTick, st, nullptr);
 }
 
 static void closeGroupModal(LaunchpadState* st, bool animate) {
@@ -1541,49 +1554,16 @@ static void closeGroupModal(LaunchpadState* st, bool animate) {
     st->openGroupIdx = -1;
     gtk_widget_set_can_target(st->modalBg, FALSE);
 
-    if (st->modalOpenTickId && st->modalCard) {
-        gtk_widget_remove_tick_callback(st->modalCard, st->modalOpenTickId);
-        st->modalOpenTickId = 0;
-    }
-
     if (st->backdrop) {
         gtk_widget_remove_css_class(st->backdrop, "lp-backdrop-dimmed");
     }
-    gtk_widget_remove_css_class(st->modalBg, "lp-modal-visible");
-    if (st->modalCard) {
-        gtk_widget_add_css_class(st->modalCard, "lp-modal-closing");
-        gtk_widget_add_css_class(st->modalCard, "lp-modal-from");
-    }
-    if (st->modalCloseTid) g_source_remove(st->modalCloseTid);
-    st->modalCloseTid = g_timeout_add(220, +[](gpointer d) -> gboolean {
-        auto* s = static_cast<LaunchpadState*>(d);
-        s->modalCloseTid = 0;
-        destroyGroupModalImmediate(s);
-        return G_SOURCE_REMOVE;
-    }, st);
+    startModalAnim(st, 0.0, 130.0);
 }
 
-static void openGroupModal(LaunchpadState* st, int groupIdx, GtkWidget* originWidget, bool animate) {
+static void openGroupModal(LaunchpadState* st, int groupIdx, GtkWidget* /*originWidget*/, bool animate) {
     destroyGroupModalImmediate(st);
     if (groupIdx < 0 || groupIdx >= static_cast<int>(st->groups.size())) return;
     st->openGroupIdx = groupIdx;
-
-    double dx = animate ? 0.0 : st->modalOriginDx;
-    double dy = animate ? 18.0 : st->modalOriginDy;
-    if (originWidget && st->rootOverlay) {
-        graphene_rect_t bounds;
-        int ow = gtk_widget_get_width(st->rootOverlay);
-        int oh = gtk_widget_get_height(st->rootOverlay);
-        if (ow > 0 && oh > 0 && gtk_widget_compute_bounds(originWidget, st->rootOverlay, &bounds)) {
-            double cx = bounds.origin.x + bounds.size.width * 0.5;
-            double cy = bounds.origin.y + bounds.size.height * 0.5;
-            dx = std::clamp(cx - ow * 0.5, -ow * 0.48, ow * 0.48);
-            dy = std::clamp(cy - oh * 0.5, -oh * 0.48, oh * 0.48);
-        }
-    }
-    st->modalOriginDx = dx;
-    st->modalOriginDy = dy;
-    setModalOriginCss(st, dx, dy);
 
     GtkWidget* mbg = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_add_css_class(mbg, "lp-modal-bg");
@@ -1657,24 +1637,16 @@ static void openGroupModal(LaunchpadState* st, int groupIdx, GtkWidget* originWi
     st->modalCard = card;
 
     if (animate) {
-        gtk_widget_add_css_class(card, "lp-modal-from");
+        st->modalAnimT = 0.0;
+        gtk_widget_set_opacity(mbg, 0.0);
+        gtk_widget_set_margin_top(card, 18);
+        if (st->backdrop) gtk_widget_add_css_class(st->backdrop, "lp-backdrop-dimmed");
         gtk_overlay_add_overlay(GTK_OVERLAY(st->rootOverlay), mbg);
-        st->modalOpenTicks = 0;
-        st->modalOpenTickId = gtk_widget_add_tick_callback(card, +[](GtkWidget* w, GdkFrameClock*, gpointer d) -> gboolean {
-            auto* s = static_cast<LaunchpadState*>(d);
-            if (!s->modalBg || s->modalCard != w || s->modalClosing) {
-                s->modalOpenTickId = 0;
-                return G_SOURCE_REMOVE;
-            }
-            if (++s->modalOpenTicks < 2) return G_SOURCE_CONTINUE;
-            s->modalOpenTickId = 0;
-            if (s->backdrop) gtk_widget_add_css_class(s->backdrop, "lp-backdrop-dimmed");
-            gtk_widget_add_css_class(s->modalBg, "lp-modal-visible");
-            gtk_widget_remove_css_class(w, "lp-modal-from");
-            return G_SOURCE_REMOVE;
-        }, st, nullptr);
+        startModalAnim(st, 1.0, 160.0);
     } else {
-        gtk_widget_add_css_class(mbg, "lp-modal-visible");
+        st->modalAnimT = 1.0;
+        gtk_widget_set_opacity(mbg, 1.0);
+        gtk_widget_set_margin_top(card, 0);
         if (st->backdrop) gtk_widget_add_css_class(st->backdrop, "lp-backdrop-dimmed");
         gtk_overlay_add_overlay(GTK_OVERLAY(st->rootOverlay), mbg);
     }
