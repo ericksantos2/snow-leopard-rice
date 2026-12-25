@@ -393,13 +393,32 @@ Item {
                             color: "#ffffff"
                         }
 
+                        // Máscara circular real para recortar o avatar sem vazar nos cantos
+                        Rectangle {
+                            id: avatarMask
+                            anchors.fill: parent
+                            radius: 44
+                            visible: false
+                            layer.enabled: true
+                        }
+
                         Image {
                             id: avatarImg
                             anchors.fill: parent
                             source: root.currentUserIcon()
                             fillMode: Image.PreserveAspectCrop
                             smooth: true
-                            visible: status === Image.Ready
+                            visible: false
+                        }
+
+                        MultiEffect {
+                            anchors.fill: avatarImg
+                            source: avatarImg
+                            maskEnabled: true
+                            maskSource: avatarMask
+                            maskThresholdMin: 0.5
+                            maskSpreadAtMin: 0.3
+                            visible: avatarImg.status === Image.Ready
                         }
 
                         // Subtle Aqua top gloss inside avatar

@@ -1636,6 +1636,129 @@ fn main() {
         lang_card.append(&lang_row);
         app_pane.append(&lang_card);
 
+        // User Avatar Card (SDDM & hyprlock ~/.face)
+        let avatar_card = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        avatar_card.add_css_class("pref-card");
+
+        let face_path = home_dir().join(".face");
+        let face_icon_path = home_dir().join(".face.icon");
+
+        let avatar_preview = gtk4::Picture::new();
+        avatar_preview.set_size_request(56, 56);
+        avatar_preview.set_content_fit(gtk4::ContentFit::Cover);
+        avatar_preview.set_valign(gtk4::Align::Center);
+        avatar_preview.add_css_class("wp-pic");
+        if face_path.is_file() {
+            avatar_preview.set_filename(Some(&face_path));
+        }
+
+        let av_col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        av_col.set_hexpand(true);
+        av_col.set_valign(gtk4::Align::Center);
+        let av_lbl = gtk4::Label::new(Some("Foto do Usuário (SDDM & Bloqueio)"));
+        av_lbl.add_css_class("card-label");
+        av_lbl.set_halign(gtk4::Align::Start);
+        let av_desc = gtk4::Label::new(Some(
+            "Salva em ~/.face (512×512) para a tela de login SDDM e bloqueio de tela.",
+        ));
+        av_desc.add_css_class("card-desc");
+        av_desc.set_halign(gtk4::Align::Start);
+        av_desc.set_wrap(true);
+        av_col.append(&av_lbl);
+        av_col.append(&av_desc);
+
+        let av_btns = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        av_btns.set_valign(gtk4::Align::Center);
+        let btn_pick_av = gtk4::Button::with_label("Escolher Foto...");
+        btn_pick_av.add_css_class("aqua-btn");
+        let btn_clear_av = gtk4::Button::with_label("Remover");
+        btn_clear_av.add_css_class("sec-btn");
+        btn_clear_av.set_sensitive(face_path.is_file());
+        av_btns.append(&btn_pick_av);
+        av_btns.append(&btn_clear_av);
+
+        avatar_card.append(&avatar_preview);
+        avatar_card.append(&av_col);
+        avatar_card.append(&av_btns);
+        app_pane.append(&avatar_card);
+
+        {
+            let win_c = window.clone();
+            let prev_c = avatar_preview.clone();
+            let clr_c = btn_clear_av.clone();
+            let desc_c = av_desc.clone();
+            let fp = face_path.clone();
+            let fip = face_icon_path.clone();
+            btn_pick_av.connect_clicked(move |_| {
+                let dlg = gtk4::FileDialog::builder()
+                    .title("Escolher Foto do Usuário")
+                    .build();
+                let filter = gtk4::FileFilter::new();
+                filter.set_name(Some("Imagens"));
+                filter.add_mime_type("image/*");
+                let filters = gio::ListStore::new::<gtk4::FileFilter>();
+                filters.append(&filter);
+                dlg.set_filters(Some(&filters));
+
+                let prev2 = prev_c.clone();
+                let clr2 = clr_c.clone();
+                let desc2 = desc_c.clone();
+                let fp2 = fp.clone();
+                let fip2 = fip.clone();
+                dlg.open(Some(&win_c), gio::Cancellable::NONE, move |res| {
+                    if let Ok(file) = res {
+                        if let Some(src) = file.path() {
+                            let ok = Command::new("ffmpeg")
+                                .args([
+                                    "-y",
+                                    "-loglevel",
+                                    "error",
+                                    "-i",
+                                    &src.to_string_lossy(),
+                                    "-vf",
+                                    "scale=512:512:force_original_aspect_ratio=increase:flags=lanczos,crop=512:512",
+                                    "-frames:v",
+                                    "1",
+                                    &fp2.to_string_lossy(),
+                                ])
+                                .status()
+                                .map(|s| s.success())
+                                .unwrap_or(false);
+                            let saved = if ok && fp2.is_file() {
+                                true
+                            } else {
+                                fs::copy(&src, &fp2).is_ok()
+                            };
+                            if saved {
+                                let _ = fs::copy(&fp2, &fip2);
+                                prev2.set_filename(Some(&fp2));
+                                clr2.set_sensitive(true);
+                                desc2.set_text("✓ Foto atualizada em ~/.face e ~/.face.icon!");
+                                run_apply_theme(&["--wallpaper-only"]);
+                            } else {
+                                desc2.set_text("⚠ Não foi possível salvar a foto em ~/.face.");
+                            }
+                        }
+                    }
+                });
+            });
+        }
+        {
+            let prev_c = avatar_preview.clone();
+            let clr_c = btn_clear_av.clone();
+            let desc_c = av_desc.clone();
+            let fp = face_path.clone();
+            let fip = face_icon_path.clone();
+            btn_clear_av.connect_clicked(move |_| {
+                let _ = fs::remove_file(&fp);
+                let _ = fs::remove_file(&fip);
+                prev_c.set_filename(Option::<&Path>::None);
+                clr_c.set_sensitive(false);
+                desc_c.set_text("Foto removida. O avatar voltará para a inicial do usuário.");
+                run_apply_theme(&["--wallpaper-only"]);
+            });
+        }
+
         stack.add_named(&wrap_scroll(&app_pane), Some("appearance"));
 
         // ============================================================
