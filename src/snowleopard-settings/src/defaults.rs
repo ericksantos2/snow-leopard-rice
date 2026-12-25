@@ -74,6 +74,7 @@ fn scan_desktop_apps() -> Vec<AppEntry> {
             let mut no_display = false;
             let mut hidden = false;
             let mut name = String::new();
+            let mut name_pt_br = String::new();
             let mut name_pt = String::new();
             let mut exec_raw = String::new();
             let mut mimes = HashSet::new();
@@ -102,8 +103,8 @@ fn scan_desktop_apps() -> Vec<AppEntry> {
                     hidden = v.trim().eq_ignore_ascii_case("true");
                 } else if name.is_empty() && t.starts_with("Name=") {
                     name = t[5..].trim().to_string();
-                } else if name_pt.is_empty() && t.starts_with("Name[pt_BR]=") {
-                    name_pt = t[12..].trim().to_string();
+                } else if name_pt_br.is_empty() && t.starts_with("Name[pt_BR]=") {
+                    name_pt_br = t[12..].trim().to_string();
                 } else if name_pt.is_empty() && t.starts_with("Name[pt]=") {
                     name_pt = t[9..].trim().to_string();
                 } else if exec_raw.is_empty() && t.starts_with("Exec=") {
@@ -133,12 +134,16 @@ fn scan_desktop_apps() -> Vec<AppEntry> {
             if no_display && mimes.is_empty() && !is_term {
                 continue;
             }
-            let final_name = if !name_pt.is_empty() {
-                name_pt
-            } else if !name.is_empty() {
-                name
-            } else {
-                continue;
+            let id_low = desktop_id.to_ascii_lowercase();
+            let final_name = match id_low.as_str() {
+                "nemo.desktop" => "Nemo".to_string(),
+                "thunar.desktop" => "Thunar".to_string(),
+                "org.gnome.nautilus.desktop" => "Nautilus (Arquivos)".to_string(),
+                "org.kde.dolphin.desktop" => "Dolphin".to_string(),
+                _ if !name_pt_br.is_empty() => name_pt_br,
+                _ if !name.is_empty() => name,
+                _ if !name_pt.is_empty() => name_pt,
+                _ => continue,
             };
             let exec_bin = strip_field_codes(&exec_raw);
             if exec_bin.is_empty() {

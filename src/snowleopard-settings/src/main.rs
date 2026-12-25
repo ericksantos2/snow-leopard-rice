@@ -303,12 +303,28 @@ headerbar {
     color: #1a202c;
     margin: 2px 6px 8px 4px;
 }
+button.nav-cat-btn {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 6px;
+    padding: 5px 6px;
+    margin: 6px 0 2px 0;
+    color: #556072;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+}
+button.nav-cat-btn:hover {
+    background: rgba(30, 42, 62, 0.08);
+    color: #1f2735;
+}
 button.nav-btn {
     background: transparent;
     border: 1px solid transparent;
     border-radius: 8px;
-    padding: 8px 10px;
-    margin: 2px 0;
+    padding: 7px 10px 7px 16px;
+    margin: 1px 0;
     color: #242b38;
     font-weight: 500;
 }
@@ -476,12 +492,28 @@ headerbar {
     color: #f4f4f4;
     margin: 2px 6px 8px 4px;
 }
+button.nav-cat-btn {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    border-radius: 6px;
+    padding: 5px 6px;
+    margin: 6px 0 2px 0;
+    color: #9e9e9e;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+}
+button.nav-cat-btn:hover {
+    background: rgba(255, 255, 255, 0.07);
+    color: #f0f0f0;
+}
 button.nav-btn {
     background: transparent;
     border: 1px solid transparent;
     border-radius: 8px;
-    padding: 8px 10px;
-    margin: 2px 0;
+    padding: 7px 10px 7px 16px;
+    margin: 1px 0;
     color: #dcdcdc;
     font-weight: 500;
 }
@@ -982,25 +1014,55 @@ fn main() {
         stack.set_vexpand(true);
         root.append(&stack);
 
-        let nav_specs = [
-            ("appearance", tr_s(&loc, "nav.appearance", "Aparência"), "preferences-desktop-theme"),
-            ("dock", tr_s(&loc, "nav.dock", "Dock & Ícones"), "user-desktop"),
-            ("desktop", tr_s(&loc, "nav.desktop", "Área de Trabalho"), "folder"),
-            ("displays", tr_s(&loc, "nav.displays", "Telas"), "preferences-desktop-display"),
-            ("sound", tr_s(&loc, "nav.sound", "Som"), "audio-volume-high"),
-            ("wallpaper", tr_s(&loc, "nav.wallpaper", "Plano de Fundo"), "preferences-desktop-wallpaper"),
-            ("keybinds", tr_s(&loc, "nav.keybinds", "Atalhos do Sistema"), "preferences-desktop-keyboard"),
-            ("defaults", tr_s(&loc, "nav.defaults", "Aplicativos Padrão"), "applications-system"),
-            ("advanced", tr_s(&loc, "nav.advanced", "Avançado"), "preferences-system"),
-            ("about", tr_s(&loc, "nav.about", "Sobre"), "help-about"),
+        let sidebar_scroll = gtk4::ScrolledWindow::new();
+        sidebar_scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+        sidebar_scroll.set_vexpand(true);
+        let nav_list = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        sidebar_scroll.set_child(Some(&nav_list));
+        sidebar.append(&sidebar_scroll);
+
+        // Notion-style collapsible categories
+        let nav_groups: Vec<(String, bool, Vec<(&str, String, &str)>)> = vec![
+            (
+                tr_s(&loc, "nav.cat.personalization", "Personalização"),
+                true,
+                vec![
+                    ("appearance", tr_s(&loc, "nav.appearance", "Aparência"), "preferences-desktop-theme"),
+                    ("dock", tr_s(&loc, "nav.dock", "Dock & Ícones"), "user-desktop"),
+                    ("desktop", tr_s(&loc, "nav.desktop", "Área de Trabalho"), "folder"),
+                    ("wallpaper", tr_s(&loc, "nav.wallpaper", "Plano de Fundo"), "preferences-desktop-wallpaper"),
+                ],
+            ),
+            (
+                tr_s(&loc, "nav.cat.hardware", "Hardware"),
+                false,
+                vec![
+                    ("displays", tr_s(&loc, "nav.displays", "Telas"), "preferences-desktop-display"),
+                    ("sound", tr_s(&loc, "nav.sound", "Som"), "audio-volume-high"),
+                ],
+            ),
+            (
+                tr_s(&loc, "nav.cat.system", "Sistema"),
+                false,
+                vec![
+                    ("keybinds", tr_s(&loc, "nav.keybinds", "Atalhos do Sistema"), "preferences-desktop-keyboard"),
+                    ("defaults", tr_s(&loc, "nav.defaults", "Aplicativos Padrão"), "applications-system"),
+                    ("advanced", tr_s(&loc, "nav.advanced", "Avançado"), "preferences-system"),
+                    ("about", tr_s(&loc, "nav.about", "Sobre"), "help-about"),
+                ],
+            ),
         ];
+
         let nav_buttons: Rc<RefCell<Vec<(String, gtk4::Button)>>> = Rc::new(RefCell::new(Vec::new()));
+        let tab_revealers: Rc<RefCell<Vec<(String, gtk4::Revealer, gtk4::Label)>>> =
+            Rc::new(RefCell::new(Vec::new()));
         let sound_refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let displays_refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
 
         let switch_tab: Rc<dyn Fn(&str)> = {
             let stack_c = stack.clone();
             let nav_c = nav_buttons.clone();
+            let rev_c = tab_revealers.clone();
             let sref_c = sound_refresh_slot.clone();
             let dref_c = displays_refresh_slot.clone();
             Rc::new(move |tab_id: &str| {
@@ -1010,6 +1072,12 @@ fn main() {
                         b.add_css_class("active");
                     } else {
                         b.remove_css_class("active");
+                    }
+                }
+                for (tid, rev, arrow) in rev_c.borrow().iter() {
+                    if tid == tab_id && !rev.reveals_child() {
+                        rev.set_reveal_child(true);
+                        arrow.set_text("▾");
                     }
                 }
                 if tab_id == "sound" {
@@ -1025,28 +1093,62 @@ fn main() {
         };
         *switch_act.borrow_mut() = Some(switch_tab.clone());
 
-        for (i, (id, label, icon_name)) in nav_specs.iter().enumerate() {
-            let btn = gtk4::Button::new();
-            btn.add_css_class("nav-btn");
-            if i == 0 {
-                btn.add_css_class("active");
-            }
-            let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 9);
-            let ico = gtk4::Image::from_icon_name(icon_name);
-            ico.set_pixel_size(18);
-            let lbl = gtk4::Label::new(Some(label));
-            lbl.set_halign(gtk4::Align::Start);
-            row.append(&ico);
-            row.append(&lbl);
-            btn.set_child(Some(&row));
+        for (cat_idx, (cat_name, start_open, items)) in nav_groups.iter().enumerate() {
+            let hdr_btn = gtk4::Button::new();
+            hdr_btn.add_css_class("nav-cat-btn");
+            let hdr_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+            let arrow = gtk4::Label::new(Some(if *start_open { "▾" } else { "▸" }));
+            arrow.set_width_chars(1);
+            let cat_lbl = gtk4::Label::new(Some(cat_name));
+            cat_lbl.set_halign(gtk4::Align::Start);
+            cat_lbl.set_hexpand(true);
+            hdr_row.append(&arrow);
+            hdr_row.append(&cat_lbl);
+            hdr_btn.set_child(Some(&hdr_row));
+            nav_list.append(&hdr_btn);
 
-            let id_s = id.to_string();
-            let sw_c = switch_tab.clone();
-            btn.connect_clicked(move |_| {
-                sw_c(&id_s);
+            let rev = gtk4::Revealer::new();
+            rev.set_transition_type(gtk4::RevealerTransitionType::SlideDown);
+            rev.set_transition_duration(150);
+            rev.set_reveal_child(*start_open);
+
+            let child_box = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+            for (item_idx, (id, label, icon_name)) in items.iter().enumerate() {
+                let btn = gtk4::Button::new();
+                btn.add_css_class("nav-btn");
+                if cat_idx == 0 && item_idx == 0 {
+                    btn.add_css_class("active");
+                }
+                let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 9);
+                let ico = gtk4::Image::from_icon_name(icon_name);
+                ico.set_pixel_size(18);
+                let lbl = gtk4::Label::new(Some(label));
+                lbl.set_halign(gtk4::Align::Start);
+                row.append(&ico);
+                row.append(&lbl);
+                btn.set_child(Some(&row));
+
+                let id_s = id.to_string();
+                let sw_c = switch_tab.clone();
+                btn.connect_clicked(move |_| {
+                    sw_c(&id_s);
+                });
+                child_box.append(&btn);
+                nav_buttons.borrow_mut().push((id.to_string(), btn));
+                tab_revealers
+                    .borrow_mut()
+                    .push((id.to_string(), rev.clone(), arrow.clone()));
+            }
+            rev.set_child(Some(&child_box));
+            nav_list.append(&rev);
+
+            let rev_t = rev.clone();
+            let arr_t = arrow.clone();
+            hdr_btn.connect_clicked(move |_| {
+                let next = !rev_t.reveals_child();
+                rev_t.set_reveal_child(next);
+                arr_t.set_text(if next { "▾" } else { "▸" });
             });
-            sidebar.append(&btn);
-            nav_buttons.borrow_mut().push((id.to_string(), btn));
         }
 
         // ============================================================
