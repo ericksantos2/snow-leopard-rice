@@ -183,7 +183,7 @@ static gboolean onFadeTick(GtkWidget*, GdkFrameClock*, gpointer d) {
         if (mw) mw->fadeTick = 0;
         return G_SOURCE_REMOVE;
     }
-    constexpr double DUR_US = 700000.0; // 700ms suave crossfade
+    constexpr double DUR_US = 1000000.0; // 1s suave crossfade
     gint64 now = g_get_monotonic_time();
     double u = std::clamp(double(now - mw->fadeStart) / DUR_US, 0.0, 1.0);
     if (u < 1.0 && g_animFpsLimit > 0 && mw->fadeLast > 0) {
