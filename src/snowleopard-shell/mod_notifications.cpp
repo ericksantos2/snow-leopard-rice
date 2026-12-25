@@ -264,6 +264,7 @@ window.banner-window box.banner-card {
 struct NotifItem {
     uint32_t    id = 0;
     std::string appName;
+    std::string desktopEntry;
     std::string icon;
     std::string summary;
     std::string body;
@@ -328,6 +329,8 @@ struct NcState {
     GtkLabel*   bannerAppLbl   = nullptr;
     GtkLabel*   bannerTimeLbl  = nullptr;
     GtkLabel*   bannerSumLbl   = nullptr;
+    std::string banAppName;
+    std::string banDesktopEntry;
     GtkLabel*   bannerBodyLbl  = nullptr;
     guint       banAnimId      = 0;
     guint       banHideTid     = 0;
@@ -389,8 +392,8 @@ static void saveCache(NcState* st) {
     for (size_t i = start; i < st->notifications.size(); ++i) {
         const auto& n = st->notifications[i];
         arr.push_back({
-            {"id", n.id}, {"app_name", n.appName}, {"icon", n.icon},
-            {"summary", n.summary}, {"body", n.body}, {"time_str", n.timeStr}
+            {"id", n.id}, {"app_name", n.appName}, {"desktop_entry", n.desktopEntry},
+            {"icon", n.icon}, {"summary", n.summary}, {"body", n.body}, {"time_str", n.timeStr}
         });
     }
     std::error_code ec;
@@ -412,6 +415,7 @@ static void loadCache(NcState* st) {
                     NotifItem it;
                     it.id      = j.value("id", 0u);
                     it.appName = j.value("app_name", "Sistema");
+                    it.desktopEntry = j.value("desktop_entry", "");
                     it.icon    = j.value("icon", "preferences-system-notifications");
                     it.summary = j.value("summary", "");
                     it.body    = j.value("body", "");
@@ -613,6 +617,67 @@ static void removeNotification(NcState* st, uint32_t nid) {
     rebuildNotificationsList(st);
 }
 
+static std::string toLowerAscii(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+static bool focusNotificationApp(const std::string& appName, const std::string& desktopEntry) {
+    std::vector<std::string> needles;
+    auto pushNeedle = [&](const std::string& raw) {
+        std::string n = toLowerAscii(raw);
+        while (!n.empty() && std::isspace(static_cast<unsigned char>(n.front()))) n.erase(n.begin());
+        while (!n.empty() && std::isspace(static_cast<unsigned char>(n.back()))) n.pop_back();
+        if (n.empty() || n == "sistema" || n == "system" || n == "notify-send") return;
+        if (std::find(needles.begin(), needles.end(), n) == needles.end()) needles.push_back(n);
+    };
+    pushNeedle(desktopEntry);
+    pushNeedle(appName);
+    if (needles.empty()) return false;
+
+    json views = wfIpcCall("window-rules/list-views");
+    if (!views.is_array()) return false;
+
+    int bestId = -1;
+    int bestScore = 0;
+    bool bestMinimized = false;
+
+    for (const auto& v : views) {
+        if (!v.is_object()) continue;
+        if (!v.value("mapped", false) || v.value("type", "") != "toplevel") continue;
+        int vid = v.value("id", -1);
+        if (vid < 0) continue;
+
+        std::string appId = toLowerAscii(v.value("app-id", ""));
+        std::string title = toLowerAscii(v.value("title", ""));
+        bool minimized = v.value("minimized", false);
+
+        int score = 0;
+        for (const auto& nd : needles) {
+            if (!appId.empty() && appId == nd) score = std::max(score, 100);
+            else if (!appId.empty() && (appId.find(nd) != std::string::npos || nd.find(appId) != std::string::npos))
+                score = std::max(score, 70);
+            else if (!title.empty() && title.find(nd) != std::string::npos)
+                score = std::max(score, 40);
+        }
+        if (score > bestScore) {
+            bestScore = score;
+            bestId = vid;
+            bestMinimized = minimized;
+        }
+    }
+
+    if (bestId < 0) return false;
+    if (bestMinimized) {
+        wfIpcCall("wm-actions/set-minimized", {{"view_id", bestId}, {"state", false}});
+    }
+    wfIpcCall("window-rules/focus-view", {{"id", bestId}});
+    return true;
+}
+
+static void ncAnimateClose(NcState* st);
+static void bannerAnimateHide(NcState* st);
+
 static void rebuildNotificationsList(NcState* st) {
     if (!st || !st->notifListBox) return;
     while (GtkWidget* ch = gtk_widget_get_first_child(st->notifListBox)) {
@@ -698,6 +763,25 @@ static void rebuildNotificationsList(NcState* st) {
             gtk_box_append(GTK_BOX(bodyBox), bLbl);
         }
         gtk_box_append(GTK_BOX(card), bodyBox);
+
+        struct FocusCtx { NcState* st; std::string appName; std::string desktopEntry; };
+        auto* fc = new FocusCtx{st, item.appName, item.desktopEntry};
+        GtkGesture* clickGest = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(clickGest), GDK_BUTTON_PRIMARY);
+        g_signal_connect_data(
+            clickGest, "pressed",
+            G_CALLBACK(+[](GtkGestureClick*, gint, gdouble, gdouble, gpointer d) {
+                auto* c = static_cast<FocusCtx*>(d);
+                if (focusNotificationApp(c->appName, c->desktopEntry)) {
+                    ncAnimateClose(c->st);
+                }
+            }),
+            fc,
+            +[](gpointer d, GClosure*) { delete static_cast<FocusCtx*>(d); },
+            static_cast<GConnectFlags>(0));
+        gtk_widget_add_controller(bodyBox, GTK_EVENT_CONTROLLER(clickGest));
+        gtk_widget_set_cursor_from_name(bodyBox, "pointer");
+
         gtk_box_append(GTK_BOX(st->notifListBox), card);
     }
 }
@@ -753,6 +837,8 @@ static void showBanner(NcState* st, const NotifItem& item) {
     }
     std::string appUp = item.appName.empty() ? "SISTEMA" : item.appName;
     for (char& c : appUp) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    st->banAppName = item.appName;
+    st->banDesktopEntry = item.desktopEntry;
     gtk_label_set_text(st->bannerAppLbl, appUp.c_str());
     gtk_label_set_text(st->bannerTimeLbl, tr(st, "nc.now", "agora").c_str());
     gtk_label_set_text(st->bannerSumLbl, item.summary.c_str());
@@ -940,13 +1026,22 @@ static void onDbusMethodCall(
         g_variant_get(params, "(&su&s&s&s@as@a{sv}i)",
                       &appName, &replacesId, &appIcon, &summary, &body, &actions, &hints, &timeout);
         if (actions) g_variant_unref(actions);
-        if (hints) g_variant_unref(hints);
+        std::string desktopEntryHint;
+        if (hints) {
+            gchar* deStr = nullptr;
+            if (g_variant_lookup(hints, "desktop-entry", "s", &deStr) && deStr) {
+                desktopEntryHint = deStr;
+                g_free(deStr);
+            }
+            g_variant_unref(hints);
+        }
 
         uint32_t nid = (replacesId > 0) ? replacesId : st->nextId++;
         NotifItem item;
-        item.id      = nid;
-        item.appName = (appName && *appName) ? appName : "Sistema";
-        item.icon    = (appIcon && *appIcon) ? appIcon : "preferences-system-notifications";
+        item.id           = nid;
+        item.appName      = (appName && *appName) ? appName : "Sistema";
+        item.desktopEntry = desktopEntryHint;
+        item.icon         = (appIcon && *appIcon) ? appIcon : "preferences-system-notifications";
         item.summary = (summary && *summary) ? summary : "Notificação";
         item.body    = body ? body : "";
         item.timeStr = nowTimeHHMM();
@@ -1378,6 +1473,36 @@ static void buildUi(NcState* st) {
     gtk_label_set_wrap(st->bannerBodyLbl, TRUE);
     gtk_label_set_max_width_chars(st->bannerBodyLbl, 38);
     gtk_box_append(GTK_BOX(tCol), bBody);
+
+    GtkGesture* banClick = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(banClick), GDK_BUTTON_PRIMARY);
+    g_signal_connect(banClick, "pressed", G_CALLBACK(+[](GtkGestureClick*, gint, gdouble, gdouble, gpointer d) {
+        auto* s = static_cast<NcState*>(d);
+        focusNotificationApp(s->banAppName, s->banDesktopEntry);
+        bannerAnimateHide(s);
+    }), st);
+    gtk_widget_add_controller(bIco, GTK_EVENT_CONTROLLER(banClick));
+    gtk_widget_set_cursor_from_name(bIco, "pointer");
+
+    GtkGesture* banClickCol = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(banClickCol), GDK_BUTTON_PRIMARY);
+    g_signal_connect(banClickCol, "pressed", G_CALLBACK(+[](GtkGestureClick*, gint, gdouble, gdouble, gpointer d) {
+        auto* s = static_cast<NcState*>(d);
+        focusNotificationApp(s->banAppName, s->banDesktopEntry);
+        bannerAnimateHide(s);
+    }), st);
+    gtk_widget_add_controller(bSum, GTK_EVENT_CONTROLLER(banClickCol));
+    gtk_widget_set_cursor_from_name(bSum, "pointer");
+
+    GtkGesture* banClickBody = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(banClickBody), GDK_BUTTON_PRIMARY);
+    g_signal_connect(banClickBody, "pressed", G_CALLBACK(+[](GtkGestureClick*, gint, gdouble, gdouble, gpointer d) {
+        auto* s = static_cast<NcState*>(d);
+        focusNotificationApp(s->banAppName, s->banDesktopEntry);
+        bannerAnimateHide(s);
+    }), st);
+    gtk_widget_add_controller(bBody, GTK_EVENT_CONTROLLER(banClickBody));
+    gtk_widget_set_cursor_from_name(bBody, "pointer");
 
     gtk_widget_set_visible(bWin, FALSE);
 }
