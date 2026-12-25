@@ -536,11 +536,11 @@ static DeskItem* findItemAt(DesktopState* st, double x, double y) {
 static void openItem(DeskItem* it) {
     if (!it) return;
     if (it->kind == DeskKind::Trash) {
-        spawnArgv({"thunar", "trash:///"});
+        spawnArgv({"nemo", "trash:///"});
         return;
     }
     if (it->kind == DeskKind::Mount || it->isDir) {
-        spawnArgv({"thunar", it->path.string()});
+        spawnArgv({"nemo", it->path.string()});
         return;
     }
     spawnArgv({"xdg-open", it->path.string()});
@@ -911,7 +911,7 @@ static void openDesktopMenu(DesktopState* st, double x, double y) {
     addCtxSep(box);
 
     addCtxAction(box, pop, tr(st, "desktop.open_files", "Abrir nos Arquivos"), [st]() {
-        spawnArgv({"thunar", st->desktopDir.string()});
+        spawnArgv({"nemo", st->desktopDir.string()});
     });
     addCtxAction(box, pop, tr(st, "desktop.open_terminal", "Abrir Terminal Aqui"), [st]() {
         spawnArgv({"kitty", "--directory", st->desktopDir.string()});

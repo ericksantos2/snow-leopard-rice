@@ -265,6 +265,47 @@ window.thunar scrollbar slider {{
 window.thunar scrollbar slider:hover {{
     background-color: {scroll_hover};
 }}
+
+/* Nemo (Snow Leopard light/dark sync) */
+window.nemo-window,
+window.nemo-window .view,
+window.nemo-window iconview,
+window.nemo-window treeview.view {{
+    background-color: {bg_main};
+    color: {fg_main};
+}}
+window.nemo-window .nemo-places-sidebar,
+window.nemo-window .sidebar,
+window.nemo-window .sidebar treeview.view {{
+    background-color: {bg_side};
+    color: {fg_main};
+}}
+window.nemo-window menubar,
+window.nemo-window toolbar,
+window.nemo-window .primary-toolbar {{
+    background-color: {bg_bar};
+    color: {fg_main};
+    border-bottom: 1px solid {border_col};
+    box-shadow: none;
+}}
+window.nemo-window statusbar {{
+    background-color: {bg_bar};
+    color: {fg_muted};
+    border-top: 1px solid {border_col};
+}}
+window.nemo-window .nemo-window-pane paned > separator {{
+    background-color: {border_col};
+}}
+window.nemo-window scrollbar slider {{
+    background-color: {scroll_col};
+    border-radius: 999px;
+    min-width: 6px;
+    min-height: 6px;
+    margin: 2px;
+}}
+window.nemo-window scrollbar slider:hover {{
+    background-color: {scroll_hover};
+}}
 """
 
     marker_start = "/* SNOWLEOPARD_THUNAR_START */"

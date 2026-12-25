@@ -3499,7 +3499,7 @@ public:
                     if (c == '\'') esc += "'\\''";
                     else esc += c;
                 }
-                runDetached("thunar '" + esc + "'");
+                runDetached("nemo '" + esc + "'");
             };
             auto openDlFan = [this]() {
                 double winLeft = (static_cast<double>(screenWidth()) - static_cast<double>(fixedWinW)) * 0.5;
@@ -3531,9 +3531,9 @@ public:
             DockItem tr;
             tr.name = t("dock.trash", "Lixeira");
             tr.surf = getCachedIconSurf(trashFull ? "user-trash-full" : "user-trash", "user-trash", true);
-            tr.onClick = []() { runDetached("thunar trash:///"); };
+            tr.onClick = []() { runDetached("nemo trash:///"); };
             tr.ctxActions = {
-                {t("dock.open_trash", "Abrir Lixeira"), []() { runDetached("thunar trash:///"); }, false},
+                {t("dock.open_trash", "Abrir Lixeira"), []() { runDetached("nemo trash:///"); }, false},
                 {t("dock.empty_trash", "Esvaziar Lixeira"), [this]() {
                     runDetached("gio trash --empty");
                     g_timeout_add(600, +[](gpointer data) -> gboolean {

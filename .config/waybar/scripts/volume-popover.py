@@ -339,6 +339,7 @@ FRIENDLY_NAMES = {
     "mpv": "MPV",
     "kitty": "Kitty",
     "thunar": "Thunar",
+    "nemo": "Nemo",
 }
 
 IGNORED_MIXER_APPS = {

@@ -296,7 +296,7 @@ EOF
         log "Verificando dependências de runtime da interface..."
 
         local runtime_pkgs=(
-            wayfire waybar hyprlock kitty thunar
+            wayfire waybar hyprlock kitty nemo nemo-fileroller ffmpegthumbnailer
             gtk4 gtk4-layer-shell cairo gdk-pixbuf2 pango
             python python-gobject python-cairo
             wireplumber pipewire ffmpeg wlr-randr grim slurp swappy wl-clipboard
@@ -331,11 +331,12 @@ EOF
                 exit 1
             fi
             ok "Todas as dependências de runtime estão instaladas."
+            echo "  Dica opcional (AUR): nemo-preview (preview com Espaço) e folder-color-nemo (pastas coloridas)."
         else
             # Fallback para distros não-Arch: verifica comandos essenciais e bindings GTK4
             local missing_items=()
             local cmd
-            for cmd in wayfire waybar hyprlock kitty thunar ffmpeg wlr-randr grim slurp swappy wl-copy wpctl python3 tar xz; do
+            for cmd in wayfire waybar hyprlock kitty nemo ffmpeg wlr-randr grim slurp swappy wl-copy wpctl python3 tar xz; do
                 command -v "$cmd" >/dev/null 2>&1 || missing_items+=("$cmd")
             done
             if command -v python3 >/dev/null 2>&1; then
@@ -1184,6 +1185,17 @@ EOF
         chmod +x "${HOME}/.local/bin/"* 2>/dev/null || true
         chmod +x "${HOME}/.config/hypr/scripts/"*.py 2>/dev/null || true
         chmod +x "${HOME}/.config/waybar/scripts/"*.py 2>/dev/null || true
+        if command -v xdg-mime >/dev/null 2>&1 && [[ -f /usr/share/applications/nemo.desktop ]]; then
+            xdg-mime default nemo.desktop inode/directory 2>/dev/null || true
+        fi
+        if command -v gsettings >/dev/null 2>&1; then
+            gsettings set org.nemo.preferences show-hidden-files false 2>/dev/null || true
+            gsettings set org.nemo.preferences show-image-thumbnails 'local-only' 2>/dev/null || true
+            gsettings set org.nemo.preferences thumbnail-limit 104857600 2>/dev/null || true
+            gsettings set org.nemo.preferences enable-delete true 2>/dev/null || true
+            gsettings set org.nemo.preferences show-full-path-titles false 2>/dev/null || true
+            gsettings set org.cinnamon.desktop.default-applications.terminal exec 'kitty' 2>/dev/null || true
+        fi
         if [[ -f "${HOME}/.config/snowleopard/XCompose" ]]; then
             install -m 644 "${HOME}/.config/snowleopard/XCompose" "${HOME}/.XCompose"
         fi

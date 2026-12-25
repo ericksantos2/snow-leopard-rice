@@ -579,7 +579,7 @@ static void populateMenu(BarMenuState* st, const std::string& kind, int64_t vid,
     }
 
     if (kind == "file") {
-        if (aidL == "thunar") {
+        if (aidL == "nemo" || aidL == "thunar") {
             addItem(st, st->menuBox, "", "Nova Aba", "Ctrl+T", [vid]() { sendShortcut(vid, {"ctrl"}, "t"); }, hasWin);
             addItem(st, st->menuBox, "", "Nova Janela", "Ctrl+N", [vid]() { sendShortcut(vid, {"ctrl"}, "n"); }, hasWin);
             addItem(st, st->menuBox, "", "Criar Pasta...", "Ctrl+Shift+N", [vid]() { sendShortcut(vid, {"ctrl", "shift"}, "n"); }, hasWin);
@@ -617,7 +617,7 @@ static void populateMenu(BarMenuState* st, const std::string& kind, int64_t vid,
             addItem(st, st->menuBox, "", "Fechar Aba", "Ctrl+Shift+W", [vid]() { sendShortcut(vid, {"ctrl", "shift"}, "w"); }, hasWin);
             addItem(st, st->menuBox, "", "Fechar Janela", "Super+Q", [vid]() { wfIpcCall("window-rules/close-view", {{"id", vid}}); }, hasWin);
         } else {
-            addItem(st, st->menuBox, "", "Abrir Arquivos", "Super+E", []() { spawnArgv({"thunar"}); });
+            addItem(st, st->menuBox, "", "Abrir Arquivos", "Super+E", []() { spawnArgv({"nemo"}); });
             addItem(st, st->menuBox, "", "Novo Terminal", "Super+T", []() { spawnArgv({"kitty"}); });
             addItem(st, st->menuBox, "", "Capturar Tela...", "Print", []() { spawnArgv({homeDir() + "/.local/bin/snowleopard-screenshot"}); });
             if (hasWin) {
@@ -654,7 +654,7 @@ static void populateMenu(BarMenuState* st, const std::string& kind, int64_t vid,
     }
 
     if (kind == "view") {
-        if (aidL == "thunar") {
+        if (aidL == "nemo" || aidL == "thunar") {
             addItem(st, st->menuBox, "", "Visualizar como Ícones", "Ctrl+1", [vid]() { sendShortcut(vid, {"ctrl"}, "1"); }, hasWin);
             addItem(st, st->menuBox, "", "Lista Detalhada", "Ctrl+2", [vid]() { sendShortcut(vid, {"ctrl"}, "2"); }, hasWin);
             addItem(st, st->menuBox, "", "Lista Compacta", "Ctrl+3", [vid]() { sendShortcut(vid, {"ctrl"}, "3"); }, hasWin);

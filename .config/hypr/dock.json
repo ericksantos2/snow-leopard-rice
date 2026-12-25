@@ -1,8 +1,8 @@
 {
     "pinned": [
         {
-            "class": "thunar|Thunar|org.gnome.Nautilus|dolphin|nemo",
-            "exec": "thunar",
+            "class": "nemo|Nemo|thunar|Thunar|org.gnome.Nautilus|dolphin",
+            "exec": "nemo",
             "icon": "system-file-manager",
             "name": "Arquivos"
         },

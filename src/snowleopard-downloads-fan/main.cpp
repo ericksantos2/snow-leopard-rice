@@ -639,7 +639,7 @@ static void onCanvasClick(GtkGestureClick*, int, double x, double y, gpointer us
             if (c == '\'') esc += "'\\''";
             else esc += c;
         }
-        spawnDetached("thunar '" + esc + "'");
+        spawnDetached("nemo '" + esc + "'");
         return;
     }
     if (h >= 0 && h < static_cast<int>(st->items.size())) {

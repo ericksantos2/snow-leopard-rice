@@ -3,6 +3,7 @@ use gtk4::gdk_pixbuf::Pixbuf;
 use gtk4::gio;
 use gtk4::glib;
 mod about;
+mod defaults;
 mod desktop;
 mod displays;
 mod sound;
@@ -628,7 +629,7 @@ struct BindSpec {
 const BIND_SPECS: &[BindSpec] = &[
     BindSpec { loc_key: "kb.terminal_t", fallback: "Abrir Terminal (Kitty)", section: "command", key: "binding_terminal_t" },
     BindSpec { loc_key: "kb.terminal_ret", fallback: "Abrir Terminal (Atalho 2)", section: "command", key: "binding_terminal_ret" },
-    BindSpec { loc_key: "kb.files", fallback: "Abrir Arquivos (Thunar)", section: "command", key: "binding_files" },
+    BindSpec { loc_key: "kb.files", fallback: "Abrir Arquivos (Nemo)", section: "command", key: "binding_files" },
     BindSpec { loc_key: "kb.spotlight", fallback: "Busca Spotlight", section: "command", key: "binding_spotlight" },
     BindSpec { loc_key: "kb.launchpad", fallback: "Launchpad (Aplicativos)", section: "command", key: "binding_launchpad" },
     BindSpec { loc_key: "kb.notifications", fallback: "Central de Notificações", section: "command", key: "binding_notifications" },
@@ -989,6 +990,7 @@ fn main() {
             ("sound", tr_s(&loc, "nav.sound", "Som"), "audio-volume-high"),
             ("wallpaper", tr_s(&loc, "nav.wallpaper", "Plano de Fundo"), "preferences-desktop-wallpaper"),
             ("keybinds", tr_s(&loc, "nav.keybinds", "Atalhos do Sistema"), "preferences-desktop-keyboard"),
+            ("defaults", tr_s(&loc, "nav.defaults", "Aplicativos Padrão"), "applications-system"),
             ("advanced", tr_s(&loc, "nav.advanced", "Avançado"), "preferences-system"),
             ("about", tr_s(&loc, "nav.about", "Sobre"), "help-about"),
         ];
@@ -2711,6 +2713,12 @@ fn main() {
         let (displays_pane, displays_refresh) = displays::build_displays_page(&loc);
         *displays_refresh_slot.borrow_mut() = Some(displays_refresh);
         stack.add_named(&wrap_scroll(&displays_pane), Some("displays"));
+
+        // =====================================================================
+        // PAGE: DEFAULT APPS (Aplicativos Padrão)
+        // =====================================================================
+        let defaults_pane = defaults::build_defaults_page(&loc);
+        stack.add_named(&wrap_scroll(&defaults_pane), Some("defaults"));
 
         // =====================================================================
         // PAGE: ABOUT (Sobre)
