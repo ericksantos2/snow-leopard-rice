@@ -1716,9 +1716,13 @@ fn main() {
                                     "-i",
                                     &src.to_string_lossy(),
                                     "-vf",
-                                    "scale=512:512:force_original_aspect_ratio=increase:flags=lanczos,crop=512:512",
+                                    "scale=256:256:force_original_aspect_ratio=increase:flags=lanczos+accurate_rnd+full_chroma_int,crop=256:256,unsharp=3:3:0.45:3:3:0.0,format=rgba",
                                     "-frames:v",
                                     "1",
+                                    "-f",
+                                    "image2",
+                                    "-c:v",
+                                    "png",
                                     &fp2.to_string_lossy(),
                                 ])
                                 .status()

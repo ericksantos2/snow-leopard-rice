@@ -45,9 +45,14 @@ cp -f "$SRC_DIR/theme.conf" "$DST_DIR/"
 if [ -f "$SRC_DIR/wallpaper.jpg" ]; then
     cp -f "$SRC_DIR/wallpaper.jpg" "$DST_DIR/wallpaper.jpg"
 fi
+if [ -f "${USER_HOME}/.face" ]; then
+    cp -f "${USER_HOME}/.face" "$DST_DIR/avatar.png"
+else
+    touch "$DST_DIR/avatar.png"
+fi
 
-# Permite que snowleopard-apply-theme atualize theme.conf e wallpaper.jpg sem precisar de sudo toda vez!
-chown "$TARGET_USER:$TARGET_USER" "$DST_DIR/theme.conf"
+# Permite que snowleopard-apply-theme atualize theme.conf, wallpaper.jpg e avatar.png sem precisar de sudo toda vez!
+chown "$TARGET_USER:$TARGET_USER" "$DST_DIR/theme.conf" "$DST_DIR/avatar.png"
 if [ -f "$DST_DIR/wallpaper.jpg" ]; then
     chown "$TARGET_USER:$TARGET_USER" "$DST_DIR/wallpaper.jpg"
 fi

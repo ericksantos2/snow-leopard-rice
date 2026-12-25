@@ -512,10 +512,14 @@ def sync_sddm_and_hyprlock(cfg: dict, dark: bool, pal: dict, lang_code: str) -> 
     accent_rgb = accent_hex.lstrip("#")
     is_pt = lang_code.startswith("pt")
 
-    # 1. Sync SDDM theme.conf + wallpaper.jpg (local staging + installed /usr/share/sddm/themes/snowleopard if writable)
+    face_path = Path.home() / ".face"
+    has_face = face_path.is_file() and face_path.stat().st_size > 0
+
+    # 1. Sync SDDM theme.conf + wallpaper.jpg + avatar.png (local staging + installed /usr/share/sddm/themes/snowleopard if writable)
     sddm_conf = (
         "[General]\n"
         "background=wallpaper.jpg\n"
+        f"avatar={'avatar.png' if has_face else ''}\n"
         f"darkMode={'true' if dark else 'false'}\n"
         f"accentColor={accent_hex}\n"
         f"displayName={_get_display_name()}\n"
@@ -529,6 +533,7 @@ def sync_sddm_and_hyprlock(cfg: dict, dark: bool, pal: dict, lang_code: str) -> 
             continue
         conf_p = tdir / "theme.conf"
         wp_dst = tdir / "wallpaper.jpg"
+        av_dst = tdir / "avatar.png"
         try:
             if not conf_p.exists() or os.access(conf_p, os.W_OK):
                 conf_p.write_text(sddm_conf, encoding="utf-8")
@@ -539,12 +544,17 @@ def sync_sddm_and_hyprlock(cfg: dict, dark: bool, pal: dict, lang_code: str) -> 
                 shutil.copyfile(wp_path, wp_dst)
         except OSError:
             pass
+        try:
+            if has_face and (not av_dst.exists() or os.access(av_dst, os.W_OK)):
+                shutil.copyfile(face_path, av_dst)
+            elif not has_face and av_dst.exists() and os.access(av_dst, os.W_OK):
+                av_dst.write_bytes(b"")
+        except OSError:
+            pass
 
     # 2. Generate matching Snow Leopard 10.6 Modernized ~/.config/hypr/hyprlock.conf
     hypr_dir = Path.home() / ".config" / "hypr"
     hypr_dir.mkdir(parents=True, exist_ok=True)
-    face_path = Path.home() / ".face"
-    has_face = face_path.is_file()
 
     if dark:
         bar_bg = "rgba(32, 36, 44, 0.84)"

@@ -38,6 +38,9 @@ Item {
     }
 
     function currentUserIcon() {
+        if (config.avatar && String(config.avatar).length > 0 && (!userModel || userModel.count <= 1)) {
+            return String(config.avatar)
+        }
         if (!userModel || userModel.count === 0) return ""
         var idx = userModel.index(userIndex, 0)
         var ico = userModel.data(idx, Qt.UserRole + 4)
@@ -408,6 +411,7 @@ Item {
                             source: root.currentUserIcon()
                             fillMode: Image.PreserveAspectCrop
                             smooth: true
+                            mipmap: true
                             visible: false
                         }
 
