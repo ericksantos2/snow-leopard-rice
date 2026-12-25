@@ -1293,7 +1293,13 @@ public:
     gint64      lastDrawUs     = 0;
 
     // Static wallpaper blur cache (0% Wayfire GPU blur overhead during games/video!)
-    cairo_surface_t* staticBlurSurf = nullptr;
+    cairo_surface_t* staticBlurSurf     = nullptr;
+    cairo_surface_t* staticBlurNextSurf = nullptr;
+    double           blurFadeAlpha      = 0.0;
+    guint            blurFadeTick       = 0;
+    gint64           blurFadeStartUs    = 0;
+    gint64           blurFadeLastUs     = 0;
+    std::string      activeBlurWpOverride;
     std::string      cachedBlurWp;
     int              cachedBlurMonW = 0;
     int              cachedBlurMonH = 0;
@@ -1994,7 +2000,21 @@ public:
         }, this, nullptr);
     }
 
+    void cancelBlurFade() {
+        if (blurFadeTick && canvas) {
+            gtk_widget_remove_tick_callback(canvas, blurFadeTick);
+        }
+        blurFadeTick = 0;
+        blurFadeLastUs = 0;
+        blurFadeAlpha = 0.0;
+        if (staticBlurNextSurf) {
+            cairo_surface_destroy(staticBlurNextSurf);
+            staticBlurNextSurf = nullptr;
+        }
+    }
+
     void clearStaticBlur() {
+        cancelBlurFade();
         if (staticBlurSurf) {
             cairo_surface_destroy(staticBlurSurf);
             staticBlurSurf = nullptr;
@@ -2048,44 +2068,23 @@ public:
         }
     }
 
-    void rebuildStaticWallpaperBlur() {
-        if (settings.blurMode != "static" || settings.wallpaper.empty()) {
-            clearStaticBlur();
-            return;
-        }
-        int monW = 1920, monH = 1080;
-        if (GdkMonitor* pm = primaryMonitor()) {
-            GdkRectangle geo{};
-            gdk_monitor_get_geometry(pm, &geo);
-            if (geo.width > 0 && geo.height > 0) {
-                monW = geo.width;
-                monH = geo.height;
-            }
-        }
-        int stripH = FIXED_WIN_H + 36;
-        if (staticBlurSurf && cachedBlurWp == settings.wallpaper &&
-            cachedBlurMonW == monW && cachedBlurMonH == monH && cachedBlurStripH == stripH) {
-            return;
-        }
-        clearStaticBlur();
-
+    cairo_surface_t* buildBlurSurfaceForPath(const std::string& path, int monW, int monH, int stripH) {
+        if (path.empty()) return nullptr;
         GError* err = nullptr;
-        GdkPixbuf* pb = gdk_pixbuf_new_from_file(settings.wallpaper.c_str(), &err);
+        GdkPixbuf* pb = gdk_pixbuf_new_from_file(path.c_str(), &err);
         if (err) g_error_free(err);
-        if (!pb) return;
+        if (!pb) return nullptr;
 
         int imgW = gdk_pixbuf_get_width(pb);
         int imgH = gdk_pixbuf_get_height(pb);
-        if (imgW <= 0 || imgH <= 0) { g_object_unref(pb); return; }
+        if (imgW <= 0 || imgH <= 0) { g_object_unref(pb); return nullptr; }
 
-        // Downscale to 1/4 resolution for instant, smooth frosted glass blur!
         int smallW = std::max(64, monW / 4);
         int smallH = std::max(16, stripH / 4);
         cairo_surface_t* srcSurf = pixbufToCairo(pb);
         g_object_unref(pb);
-        if (!srcSurf) return;
+        if (!srcSurf) return nullptr;
 
-        // Aspect-fill (cover) transform matching snowleopard-wallpaper
         double scale = std::max(double(monW) / double(imgW), double(monH) / double(imgH));
         double drawW = imgW * scale;
         double drawH = imgH * scale;
@@ -2107,13 +2106,11 @@ public:
         cairo_surface_flush(smallSurf);
         unsigned char* sdata = cairo_image_surface_get_data(smallSurf);
         int sstride = cairo_image_surface_get_stride(smallSurf);
-        // 3 separable box blur passes ≈ Gaussian blur (smooth frosted glass!)
         boxBlurPass(sdata, smallW, smallH, sstride, 5);
         boxBlurPass(sdata, smallW, smallH, sstride, 5);
         boxBlurPass(sdata, smallW, smallH, sstride, 4);
         cairo_surface_mark_dirty(smallSurf);
 
-        // Upscale smoothly into final cached strip (zero blur cost per frame!)
         cairo_surface_t* fullSurf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, monW, stripH);
         cairo_t* fcr = cairo_create(fullSurf);
         cairo_scale(fcr, double(monW) / double(smallW), double(stripH) / double(smallH));
@@ -2122,12 +2119,95 @@ public:
         cairo_paint(fcr);
         cairo_destroy(fcr);
         cairo_surface_destroy(smallSurf);
+        return fullSurf;
+    }
 
-        staticBlurSurf = fullSurf;
-        cachedBlurWp = settings.wallpaper;
+    static gboolean onBlurFadeTick(GtkWidget*, GdkFrameClock*, gpointer d) {
+        auto* self = static_cast<SnowLeopardDock*>(d);
+        if (!self || !self->staticBlurNextSurf) {
+            if (self) self->blurFadeTick = 0;
+            return G_SOURCE_REMOVE;
+        }
+        constexpr double DUR_US = 2000000.0; // sincronizado com o fade de 2s do wallpaper
+        gint64 now = g_get_monotonic_time();
+        double u = std::clamp(double(now - self->blurFadeStartUs) / DUR_US, 0.0, 1.0);
+        if (u < 1.0 && self->settings.animFpsLimit > 0 && self->blurFadeLastUs > 0) {
+            gint64 minStepUs = 1000000LL / std::max(15, self->settings.animFpsLimit);
+            if ((now - self->blurFadeLastUs) < (minStepUs - 1200)) {
+                return G_SOURCE_CONTINUE;
+            }
+        }
+        self->blurFadeLastUs = now;
+        self->blurFadeAlpha = u * u * (3.0 - 2.0 * u); // smoothstep idêntico ao wallpaper
+        if (self->canvas) gtk_widget_queue_draw(self->canvas);
+
+        if (u >= 1.0) {
+            if (self->staticBlurSurf) cairo_surface_destroy(self->staticBlurSurf);
+            self->staticBlurSurf = self->staticBlurNextSurf;
+            self->staticBlurNextSurf = nullptr;
+            self->blurFadeAlpha = 0.0;
+            self->blurFadeTick = 0;
+            return G_SOURCE_REMOVE;
+        }
+        return G_SOURCE_CONTINUE;
+    }
+
+    void rebuildStaticWallpaperBlur(bool fade = false) {
+        std::string targetWp = activeBlurWpOverride.empty() ? settings.wallpaper : activeBlurWpOverride;
+        if (settings.blurMode != "static" || targetWp.empty()) {
+            clearStaticBlur();
+            return;
+        }
+        int monW = 1920, monH = 1080;
+        if (GdkMonitor* pm = primaryMonitor()) {
+            GdkRectangle geo{};
+            gdk_monitor_get_geometry(pm, &geo);
+            if (geo.width > 0 && geo.height > 0) {
+                monW = geo.width;
+                monH = geo.height;
+            }
+        }
+        int stripH = FIXED_WIN_H + 36;
+        if (staticBlurSurf && !staticBlurNextSurf && cachedBlurWp == targetWp &&
+            cachedBlurMonW == monW && cachedBlurMonH == monH && cachedBlurStripH == stripH) {
+            return;
+        }
+
+        // Constrói o novo blur ANTES de descartar o atual -> nunca perde o blur em nenhum frame!
+        cairo_surface_t* fullSurf = buildBlurSurfaceForPath(targetWp, monW, monH, stripH);
+        if (!fullSurf) return;
+
+        cachedBlurWp = targetWp;
         cachedBlurMonW = monW;
         cachedBlurMonH = monH;
         cachedBlurStripH = stripH;
+
+        if (fade && staticBlurSurf && canvas) {
+            if (staticBlurNextSurf) {
+                // Se já estava em fade, promove o mais adiantado para evitar salto brusco
+                if (blurFadeAlpha >= 0.5) {
+                    cairo_surface_destroy(staticBlurSurf);
+                    staticBlurSurf = staticBlurNextSurf;
+                } else {
+                    cairo_surface_destroy(staticBlurNextSurf);
+                }
+                staticBlurNextSurf = nullptr;
+            }
+            staticBlurNextSurf = fullSurf;
+            blurFadeAlpha = 0.0;
+            blurFadeStartUs = g_get_monotonic_time();
+            blurFadeLastUs = 0;
+            if (!blurFadeTick) {
+                blurFadeTick = gtk_widget_add_tick_callback(canvas, onBlurFadeTick, this, nullptr);
+            }
+            gtk_widget_queue_draw(canvas);
+            return;
+        }
+
+        cancelBlurFade();
+        if (staticBlurSurf) cairo_surface_destroy(staticBlurSurf);
+        staticBlurSurf = fullSurf;
+        if (canvas) gtk_widget_queue_draw(canvas);
     }
 
     // -----------------------------------------------------------------------
@@ -2174,6 +2254,11 @@ public:
                 cairo_set_source_surface(cr, staticBlurSurf, -dockLeftOnMon, -dockTopInStrip);
                 cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_FAST);
                 cairo_paint(cr);
+                if (staticBlurNextSurf && blurFadeAlpha > 0.001) {
+                    cairo_set_source_surface(cr, staticBlurNextSurf, -dockLeftOnMon, -dockTopInStrip);
+                    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_FAST);
+                    cairo_paint_with_alpha(cr, blurFadeAlpha);
+                }
                 cairo_restore(cr);
             }
 
@@ -3557,7 +3642,13 @@ public:
         std::string prevMon = settings.dockMonitor;
         std::string prevPrim = settings.primaryOutput;
         bool prevPill = settings.dockSearchPill;
+        std::string prevCfgWp = settings.wallpaper;
         settings = loadSettings();
+        if (!activeBlurWpOverride.empty() && settings.wallpaper == prevCfgWp) {
+            settings.wallpaper = activeBlurWpOverride;
+        } else if (settings.wallpaper != prevCfgWp) {
+            activeBlurWpOverride.clear();
+        }
         bool monChanged = (prevMon != settings.dockMonitor || prevPrim != settings.primaryOutput);
         bool pillChanged = (prevPill != settings.dockSearchPill);
         std::string newLang = resolveLocaleCode(settings);
@@ -3955,11 +4046,15 @@ static void onActivate(GtkApplication* app, gpointer) {
 extern "C" void sl_dock_init(GtkApplication* app) {
     onActivate(app, nullptr);
 }
-extern "C" void sl_dock_set_wallpaper(const char* path) {
+extern "C" void sl_dock_transition_wallpaper(const char* path, bool fade) {
     if (!g_dock) return;
-    g_dock->settings.wallpaper = (path && *path) ? std::string(path) : std::string("");
-    g_dock->rebuildStaticWallpaperBlur();
-    if (g_dock->canvas) gtk_widget_queue_draw(g_dock->canvas);
+    std::string p = (path && *path) ? std::string(path) : std::string("");
+    g_dock->activeBlurWpOverride = p;
+    g_dock->settings.wallpaper = p;
+    g_dock->rebuildStaticWallpaperBlur(fade);
+}
+extern "C" void sl_dock_set_wallpaper(const char* path) {
+    sl_dock_transition_wallpaper(path, false);
 }
 extern "C" void sl_dock_reload() {
     onSigusr2(nullptr);

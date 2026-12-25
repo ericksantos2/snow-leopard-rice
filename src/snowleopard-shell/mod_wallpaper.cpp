@@ -292,17 +292,18 @@ static void applyActiveWallpaper(const std::string& path, bool fade) {
     if (eng == "video" || (eng == "gif" && isGifExt(path))) {
         if (startMpvpaper(path, eng == "gif")) {
             setWindowsVisible(false);
-            sl_dock_set_wallpaper("");
+            sl_dock_transition_wallpaper("", false);
             return;
         }
     }
 
     stopMpvpaper();
     setWindowsVisible(true);
+    // Prepara e inicia o crossfade de 2s do blur da Dock junto com o wallpaper (frame 0 sincronizado!)
+    sl_dock_transition_wallpaper(path.c_str(), fade);
     for (auto& [mon, mw] : g_monitors) {
         setMonitorImage(mw, mon, path, fade);
     }
-    sl_dock_set_wallpaper(path.c_str());
 }
 
 static void syncMonitors() {
