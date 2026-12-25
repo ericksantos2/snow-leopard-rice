@@ -133,13 +133,12 @@ python3 - "${HOME}/.config/fcitx5/config" << 'PYEOF'
 import re, sys
 from pathlib import Path
 p = Path(sys.argv[1])
-txt = p.read_text(encoding="utf-8") if p.exists() else "[Behavior]\n"
-if "[Behavior]" not in txt:
-    txt += "\n[Behavior]\nDisabledAddons=notificationitem\n"
-elif re.search(r"^#?\s*DisabledAddons=", txt, flags=re.MULTILINE):
-    txt = re.sub(r"^#?\s*DisabledAddons=.*$", "DisabledAddons=notificationitem", txt, flags=re.MULTILINE)
-else:
-    txt = txt.replace("[Behavior]", "[Behavior]\nDisabledAddons=notificationitem", 1)
+txt = p.read_text(encoding="utf-8") if p.exists() else ""
+txt = re.sub(r"^DisabledAddons=.*$\n?", "", txt, flags=re.MULTILINE)
+if "[Behavior/DisabledAddons]" not in txt:
+    txt = txt.rstrip() + "\n\n[Behavior/DisabledAddons]\n0=notificationitem\n"
+elif "notificationitem" not in txt.split("[Behavior/DisabledAddons]", 1)[1].split("[", 1)[0]:
+    txt = txt.replace("[Behavior/DisabledAddons]", "[Behavior/DisabledAddons]\n0=notificationitem", 1)
 p.write_text(txt, encoding="utf-8")
 PYEOF
 ok "Aviso 'Wayland Diagnose' e tray icon do fcitx5 desativados."
