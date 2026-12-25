@@ -51,6 +51,10 @@ select_region() {
         kill "$freeze_pid" 2>/dev/null || true
         wait "$freeze_pid" 2>/dev/null || true
     fi
+    # Aguarda o compositor remover totalmente a borda/overlay azul do slurp antes do grim capturar
+    if [[ -n "$geom" ]]; then
+        sleep 0.15
+    fi
     printf '%s' "$geom"
 }
 
