@@ -1234,6 +1234,101 @@ EOF
         validate_staged_binaries
     fi
 
+    # --------------------------------------------------------------------------
+    # Menu interativo pré-instalação: escolha da variante do snowleopard-shell
+    # --------------------------------------------------------------------------
+    show_pre_install_variant_menu() {
+        if [[ "$MODE" == "configs-only" || "$DRY_RUN" -eq 1 || "$NO_MENU" -eq 1 || "$WITH_WIDGETS" -eq 1 ]]; then
+            return 0
+        fi
+        if [[ ! -r /dev/tty || ! -w /dev/tty ]]; then
+            return 0
+        fi
+        if [[ -n "${STAGED_BINARIES_DIR:-}" && ! -f "${STAGED_BINARIES_DIR}/bin/snowleopard-shell-widgets" ]]; then
+            return 0
+        fi
+
+        local options=(
+            "Padrão (Clean / mais leve) — sem suporte a widgets externos"
+            "Com Widgets — ativa slot de widgets em ~/.config/snowleopard/widgets/"
+        )
+        local cursor=0
+        local drawn=0
+
+        trap 'printf "\033[?25h" >/dev/tty 2>/dev/null || true; rm -rf "${TMP_DIR:-}"' EXIT
+
+        printf '\n' >/dev/tty
+        printf '\033[?25l' >/dev/tty
+
+        draw_variant_menu() {
+            if [[ "$drawn" -eq 1 ]]; then
+                # 3 cabeçalho + 2 opções + 1 rodapé = 6 linhas
+                printf '\033[6A' >/dev/tty
+            fi
+            drawn=1
+
+            printf '\r\033[2K\033[1;36m┌────────────────────────────────────────────────────────────────────┐\033[0m\n' >/dev/tty
+            printf '\r\033[2K\033[1;36m│  Escolha a variante do Snow Leopard Shell                          │\033[0m\n' >/dev/tty
+            printf '\r\033[2K\033[1;36m└────────────────────────────────────────────────────────────────────┘\033[0m\n' >/dev/tty
+
+            local i mark prefix color_on color_off
+            for i in 0 1; do
+                if [[ "$cursor" -eq "$i" ]]; then
+                    mark="\033[1;32m(●)\033[0m"
+                    prefix="\033[1;34m❯\033[0m"
+                    color_on="\033[1m"
+                    color_off="\033[0m"
+                else
+                    mark="( )"
+                    prefix=" "
+                    color_on=""
+                    color_off=""
+                fi
+                printf '\r\033[2K  %b %b %b%s%b\n' "$prefix" "$mark" "$color_on" "${options[$i]}" "$color_off" >/dev/tty
+            done
+            printf '\r\033[2K\033[2m  Tab / ↑↓: navegar  •  Enter: confirmar  •  Esc/q: padrão (clean)\033[0m\n' >/dev/tty
+        }
+
+        draw_variant_menu
+
+        local key seq
+        while true; do
+            IFS= read -rsn1 key </dev/tty || break
+            case "$key" in
+                $'\t'|'j'|'J'|'k'|'K')
+                    cursor=$(( 1 - cursor ))
+                    ;;
+                ''|$'\n'|$'\r')
+                    break
+                    ;;
+                'q'|'Q')
+                    cursor=0
+                    break
+                    ;;
+                $'\x1b')
+                    seq=""
+                    if IFS= read -rsn1 -t 0.05 seq </dev/tty; then
+                        if [[ "$seq" == "[" ]]; then
+                            IFS= read -rsn1 -t 0.05 seq </dev/tty || seq=""
+                            case "$seq" in
+                                'A'|'B'|'Z') cursor=$(( 1 - cursor )) ;;
+                            esac
+                        fi
+                    else
+                        cursor=0
+                        break
+                    fi
+                    ;;
+            esac
+            draw_variant_menu
+        done
+
+        printf '\033[?25h\n' >/dev/tty
+        WITH_WIDGETS="$cursor"
+    }
+
+    show_pre_install_variant_menu
+
     backup_existing
     save_user_prefs_for_update
 
