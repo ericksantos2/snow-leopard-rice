@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Snow Leopard Modernized — Correção de cedilha (ç/Ç) para teclados US International (Wayland)
-# Instala fcitx5 (se ausente), configura ~/.XCompose e ativa text-input-v3 em apps Chromium/Electron.
+# Instala fcitx5 (se ausente), configura ~/.XCompose, ativa input-method-v1 no Wayfire
+# e habilita text-input-v3 em apps Chromium/Electron (Helium, Antigravity, Chrome, Brave, VS Code, Spotify).
 set -euo pipefail
 
 log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -33,14 +34,29 @@ EOF
 chmod 644 "${HOME}/.XCompose"
 ok "~/.XCompose configurado."
 
-# 2. Flags de IME Wayland v3 para Chromium/Electron
-for flags_file in \
-    "${HOME}/.config/chromium-flags.conf" \
-    "${HOME}/.config/chrome-flags.conf" \
-    "${HOME}/.config/brave-flags.conf" \
-    "${HOME}/.config/helium-flags.conf" \
-    "${HOME}/.config/electron-flags.conf" \
-    "${HOME}/.config/code-flags.conf"; do
+# 2. Garante o plugin input-method-v1 no ~/.config/wayfire.ini (expõe zwp_input_method_v1 e zwp_text_input_manager_v3)
+WF_INI="${HOME}/.config/wayfire.ini"
+if [[ -f "$WF_INI" ]] && ! grep -qE '(^|[[:space:]])input-method-v1([[:space:]]|\\|$)' "$WF_INI"; then
+    sed -i 's/^\([[:space:]]*idle[[:space:]]*\\\)$/\1\n  input-method-v1 \\/' "$WF_INI"
+    ok "Plugin input-method-v1 ativado em ~/.config/wayfire.ini."
+fi
+
+# 3. Flags de IME Wayland v3 para Chromium/Electron (inclui helium-browser-flags.conf e spotify-flags.conf)
+flags_targets=(
+    "${HOME}/.config/chromium-flags.conf"
+    "${HOME}/.config/chrome-flags.conf"
+    "${HOME}/.config/brave-flags.conf"
+    "${HOME}/.config/helium-browser-flags.conf"
+    "${HOME}/.config/helium-flags.conf"
+    "${HOME}/.config/electron-flags.conf"
+    "${HOME}/.config/code-flags.conf"
+    "${HOME}/.config/spotify-flags.conf"
+)
+if [[ -d "${HOME}/.config/obsidian" ]]; then
+    flags_targets+=("${HOME}/.config/obsidian/user-flags.conf")
+fi
+
+for flags_file in "${flags_targets[@]}"; do
     mkdir -p "$(dirname "$flags_file")"
     touch "$flags_file"
     grep -qxF -- "--enable-wayland-ime" "$flags_file" || echo "--enable-wayland-ime" >> "$flags_file"
@@ -49,14 +65,46 @@ for flags_file in \
 done
 ok "Flags IME Wayland configuradas em ~/.config/*-flags.conf."
 
-# 3. Atalho do Antigravity (se existir) — não lê electron-flags.conf
+# 4. Atalho do Antigravity e Dock (se existirem) — binário direto não lê electron-flags.conf
 AG_DESKTOP="${HOME}/.local/share/applications/antigravity.desktop"
 if [[ -f "$AG_DESKTOP" ]] && ! grep -q -- "--enable-wayland-ime" "$AG_DESKTOP"; then
     sed -i 's|^\(Exec=[^ ]*antigravity\)|\1 --enable-wayland-ime --wayland-text-input-version=3|' "$AG_DESKTOP"
     ok "Flags IME adicionadas em antigravity.desktop."
 fi
 
-# 4. Perfil inicial do fcitx5 (se não existir)
+DOCK_JSON="${HOME}/.config/hypr/dock.json"
+if [[ -f "$DOCK_JSON" ]] && grep -q '"antigravity"' "$DOCK_JSON" && ! grep -q -- '--enable-wayland-ime' "$DOCK_JSON"; then
+    python3 - "$DOCK_JSON" << 'PYEOF'
+import json, sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+try:
+    data = json.loads(p.read_text(encoding="utf-8"))
+    changed = False
+    for item in data.get("pinned", []):
+        ex = item.get("exec", "")
+        if "antigravity" in ex and "--enable-wayland-ime" not in ex:
+            item["exec"] = ex + " --enable-wayland-ime --wayland-text-input-version=3"
+            changed = True
+    if changed:
+        p.write_text(json.dumps(data, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
+except Exception:
+    pass
+PYEOF
+    ok "Flags IME adicionadas ao atalho do Antigravity na Dock."
+fi
+
+# 5. Para o fcitx5 antes de gravar seus arquivos de configuração (evita que ele sobrescreva ao sair)
+WAS_RUNNING=0
+if pgrep -x fcitx5 >/dev/null 2>&1; then
+    WAS_RUNNING=1
+    systemctl --user stop snowleopard-fcitx5.service 2>/dev/null || true
+    pkill -x fcitx5 2>/dev/null || true
+    sleep 0.25
+fi
+
+# 6. Perfil inicial do fcitx5 (se não existir)
 if [[ ! -f "${HOME}/.config/fcitx5/profile" ]]; then
     mkdir -p "${HOME}/.config/fcitx5"
     cat > "${HOME}/.config/fcitx5/profile" << 'EOF'
@@ -74,10 +122,35 @@ EOF
     ok "Perfil inicial do fcitx5 criado (us-intl)."
 fi
 
-# 5. Silencia o aviso informativo "Wayland Diagnose" do fcitx5 no Wayfire
+# 7. Silencia definitivamente o aviso informativo "Wayland Diagnose" do fcitx5 (formato INI com seção [HiddenNotifications])
 mkdir -p "${HOME}/.config/fcitx5/conf"
 cat > "${HOME}/.config/fcitx5/conf/notifications.conf" << 'EOF'
-HiddenNotifications=wayland-diagnose-other
+[HiddenNotifications]
+0=wayland-diagnose-other
 EOF
+ok "Aviso 'Wayland Diagnose' do fcitx5 silenciado."
 
-ok "Correção de cedilha aplicada! Faça logout/login para ativar em todos os aplicativos."
+# 8. Atualiza environment.d se fcitx5 estiver instalado
+ENV_CONF="${HOME}/.config/environment.d/snowleopard-input.conf"
+if [[ -f "$ENV_CONF" ]]; then
+    sed -i 's/^GTK_IM_MODULE=.*/GTK_IM_MODULE=fcitx/' "$ENV_CONF"
+    sed -i 's/^QT_IM_MODULE=.*/QT_IM_MODULE=fcitx/' "$ENV_CONF"
+    grep -q '^XMODIFIERS=' "$ENV_CONF" || echo 'XMODIFIERS=@im=fcitx' >> "$ENV_CONF"
+fi
+
+# 9. Reinicia fcitx5 na sessão Wayland ativa (isolado via systemd-run quando disponível)
+if [[ -n "${WAYLAND_DISPLAY:-}" ]] && command -v fcitx5 >/dev/null 2>&1; then
+    if command -v systemd-run >/dev/null 2>&1; then
+        systemd-run --user --unit=snowleopard-fcitx5 --collect \
+            --setenv="WAYLAND_DISPLAY=${WAYLAND_DISPLAY}" \
+            --setenv="DISPLAY=${DISPLAY:-:0}" \
+            --setenv="XCOMPOSEFILE=${HOME}/.XCompose" \
+            fcitx5 >/dev/null 2>&1 || fcitx5 -d --replace >/dev/null 2>&1 || true
+    else
+        fcitx5 -d --replace >/dev/null 2>&1 || true
+    fi
+elif [[ "$WAS_RUNNING" -eq 1 ]] && command -v fcitx5 >/dev/null 2>&1; then
+    fcitx5 -d --replace >/dev/null 2>&1 || true
+fi
+
+ok "Correção de cedilha aplicada! Feche e reabra navegadores/apps Electron abertos (ou faça logout/login)."

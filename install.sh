@@ -1281,14 +1281,16 @@ EOF
         if [[ -f "${HOME}/.config/snowleopard/XCompose" ]]; then
             install -m 644 "${HOME}/.config/snowleopard/XCompose" "${HOME}/.XCompose"
         fi
-        # Habilita IME Wayland para ç/Ç em apps Chromium/Electron (Helium, Brave, Chrome, VS Code)
+        # Habilita IME Wayland para ç/Ç em apps Chromium/Electron (Helium, Brave, Chrome, VS Code, Spotify)
         for flags_file in \
             "${HOME}/.config/chromium-flags.conf" \
             "${HOME}/.config/chrome-flags.conf" \
             "${HOME}/.config/brave-flags.conf" \
+            "${HOME}/.config/helium-browser-flags.conf" \
             "${HOME}/.config/helium-flags.conf" \
             "${HOME}/.config/electron-flags.conf" \
-            "${HOME}/.config/code-flags.conf"; do
+            "${HOME}/.config/code-flags.conf" \
+            "${HOME}/.config/spotify-flags.conf"; do
             if [[ -f "$flags_file" ]]; then
                 grep -qxF -- "--enable-wayland-ime" "$flags_file" || echo "--enable-wayland-ime" >> "$flags_file"
                 grep -qxF -- "--wayland-text-input-version=3" "$flags_file" || echo "--wayland-text-input-version=3" >> "$flags_file"
@@ -1305,6 +1307,12 @@ GTK_IM_MODULE=fcitx
 QT_IM_MODULE=fcitx
 XMODIFIERS=@im=fcitx
 IMEOF
+            if [[ ! -f "${HOME}/.config/fcitx5/conf/notifications.conf" ]] || ! grep -q '^\[HiddenNotifications\]' "${HOME}/.config/fcitx5/conf/notifications.conf" 2>/dev/null; then
+                mkdir -p "${HOME}/.config/fcitx5/conf"
+                if ! pgrep -x fcitx5 >/dev/null 2>&1; then
+                    printf '[HiddenNotifications]\n0=wayland-diagnose-other\n' > "${HOME}/.config/fcitx5/conf/notifications.conf"
+                fi
+            fi
         else
             cat >> "${HOME}/.config/environment.d/snowleopard-input.conf" << 'IMEOF'
 GTK_IM_MODULE=cedilla
