@@ -909,7 +909,39 @@ static void reloadIconsAndApps(LaunchpadState* st) {
     }
     gtk_icon_theme_set_theme_name(st->iconTheme, themeName.c_str());
 
+    const char* homeEnv = std::getenv("HOME");
+    std::string orderPath = std::string(homeEnv ? homeEnv : "") + "/.config/snowleopard/launchpad-order.json";
     st->apps = scanDesktopApps(st->cfg.isPt);
+    {
+        std::vector<std::string> order;
+        std::ifstream inOrder(orderPath);
+        if (inOrder) {
+            std::string content((std::istreambuf_iterator<char>(inOrder)), std::istreambuf_iterator<char>());
+            size_t pos = 0;
+            while ((pos = content.find('"', pos)) != std::string::npos) {
+                size_t end = content.find('"', pos + 1);
+                if (end == std::string::npos) break;
+                std::string item = content.substr(pos + 1, end - pos - 1);
+                if (!item.empty()) order.push_back(item);
+                pos = end + 1;
+            }
+        }
+        if (!order.empty()) {
+            std::map<std::string, size_t> rank;
+            for (size_t i = 0; i < order.size(); ++i) {
+                if (!rank.count(order[i])) rank[order[i]] = i;
+            }
+            std::stable_sort(st->apps.begin(), st->apps.end(), [&](const DesktopApp& a, const DesktopApp& b) {
+                auto ia = rank.find(a.stem);
+                auto ib = rank.find(b.stem);
+                bool ha = (ia != rank.end());
+                bool hb = (ib != rank.end());
+                if (ha && hb) return ia->second < ib->second;
+                if (ha != hb) return ha;
+                return toLower(a.name) < toLower(b.name);
+            });
+        }
+    }
     st->stemToIdx.clear();
     for (size_t i = 0; i < st->apps.size(); ++i) {
         st->stemToIdx[st->apps[i].stem] = i;
@@ -1087,6 +1119,59 @@ static void createGroupWith(LaunchpadState* st, const std::string& stemA, const 
     rebuildGrid(st, gtk_editable_get_text(GTK_EDITABLE(st->searchEntry)));
 }
 
+static std::string launchpadOrderPath() {
+    const char* home = std::getenv("HOME");
+    return std::string(home ? home : "") + "/.config/snowleopard/launchpad-order.json";
+}
+
+static void saveLaunchpadOrder(const std::vector<DesktopApp>& apps) {
+    std::error_code ec;
+    fs::create_directories(fs::path(launchpadOrderPath()).parent_path(), ec);
+    std::ofstream out(launchpadOrderPath());
+    if (!out) return;
+    out << "[\n";
+    for (size_t i = 0; i < apps.size(); ++i) {
+        out << "  \"" << jsonEscape(apps[i].stem) << "\"" << (i + 1 < apps.size() ? "," : "") << "\n";
+    }
+    out << "]\n";
+}
+
+static void reorderAppInLaunchpad(LaunchpadState* st, const std::string& srcStem, const std::string& dstStem, bool after) {
+    if (srcStem.empty() || dstStem.empty() || srcStem == dstStem) return;
+    auto itSrc = st->stemToIdx.find(srcStem);
+    auto itDst = st->stemToIdx.find(dstStem);
+    if (itSrc == st->stemToIdx.end() || itDst == st->stemToIdx.end()) return;
+    size_t srcIdx = itSrc->second;
+    size_t dstIdx = itDst->second;
+    if (srcIdx == dstIdx) return;
+
+    DesktopApp moved = std::move(st->apps[srcIdx]);
+    st->apps.erase(st->apps.begin() + static_cast<long>(srcIdx));
+    if (srcIdx < dstIdx) dstIdx -= 1;
+    size_t insertPos = after ? std::min(st->apps.size(), dstIdx + 1) : dstIdx;
+    st->apps.insert(st->apps.begin() + static_cast<long>(insertPos), std::move(moved));
+
+    st->stemToIdx.clear();
+    for (size_t i = 0; i < st->apps.size(); ++i) {
+        st->stemToIdx[st->apps[i].stem] = i;
+    }
+    saveLaunchpadOrder(st->apps);
+    rebuildGrid(st, gtk_editable_get_text(GTK_EDITABLE(st->searchEntry)));
+}
+
+static void sortLaunchpadAlphabetically(LaunchpadState* st) {
+    std::error_code ec;
+    fs::remove(launchpadOrderPath(), ec);
+    std::sort(st->apps.begin(), st->apps.end(), [](const DesktopApp& a, const DesktopApp& b) {
+        return toLower(a.name) < toLower(b.name);
+    });
+    st->stemToIdx.clear();
+    for (size_t i = 0; i < st->apps.size(); ++i) {
+        st->stemToIdx[st->apps[i].stem] = i;
+    }
+    rebuildGrid(st, gtk_editable_get_text(GTK_EDITABLE(st->searchEntry)));
+}
+
 static void showAppContextMenu(LaunchpadState* st, GtkWidget* anchor, size_t appIdx, int inGroupIdx) {
     const DesktopApp& app = st->apps[appIdx];
     GtkWidget* pop = gtk_popover_new();
@@ -1140,6 +1225,21 @@ static void showAppContextMenu(LaunchpadState* st, GtkWidget* anchor, size_t app
                 addAppToGroup(st, stem, static_cast<int>(gi));
             });
         }
+        addBtn(st->cfg.isPt ? "Mover para a Esquerda" : "Move Left", [st, stem = app.stem]() {
+            auto it = st->stemToIdx.find(stem);
+            if (it != st->stemToIdx.end() && it->second > 0) {
+                reorderAppInLaunchpad(st, stem, st->apps[it->second - 1].stem, false);
+            }
+        });
+        addBtn(st->cfg.isPt ? "Mover para a Direita" : "Move Right", [st, stem = app.stem]() {
+            auto it = st->stemToIdx.find(stem);
+            if (it != st->stemToIdx.end() && it->second + 1 < st->apps.size()) {
+                reorderAppInLaunchpad(st, stem, st->apps[it->second + 1].stem, true);
+            }
+        });
+        addBtn(st->cfg.isPt ? "Reorganizar em Ordem Alfabética" : "Sort Alphabetically", [st]() {
+            sortLaunchpadAlphabetically(st);
+        });
     }
 
     gtk_popover_set_child(GTK_POPOVER(pop), box);
@@ -1239,15 +1339,29 @@ static GtkWidget* makeAppTile(LaunchpadState* st, size_t appIdx, int inGroupIdx)
         auto* dtCtx = new ClickCtx{st, appIdx, inGroupIdx};
         g_signal_connect_data(
             dt, "drop",
-            G_CALLBACK(+[](GtkDropTarget*, const GValue* v, double, double, gpointer d) -> gboolean {
+            G_CALLBACK(+[](GtkDropTarget* self, const GValue* v, double x, double, gpointer d) -> gboolean {
                 auto* c = static_cast<ClickCtx*>(d);
                 if (!G_VALUE_HOLDS_STRING(v)) return FALSE;
                 std::string s = g_value_get_string(v);
-                if (s.rfind("SL_APP_PIN:", 0) != 0) return FALSE;
-                std::string stem = extractJsonStr(s, "stem", "");
+                std::string stem;
+                bool forceReorder = false;
+                if (s.rfind("SL_LP_REORDER:", 0) == 0) {
+                    stem = s.substr(14);
+                    forceReorder = true;
+                } else if (s.rfind("SL_APP_PIN:", 0) == 0) {
+                    stem = extractJsonStr(s, "stem", "");
+                } else {
+                    return FALSE;
+                }
                 std::string targetStem = c->st->apps[c->idx].stem;
                 if (stem.empty() || stem == targetStem) return FALSE;
-                createGroupWith(c->st, targetStem, stem);
+                GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
+                int width = w ? gtk_widget_get_width(w) : 100;
+                if (forceReorder || (width > 0 && (x < width * 0.28 || x > width * 0.72))) {
+                    reorderAppInLaunchpad(c->st, stem, targetStem, x > width * 0.5);
+                } else {
+                    createGroupWith(c->st, targetStem, stem);
+                }
                 return TRUE;
             }),
             dtCtx,

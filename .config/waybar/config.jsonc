@@ -18,7 +18,11 @@
         "custom/ws1",
         "custom/ws2",
         "custom/ws3",
-        "custom/ws4"
+        "custom/ws4",
+        "custom/ws5",
+        "custom/ws6",
+        "custom/ws7",
+        "custom/ws8"
     ],
     "modules-right": [
         "tray",
@@ -101,6 +105,42 @@
         "tooltip": false,
         "cursor": false,
         "on-click": "__HOME__/.local/bin/wf-ws goto 4",
+        "on-scroll-up": "__HOME__/.local/bin/wf-ws prev",
+        "on-scroll-down": "__HOME__/.local/bin/wf-ws next"
+    },
+    "custom/ws5": {
+        "exec": "__HOME__/.local/bin/wf-ws watch 5",
+        "return-type": "json",
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.local/bin/wf-ws goto 5",
+        "on-scroll-up": "__HOME__/.local/bin/wf-ws prev",
+        "on-scroll-down": "__HOME__/.local/bin/wf-ws next"
+    },
+    "custom/ws6": {
+        "exec": "__HOME__/.local/bin/wf-ws watch 6",
+        "return-type": "json",
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.local/bin/wf-ws goto 6",
+        "on-scroll-up": "__HOME__/.local/bin/wf-ws prev",
+        "on-scroll-down": "__HOME__/.local/bin/wf-ws next"
+    },
+    "custom/ws7": {
+        "exec": "__HOME__/.local/bin/wf-ws watch 7",
+        "return-type": "json",
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.local/bin/wf-ws goto 7",
+        "on-scroll-up": "__HOME__/.local/bin/wf-ws prev",
+        "on-scroll-down": "__HOME__/.local/bin/wf-ws next"
+    },
+    "custom/ws8": {
+        "exec": "__HOME__/.local/bin/wf-ws watch 8",
+        "return-type": "json",
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.local/bin/wf-ws goto 8",
         "on-scroll-up": "__HOME__/.local/bin/wf-ws prev",
         "on-scroll-down": "__HOME__/.local/bin/wf-ws next"
     },

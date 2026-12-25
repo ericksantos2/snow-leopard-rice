@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <dirent.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -115,55 +116,97 @@ static json ipc_call(const std::string& sock, const std::string& method, const j
     return ok ? resp : json(nullptr);
 }
 
-static std::pair<int, int> get_output_and_ws(const std::string& sock, bool prefer_cursor = false) {
+struct WsState {
+    int output_id = 1;
+    int active_x = 0;
+    int grid_w = 8;
+    int visible_count = 2;
+    double out_w = 1920.0;
+};
+
+static WsState get_ws_state(const std::string& sock, bool prefer_cursor = false) {
+    WsState st;
     json outputs = ipc_call(sock, "window-rules/list-outputs");
-    if (!outputs.is_array() || outputs.empty()) return {1, 0};
+    if (!outputs.is_array() || outputs.empty()) return st;
 
     const char* env_out = std::getenv("WAYBAR_OUTPUT_NAME");
     std::string target_name = (env_out && *env_out) ? env_out : "";
 
-    auto extract = [](const json& o) -> std::pair<int, int> {
-        int id = o.value("id", 1);
-        int wx = o.contains("workspace") && o["workspace"].is_object() ? o["workspace"].value("x", 0) : 0;
-        return {id, wx};
-    };
-
+    json chosen;
+    auto has_chosen = false;
     if (!target_name.empty() && !prefer_cursor) {
         for (const auto& o : outputs) {
-            if (o.value("name", "") == target_name) return extract(o);
+            if (o.value("name", "") == target_name) { chosen = o; has_chosen = true; break; }
         }
     }
-
-    json cp = ipc_call(sock, "window-rules/get_cursor_position");
-    if (cp.is_object() && cp.contains("pos") && cp["pos"].is_object()) {
-        double cx = cp["pos"].value("x", -1.0);
-        double cy = cp["pos"].value("y", -1.0);
+    if (!has_chosen) {
+        json cp = ipc_call(sock, "window-rules/get_cursor_position");
+        if (cp.is_object() && cp.contains("pos") && cp["pos"].is_object()) {
+            double cx = cp["pos"].value("x", -1.0);
+            double cy = cp["pos"].value("y", -1.0);
+            for (const auto& o : outputs) {
+                if (!o.contains("geometry")) continue;
+                const auto& g = o["geometry"];
+                double gx = g.value("x", 0.0), gy = g.value("y", 0.0);
+                double gw = g.value("width", 0.0), gh = g.value("height", 0.0);
+                if (cx >= gx && cx < gx + gw && cy >= gy && cy < gy + gh) { chosen = o; has_chosen = true; break; }
+            }
+        }
+    }
+    if (!has_chosen && !target_name.empty()) {
         for (const auto& o : outputs) {
-            if (!o.contains("geometry")) continue;
-            const auto& g = o["geometry"];
-            double gx = g.value("x", 0.0), gy = g.value("y", 0.0);
-            double gw = g.value("width", 0.0), gh = g.value("height", 0.0);
-            if (cx >= gx && cx < gx + gw && cy >= gy && cy < gy + gh) return extract(o);
+            if (o.value("name", "") == target_name) { chosen = o; has_chosen = true; break; }
         }
     }
-
-    if (!target_name.empty()) {
+    if (!has_chosen) {
         for (const auto& o : outputs) {
-            if (o.value("name", "") == target_name) return extract(o);
+            if (o.contains("geometry") && o["geometry"].value("x", 1.0) == 0.0 && o["geometry"].value("y", 1.0) == 0.0) {
+                chosen = o; has_chosen = true; break;
+            }
         }
+    }
+    if (!has_chosen) chosen = outputs[0];
+
+    st.output_id = chosen.value("id", 1);
+    if (chosen.contains("workspace") && chosen["workspace"].is_object()) {
+        st.active_x = chosen["workspace"].value("x", 0);
+        st.grid_w = std::clamp(chosen["workspace"].value("grid_width", 8), 2, 8);
+    }
+    if (chosen.contains("geometry") && chosen["geometry"].is_object()) {
+        st.out_w = std::max(1.0, chosen["geometry"].value("width", 1920.0));
     }
 
-    for (const auto& o : outputs) {
-        if (o.contains("geometry") && o["geometry"].value("x", 1.0) == 0.0 && o["geometry"].value("y", 1.0) == 0.0) {
-            return extract(o);
+    int max_occ = 0;
+    json views = ipc_call(sock, "window-rules/list-views");
+    if (views.is_array()) {
+        for (const auto& v : views) {
+            if (!v.is_object()) continue;
+            if (!v.value("mapped", false) || v.value("type", "") != "toplevel") continue;
+            if (v.value("layer", "workspace") != "workspace") continue;
+            if (v.value("parent", -1) > 0) continue;
+            if (v.value("output-id", -1) != st.output_id) continue;
+            std::string aid = v.value("app-id", "");
+            if (aid.rfind("com.snowleopard.", 0) == 0 || aid.rfind("snowleopard-", 0) == 0) continue;
+            double cx = 0.0;
+            if (v.contains("geometry") && v["geometry"].is_object()) {
+                cx = v["geometry"].value("x", 0.0) + v["geometry"].value("width", 0.0) * 0.5;
+            }
+            int rel = static_cast<int>(std::floor(cx / st.out_w));
+            int wx = std::clamp(st.active_x + rel, 0, st.grid_w - 1);
+            if (wx > max_occ) max_occ = wx;
         }
     }
-    return extract(outputs[0]);
+    st.visible_count = std::clamp(std::max(max_occ + 2, st.active_x + 1), 2, st.grid_w);
+    return st;
 }
 
-static void emit(int ws_num, int active_x) {
-    bool act = (active_x == ws_num - 1);
-    std::printf("{\"text\":\"%d\",\"class\":\"%s\"}\n", ws_num, act ? "active" : "inactive");
+static void emit(int ws_num, int active_x, int visible_count) {
+    if (ws_num > visible_count) {
+        std::printf("{\"text\":\"\",\"class\":\"hidden\"}\n");
+    } else {
+        bool act = (active_x == ws_num - 1);
+        std::printf("{\"text\":\"%d\",\"class\":\"%s\"}\n", ws_num, act ? "active" : "inactive");
+    }
     std::fflush(stdout);
 }
 
@@ -216,10 +259,10 @@ int main(int argc, char** argv) {
     if (cmd == "next" || cmd == "prev") {
         std::string sock = find_socket();
         if (sock.empty()) return 0;
-        auto [oid, cur_x] = get_output_and_ws(sock, true);
-        int nx = std::clamp(cur_x + (cmd == "next" ? 1 : -1), 0, 3);
-        if (nx != cur_x) {
-            ipc_call(sock, "vswitch/set-workspace", {{"x", nx}, {"y", 0}, {"output-id", oid}});
+        WsState st = get_ws_state(sock, true);
+        int nx = std::clamp(st.active_x + (cmd == "next" ? 1 : -1), 0, st.visible_count - 1);
+        if (nx != st.active_x) {
+            ipc_call(sock, "vswitch/set-workspace", {{"x", nx}, {"y", 0}, {"output-id", st.output_id}});
         }
         return 0;
     }
@@ -230,8 +273,8 @@ int main(int argc, char** argv) {
     if (cmd == "goto") {
         std::string sock = find_socket();
         if (sock.empty()) return 0;
-        auto [oid, _] = get_output_and_ws(sock, true);
-        ipc_call(sock, "vswitch/set-workspace", {{"x", ws_num - 1}, {"y", 0}, {"output-id", oid}});
+        WsState st = get_ws_state(sock, true);
+        ipc_call(sock, "vswitch/set-workspace", {{"x", std::clamp(ws_num - 1, 0, st.grid_w - 1)}, {"y", 0}, {"output-id", st.output_id}});
         return 0;
     }
 
@@ -239,12 +282,12 @@ int main(int argc, char** argv) {
         while (true) {
             std::string sock = find_socket();
             if (sock.empty()) {
-                emit(ws_num, 0);
+                emit(ws_num, 0, 2);
                 sleep(1);
                 continue;
             }
-            auto [_, cur_x] = get_output_and_ws(sock, false);
-            emit(ws_num, cur_x);
+            WsState st = get_ws_state(sock, false);
+            emit(ws_num, st.active_x, st.visible_count);
 
             int fd = connect_wf(sock, 0);
             if (fd < 0) {
@@ -253,7 +296,13 @@ int main(int argc, char** argv) {
             }
             json watch_req = {
                 {"method", "window-rules/events/watch"},
-                {"data", {{"events", {"wset-workspace-changed"}}}}
+                {"data", {{"events", {
+                    "wset-workspace-changed",
+                    "view-mapped",
+                    "view-unmapped",
+                    "view-geometry-changed",
+                    "view-set-output"
+                }}}}
             };
             json ack;
             if (!send_json(fd, watch_req) || !recv_json(fd, ack) || ack.value("result", "") != "ok") {
@@ -263,9 +312,13 @@ int main(int argc, char** argv) {
             }
             json ev;
             while (recv_json(fd, ev)) {
-                if (ev.is_object() && ev.value("event", "") == "wset-workspace-changed") {
-                    auto [_o, nx] = get_output_and_ws(sock, false);
-                    emit(ws_num, nx);
+                if (ev.is_object()) {
+                    std::string en = ev.value("event", "");
+                    if (en == "wset-workspace-changed" || en == "view-mapped" ||
+                        en == "view-unmapped" || en == "view-geometry-changed" || en == "view-set-output") {
+                        WsState ns = get_ws_state(sock, false);
+                        emit(ws_num, ns.active_x, ns.visible_count);
+                    }
                 }
             }
             close(fd);

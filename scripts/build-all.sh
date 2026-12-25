@@ -147,6 +147,25 @@ if should_build "shell"; then
         -o "$OUT_DIR/bin/snowleopard-shell" \
         $GTK4_LIBS -lm -pthread
 
+    # Variante opcional com suporte a widgets externos (empacotada no mesmo tar.gz; escolhida na instalação)
+    log "Compilando variante snowleopard-shell-widgets (-DSNOWLEOPARD_WITH_WIDGETS)..."
+    MOD_NOTIF_W="$OBJ_DIR/mod_notifications_widgets.o"
+    # shellcheck disable=SC2086
+    "$CXX" -std=c++17 -O2 -Wall -Wextra $SHELL_INC -DSNOWLEOPARD_WITH_WIDGETS $GTK4_CFLAGS \
+        -c "$REPO_ROOT/src/snowleopard-shell/mod_notifications.cpp" -o "$MOD_NOTIF_W"
+    W_OBJS=()
+    for o in "${OBJS[@]}"; do
+        if [[ "$(basename "$o")" == "mod_notifications.o" ]]; then
+            W_OBJS+=("$MOD_NOTIF_W")
+        else
+            W_OBJS+=("$o")
+        fi
+    done
+    # shellcheck disable=SC2086
+    "$CXX" -std=c++17 -O2 "${W_OBJS[@]}" \
+        -o "$OUT_DIR/bin/snowleopard-shell-widgets" \
+        $GTK4_LIBS -lm -pthread
+
     # Symlinks multi-call para despacho CLI sub-milissegundo e compatibilidade retroativa
     for link_name in \
         snowleopard-dock \

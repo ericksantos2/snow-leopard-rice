@@ -8,6 +8,64 @@ use std::process::{Command, Stdio};
 const REPO_URL: &str = "https://github.com/ericksantos2/snow-leopard-rice";
 const RELEASES_URL: &str = "https://github.com/ericksantos2/snow-leopard-rice/releases";
 const ISSUES_URL: &str = "https://github.com/ericksantos2/snow-leopard-rice/issues";
+const LATEST_API_URL: &str = "https://api.github.com/repos/ericksantos2/snow-leopard-rice/releases/latest";
+const INSTALL_SH_URL: &str = "https://raw.githubusercontent.com/ericksantos2/snow-leopard-rice/main/install.sh";
+
+fn parse_ver_parts(v: &str) -> Vec<u64> {
+    let s = v.trim().trim_start_matches(['v', 'V']);
+    s.split(['.', '-', '+'])
+        .map(|p| p.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+fn is_newer_version(latest: &str, current: &str) -> bool {
+    if latest.is_empty() || current.is_empty() || current.starts_with("local") || current.starts_with("dev") {
+        return !latest.is_empty();
+    }
+    let a = parse_ver_parts(latest);
+    let b = parse_ver_parts(current);
+    let max_len = a.len().max(b.len());
+    for i in 0..max_len {
+        let av = *a.get(i).unwrap_or(&0);
+        let bv = *b.get(i).unwrap_or(&0);
+        if av != bv {
+            return av > bv;
+        }
+    }
+    false
+}
+
+fn fetch_latest_release_tag() -> Result<String, String> {
+    let out = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--max-time",
+            "8",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: snowleopard-settings",
+            LATEST_API_URL,
+        ])
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| format!("Falha ao executar curl: {e}"))?;
+    if !out.status.success() {
+        return Err("Não foi possível consultar o GitHub Releases.".to_string());
+    }
+    let val: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .map_err(|_| "Resposta inválida da API do GitHub.".to_string())?;
+    let tag = val
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if tag.is_empty() {
+        return Err("Nenhum release publicado encontrado.".to_string());
+    }
+    Ok(tag)
+}
 
 fn home_dir() -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/tmp".into()))
@@ -333,16 +391,86 @@ pub fn build_about_page(loc: &HashMap<String, String>) -> gtk4::Box {
     let btn_copy = gtk4::Button::with_label(&tr_s(loc, "about.copy_info", "Copiar Info"));
     btn_copy.add_css_class("sec-btn");
 
+    let btn_check = gtk4::Button::with_label(&tr_s(loc, "about.check_updates", "Procurar Atualizações"));
+    btn_check.add_css_class("sec-btn");
+
+    let btn_update = gtk4::Button::with_label(&tr_s(loc, "about.update_now", "Atualizar Agora"));
+    btn_update.add_css_class("aqua-btn");
+    btn_update.set_visible(false);
+
     btn_row.append(&btn_repo);
     btn_row.append(&btn_rel);
     btn_row.append(&btn_iss);
     btn_row.append(&btn_copy);
     links_card.append(&btn_row);
 
+    let upd_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    upd_row.set_margin_top(2);
+    upd_row.append(&btn_check);
+    upd_row.append(&btn_update);
+    links_card.append(&upd_row);
+
     let copy_status = gtk4::Label::new(None);
     copy_status.add_css_class("card-desc");
     copy_status.set_halign(gtk4::Align::Start);
+    copy_status.set_wrap(true);
     links_card.append(&copy_status);
+
+    {
+        let st_lbl = copy_status.clone();
+        let cur_ver = version.clone();
+        let b_check = btn_check.clone();
+        let b_upd = btn_update.clone();
+        let checking_msg = tr_s(loc, "about.checking_updates", "Verificando releases no GitHub...");
+        btn_check.connect_clicked(move |_| {
+            b_check.set_sensitive(false);
+            b_upd.set_visible(false);
+            st_lbl.set_text(&checking_msg);
+            let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
+            std::thread::spawn(move || {
+                let _ = tx.send(fetch_latest_release_tag());
+            });
+            let st_lbl2 = st_lbl.clone();
+            let cur_ver2 = cur_ver.clone();
+            let b_check2 = b_check.clone();
+            let b_upd2 = b_upd.clone();
+            gtk4::glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
+                match rx.try_recv() {
+                    Ok(Ok(tag)) => {
+                        b_check2.set_sensitive(true);
+                        if is_newer_version(&tag, &cur_ver2) {
+                            st_lbl2.set_text(&format!("✨ Nova versão disponível: {tag} (instalada: {cur_ver2})"));
+                            b_upd2.set_visible(true);
+                        } else {
+                            st_lbl2.set_text(&format!("✓ Você já está na versão mais recente ({tag})."));
+                        }
+                        gtk4::glib::ControlFlow::Break
+                    }
+                    Ok(Err(err)) => {
+                        b_check2.set_sensitive(true);
+                        st_lbl2.set_text(&format!("⚠ {err}"));
+                        gtk4::glib::ControlFlow::Break
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => gtk4::glib::ControlFlow::Continue,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        b_check2.set_sensitive(true);
+                        gtk4::glib::ControlFlow::Break
+                    }
+                }
+            });
+        });
+
+        btn_update.connect_clicked(|_| {
+            let cmd = format!(
+                "curl -fsSL '{INSTALL_SH_URL}' | bash; echo ''; read -r -p 'Pressione Enter para fechar...'"
+            );
+            let _ = Command::new("kitty")
+                .args(["-e", "bash", "-c", &cmd])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+        });
+    }
 
     {
         let summary_txt = format!(

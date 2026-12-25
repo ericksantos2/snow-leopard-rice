@@ -702,11 +702,45 @@ static void populateMenu(BarMenuState* st, const std::string& kind, int64_t vid,
             wfIpcCall("wm-actions/set-always-on-top", {{"view_id", vid}, {"state", !isOnTop}});
         }, hasWin);
         addSep(st->menuBox);
-        for (int ws = 1; ws <= 4; ++ws) {
+        int wsCount = 2;
+        int targetOutId = 1;
+        {
+            json outs = wfIpcCall("window-rules/list-outputs");
+            int gridW = 8, curX = 0;
+            double outW = 1920.0;
+            if (outs.is_array() && !outs.empty()) {
+                const auto& o = outs[0];
+                targetOutId = o.value("id", 1);
+                if (o.contains("workspace") && o["workspace"].is_object()) {
+                    curX = o["workspace"].value("x", 0);
+                    gridW = std::clamp(o["workspace"].value("grid_width", 8), 2, 8);
+                }
+                if (o.contains("geometry") && o["geometry"].is_object()) {
+                    outW = std::max(1.0, o["geometry"].value("width", 1920.0));
+                }
+            }
+            int maxOcc = 0;
+            json views = wfIpcCall("window-rules/list-views");
+            if (views.is_array()) {
+                for (const auto& v : views) {
+                    if (!v.is_object() || !v.value("mapped", false) || v.value("type", "") != "toplevel") continue;
+                    if (v.value("layer", "workspace") != "workspace" || v.value("parent", -1) > 0) continue;
+                    if (v.value("output-id", -1) != targetOutId) continue;
+                    double cx = 0.0;
+                    if (v.contains("geometry") && v["geometry"].is_object()) {
+                        cx = v["geometry"].value("x", 0.0) + v["geometry"].value("width", 0.0) * 0.5;
+                    }
+                    int wx = std::clamp(curX + static_cast<int>(std::floor(cx / outW)), 0, gridW - 1);
+                    if (wx > maxOcc) maxOcc = wx;
+                }
+            }
+            wsCount = std::clamp(std::max(maxOcc + 2, curX + 1), 2, gridW);
+        }
+        for (int ws = 1; ws <= wsCount; ++ws) {
             addItem(st, st->menuBox, "", "Mover para Workspace " + std::to_string(ws),
-                    "Super+Shift+" + std::to_string(ws), [vid, ws]() {
+                    "Super+Shift+" + std::to_string(ws), [vid, ws, targetOutId]() {
                 wfIpcCall("vswitch/send-view", {{"view_id", vid}, {"x", ws - 1}, {"y", 0}});
-                wfIpcCall("vswitch/set-workspace", {{"x", ws - 1}, {"y", 0}, {"output-id", 1}});
+                wfIpcCall("vswitch/set-workspace", {{"x", ws - 1}, {"y", 0}, {"output-id", targetOutId}});
             }, hasWin);
         }
     }

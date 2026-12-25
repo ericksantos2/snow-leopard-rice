@@ -93,11 +93,15 @@ window.tooltip label {
     transition: background 120ms ease;
 }
 
-/* ---- Centro: Workspaces com pílula Aqua ---- */
+/* ---- Centro: Workspaces dinâmicos com pílula Aqua ---- */
 #custom-ws1,
 #custom-ws2,
 #custom-ws3,
-#custom-ws4 {
+#custom-ws4,
+#custom-ws5,
+#custom-ws6,
+#custom-ws7,
+#custom-ws8 {
     color: #252b36;
     background: transparent;
     padding: 0 9px;
@@ -106,6 +110,21 @@ window.tooltip label {
     font-weight: 600;
     border: 1px solid transparent;
     transition: all 150ms ease;
+}
+
+#custom-ws1.hidden,
+#custom-ws2.hidden,
+#custom-ws3.hidden,
+#custom-ws4.hidden,
+#custom-ws5.hidden,
+#custom-ws6.hidden,
+#custom-ws7.hidden,
+#custom-ws8.hidden {
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+    border: none;
+    background: transparent;
 }
 
 widget:hover #custom-ws1,
@@ -119,7 +138,19 @@ widget:hover #custom-ws3,
 #custom-ws3.sl-hover,
 widget:hover #custom-ws4,
 #custom-ws4:hover,
-#custom-ws4.sl-hover {
+#custom-ws4.sl-hover,
+widget:hover #custom-ws5,
+#custom-ws5:hover,
+#custom-ws5.sl-hover,
+widget:hover #custom-ws6,
+#custom-ws6:hover,
+#custom-ws6.sl-hover,
+widget:hover #custom-ws7,
+#custom-ws7:hover,
+#custom-ws7.sl-hover,
+widget:hover #custom-ws8,
+#custom-ws8:hover,
+#custom-ws8.sl-hover {
     background: rgba(255, 255, 255, 0.58);
     border: 1px solid rgba(30, 40, 55, 0.16);
 }
@@ -127,7 +158,11 @@ widget:hover #custom-ws4,
 #custom-ws1.active,
 #custom-ws2.active,
 #custom-ws3.active,
-#custom-ws4.active {
+#custom-ws4.active,
+#custom-ws5.active,
+#custom-ws6.active,
+#custom-ws7.active,
+#custom-ws8.active {
     color: #ffffff;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 1px 2px rgba(0, 0, 0, 0.16);
     text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.28);

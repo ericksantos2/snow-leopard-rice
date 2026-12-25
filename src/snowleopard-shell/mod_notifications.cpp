@@ -310,6 +310,9 @@ struct NcState {
     GtkButton*  calTodayBtn   = nullptr;
     GtkWidget*  calBody       = nullptr;
     GtkWidget*  calendar      = nullptr;
+#ifdef SNOWLEOPARD_WITH_WIDGETS
+    GtkWidget*  extWidgetsBox = nullptr;
+#endif
     GtkLabel*   notifCountLbl = nullptr;
     GtkButton*  clearBtn      = nullptr;
     GtkWidget*  notifListBox  = nullptr;
@@ -910,6 +913,72 @@ static void ncAnimateOpen(NcState* st) {
     }
     resetCalendarToday(st);
     refreshTodayWidgets(st);
+#ifdef SNOWLEOPARD_WITH_WIDGETS
+    if (st->extWidgetsBox) {
+        while (GtkWidget* ch = gtk_widget_get_first_child(st->extWidgetsBox)) {
+            gtk_box_remove(GTK_BOX(st->extWidgetsBox), ch);
+        }
+        fs::path wdir = fs::path(homeDir()) / ".config/snowleopard/widgets";
+        std::error_code ec;
+        int found = 0;
+        if (fs::is_directory(wdir, ec)) {
+            for (const auto& ent : fs::directory_iterator(wdir, ec)) {
+                if (!ent.is_directory(ec)) continue;
+                fs::path mp = ent.path() / "manifest.json";
+                if (!fs::is_regular_file(mp, ec)) continue;
+                std::ifstream in(mp);
+                if (!in) continue;
+                try {
+                    json mj;
+                    in >> mj;
+                    if (!mj.is_object()) continue;
+                    std::string name = mj.value("name", ent.path().filename().string());
+                    std::string desc = mj.value("description", "");
+                    std::string exec = mj.value("exec", "");
+                    GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+                    GtkWidget* col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+                    gtk_widget_set_hexpand(col, TRUE);
+                    GtkWidget* nl = gtk_label_new(name.c_str());
+                    gtk_widget_add_css_class(nl, "notif-summary");
+                    gtk_widget_set_halign(nl, GTK_ALIGN_START);
+                    gtk_box_append(GTK_BOX(col), nl);
+                    if (!desc.empty()) {
+                        GtkWidget* dl = gtk_label_new(desc.c_str());
+                        gtk_widget_add_css_class(dl, "notif-body");
+                        gtk_widget_set_halign(dl, GTK_ALIGN_START);
+                        gtk_label_set_wrap(GTK_LABEL(dl), TRUE);
+                        gtk_box_append(GTK_BOX(col), dl);
+                    }
+                    gtk_box_append(GTK_BOX(row), col);
+                    if (!exec.empty()) {
+                        GtkWidget* runB = gtk_button_new_with_label("Abrir");
+                        gtk_widget_add_css_class(runB, "action-pill");
+                        auto* cmdCopy = new std::string(exec);
+                        g_signal_connect_data(
+                            runB, "clicked",
+                            G_CALLBACK(+[](GtkButton*, gpointer d) {
+                                std::string* cmd = static_cast<std::string*>(d);
+                                spawnArgv({"/bin/sh", "-c", *cmd});
+                            }),
+                            cmdCopy,
+                            +[](gpointer d, GClosure*) { delete static_cast<std::string*>(d); },
+                            static_cast<GConnectFlags>(0));
+                        gtk_box_append(GTK_BOX(row), runB);
+                    }
+                    gtk_box_append(GTK_BOX(st->extWidgetsBox), row);
+                    ++found;
+                } catch (...) {}
+            }
+        }
+        if (found == 0) {
+            GtkWidget* em = gtk_label_new("Nenhum widget em ~/.config/snowleopard/widgets/");
+            gtk_widget_add_css_class(em, "empty-label");
+            gtk_widget_set_halign(em, GTK_ALIGN_START);
+            gtk_label_set_wrap(GTK_LABEL(em), TRUE);
+            gtk_box_append(GTK_BOX(st->extWidgetsBox), em);
+        }
+    }
+#endif
     rebuildNotificationsList(st);
     if (!gtk_widget_get_visible(GTK_WIDGET(st->ncWin))) {
         st->ncCurMargin = static_cast<double>(NcState::HIDDEN_MARGIN);
@@ -959,6 +1028,72 @@ static void refreshLocaleLabels(NcState* st, bool recreateCalendar) {
     }
     resetCalendarToday(st);
     refreshTodayWidgets(st);
+#ifdef SNOWLEOPARD_WITH_WIDGETS
+    if (st->extWidgetsBox) {
+        while (GtkWidget* ch = gtk_widget_get_first_child(st->extWidgetsBox)) {
+            gtk_box_remove(GTK_BOX(st->extWidgetsBox), ch);
+        }
+        fs::path wdir = fs::path(homeDir()) / ".config/snowleopard/widgets";
+        std::error_code ec;
+        int found = 0;
+        if (fs::is_directory(wdir, ec)) {
+            for (const auto& ent : fs::directory_iterator(wdir, ec)) {
+                if (!ent.is_directory(ec)) continue;
+                fs::path mp = ent.path() / "manifest.json";
+                if (!fs::is_regular_file(mp, ec)) continue;
+                std::ifstream in(mp);
+                if (!in) continue;
+                try {
+                    json mj;
+                    in >> mj;
+                    if (!mj.is_object()) continue;
+                    std::string name = mj.value("name", ent.path().filename().string());
+                    std::string desc = mj.value("description", "");
+                    std::string exec = mj.value("exec", "");
+                    GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+                    GtkWidget* col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+                    gtk_widget_set_hexpand(col, TRUE);
+                    GtkWidget* nl = gtk_label_new(name.c_str());
+                    gtk_widget_add_css_class(nl, "notif-summary");
+                    gtk_widget_set_halign(nl, GTK_ALIGN_START);
+                    gtk_box_append(GTK_BOX(col), nl);
+                    if (!desc.empty()) {
+                        GtkWidget* dl = gtk_label_new(desc.c_str());
+                        gtk_widget_add_css_class(dl, "notif-body");
+                        gtk_widget_set_halign(dl, GTK_ALIGN_START);
+                        gtk_label_set_wrap(GTK_LABEL(dl), TRUE);
+                        gtk_box_append(GTK_BOX(col), dl);
+                    }
+                    gtk_box_append(GTK_BOX(row), col);
+                    if (!exec.empty()) {
+                        GtkWidget* runB = gtk_button_new_with_label("Abrir");
+                        gtk_widget_add_css_class(runB, "action-pill");
+                        auto* cmdCopy = new std::string(exec);
+                        g_signal_connect_data(
+                            runB, "clicked",
+                            G_CALLBACK(+[](GtkButton*, gpointer d) {
+                                std::string* cmd = static_cast<std::string*>(d);
+                                spawnArgv({"/bin/sh", "-c", *cmd});
+                            }),
+                            cmdCopy,
+                            +[](gpointer d, GClosure*) { delete static_cast<std::string*>(d); },
+                            static_cast<GConnectFlags>(0));
+                        gtk_box_append(GTK_BOX(row), runB);
+                    }
+                    gtk_box_append(GTK_BOX(st->extWidgetsBox), row);
+                    ++found;
+                } catch (...) {}
+            }
+        }
+        if (found == 0) {
+            GtkWidget* em = gtk_label_new("Nenhum widget em ~/.config/snowleopard/widgets/");
+            gtk_widget_add_css_class(em, "empty-label");
+            gtk_widget_set_halign(em, GTK_ALIGN_START);
+            gtk_label_set_wrap(GTK_LABEL(em), TRUE);
+            gtk_box_append(GTK_BOX(st->extWidgetsBox), em);
+        }
+    }
+#endif
     rebuildNotificationsList(st);
 }
 
@@ -1328,6 +1463,14 @@ static void buildUi(NcState* st) {
     st->calendar = gtk_calendar_new();
     gtk_box_append(GTK_BOX(calBody), st->calendar);
     gtk_box_append(GTK_BOX(todayBox), calCard);
+
+#ifdef SNOWLEOPARD_WITH_WIDGETS
+    // Extensible external widgets slot (only compiled into snowleopard-shell-widgets)
+    auto [extCard, extBody, extTitle] = makeWidgetCard("Widgets", "preferences-desktop-apps-symbolic");
+    (void)extTitle;
+    st->extWidgetsBox = extBody;
+    gtk_box_append(GTK_BOX(todayBox), extCard);
+#endif
 
     gtk_stack_add_named(st->stack, todayScroll, "today");
 

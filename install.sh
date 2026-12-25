@@ -61,6 +61,7 @@ main() {
     local WITH_BOOT=0
     local WITH_SAFE_SESSION=0
     local WITH_CEDILLA=0
+    local WITH_WIDGETS=0
     local NO_MENU=0
 
     log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -118,6 +119,7 @@ Outras opções:
   --with-boot             Ao final, executa sudo snowleopard-install-boot (Plymouth)
   --with-safe-session     Ao final, registra a sessão "Wayfire Segurança"
   --with-cedilla          Ao final, configura correção de cedilha (ç) para teclados internacionais (fcitx5)
+  --with-widgets          Usa a variante snowleopard-shell-widgets (com suporte a widgets externos)
   --no-menu               Não exibe o menu interativo de extras ao final da instalação
   -h, --help              Mostra esta ajuda
 
@@ -229,6 +231,10 @@ EOF
                 ;;
             --with-cedilla)
                 WITH_CEDILLA=1
+                shift
+                ;;
+            --with-widgets)
+                WITH_WIDGETS=1
                 shift
                 ;;
             --no-menu)
@@ -1251,6 +1257,11 @@ EOF
     if [[ "$MODE" != "configs-only" ]]; then
         log "Instalando binários compilados e plugins do Wayfire..."
         run_cmd cp -af --remove-destination "${STAGED_BINARIES_DIR}/bin/." "${HOME}/.local/bin/"
+        if [[ "$WITH_WIDGETS" -eq 1 && -f "${STAGED_BINARIES_DIR}/bin/snowleopard-shell-widgets" ]]; then
+            log "Ativando variante snowleopard-shell-widgets (suporte a widgets externos)..."
+            run_cmd cp -af --remove-destination "${STAGED_BINARIES_DIR}/bin/snowleopard-shell-widgets" "${HOME}/.local/bin/snowleopard-shell"
+        fi
+        run_cmd rm -f "${HOME}/.local/bin/snowleopard-shell-widgets"
         run_cmd cp -af --remove-destination "${STAGED_BINARIES_DIR}/lib/waybar-tooltip-guard.so" "${HOME}/.local/lib/"
         run_cmd cp -af --remove-destination "${STAGED_BINARIES_DIR}/lib/wayfire/." "${HOME}/.local/lib/wayfire/"
         ok "Binários e plugins instalados em ~/.local/bin e ~/.local/lib/wayfire."
