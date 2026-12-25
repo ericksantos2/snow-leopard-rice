@@ -456,6 +456,11 @@ button.wp-tile {
     font-size: 9px;
     font-weight: 700;
 }
+.mpv-warn {
+    font-size: 11px;
+    font-weight: 600;
+    color: #c62828;
+}
 .wp-folder-chip {
     background: rgba(30, 42, 62, 0.06);
     border: 1px solid rgba(30, 42, 62, 0.14);
@@ -663,6 +668,11 @@ button.wp-tile {
     margin: 5px;
     font-size: 9px;
     font-weight: 700;
+}
+.mpv-warn {
+    font-size: 11px;
+    font-weight: 600;
+    color: #ff5c5c;
 }
 .wp-folder-chip {
     background: rgba(255, 255, 255, 0.07);
@@ -2121,7 +2131,7 @@ fn main() {
         let mpv_warn = gtk4::Label::new(Some(
             "⚠ mpvpaper não encontrado. Para vídeos/GIFs em loop: yay -S mpvpaper",
         ));
-        mpv_warn.add_css_class("card-desc");
+        mpv_warn.add_css_class("mpv-warn");
         mpv_warn.set_halign(gtk4::Align::Start);
         mpv_warn.set_visible(!has_mpvpaper && cur_eng_idx > 0);
         eng_card.append(&mpv_warn);

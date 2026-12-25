@@ -430,6 +430,17 @@ extern "C" void sl_wallpaper_set(const char* image_path) {
     startSlideshowTimerIfNeeded();
 }
 
+extern "C" void sl_wallpaper_next() {
+    if (!g_slideEnabled || g_slideList.size() < 2) {
+        loadWallpaperSettings();
+    }
+    if (!g_slideEnabled || g_slideList.size() < 2) return;
+    g_slideIndex = (g_slideIndex + 1) % g_slideList.size();
+    const std::string& nextWp = g_slideList[g_slideIndex];
+    applyActiveWallpaper(nextWp, true);
+    startSlideshowTimerIfNeeded();
+}
+
 extern "C" void sl_wallpaper_reload() {
     std::string prev = g_imagePath;
     loadWallpaperSettings();

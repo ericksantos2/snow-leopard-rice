@@ -916,6 +916,19 @@ static void openDesktopMenu(DesktopState* st, double x, double y) {
     addCtxAction(box, pop, tr(st, "desktop.open_terminal", "Abrir Terminal Aqui"), [st]() {
         spawnArgv({"kitty", "--directory", st->desktopDir.string()});
     });
+    {
+        json cfg = loadSettingsJson();
+        bool slideOn = cfg.value("wallpaper_slideshow_enabled", false);
+        size_t slideCount = 0;
+        if (cfg.contains("wallpaper_slideshow_list") && cfg["wallpaper_slideshow_list"].is_array()) {
+            slideCount = cfg["wallpaper_slideshow_list"].size();
+        }
+        if (slideOn && slideCount >= 2) {
+            addCtxAction(box, pop, tr(st, "desktop.next_wp", "Próximo Wallpaper"), []() {
+                sl_wallpaper_next();
+            });
+        }
+    }
     addCtxAction(box, pop, tr(st, "desktop.change_wp", "Alterar Plano de Fundo..."), []() {
         spawnArgv({homeDir() + "/.local/bin/snowleopard-settings", "--tab", "wallpaper"});
     });

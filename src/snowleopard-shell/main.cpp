@@ -93,6 +93,8 @@ static gboolean onShellSocket(GIOChannel*, GIOCondition, gpointer) {
     if (msg.rfind("wallpaper:", 0) == 0) {
         std::string wp = msg.substr(10);
         sl_wallpaper_set(wp.c_str());
+    } else if (msg == "wallpaper-next") {
+        sl_wallpaper_next();
     } else if (msg == "wallpaper-reload") {
         sl_wallpaper_reload();
     } else if (msg == "reload") {
