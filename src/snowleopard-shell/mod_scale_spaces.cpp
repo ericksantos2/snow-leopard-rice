@@ -250,13 +250,7 @@ static void showForOutput(ScaleSpacesState* st, ScaleWin* sw, const json& outDat
         gtk_box_remove(GTK_BOX(sw->pill), ch);
     }
 
-    int maxOcc = 0;
     for (int idx = 0; idx < gridW; ++idx) {
-        if (!wsApps[idx].empty()) maxOcc = idx;
-    }
-    int visibleCount = std::clamp(std::max(maxOcc + 2, curWs + 1), 2, gridW);
-
-    for (int idx = 0; idx < visibleCount; ++idx) {
         GtkWidget* btn = gtk_button_new();
         gtk_widget_add_css_class(btn, "ws-card");
         if (idx == curWs) gtk_widget_add_css_class(btn, "active");
