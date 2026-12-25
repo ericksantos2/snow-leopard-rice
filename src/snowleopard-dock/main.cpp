@@ -3955,6 +3955,12 @@ static void onActivate(GtkApplication* app, gpointer) {
 extern "C" void sl_dock_init(GtkApplication* app) {
     onActivate(app, nullptr);
 }
+extern "C" void sl_dock_set_wallpaper(const char* path) {
+    if (!g_dock) return;
+    g_dock->settings.wallpaper = (path && *path) ? std::string(path) : std::string("");
+    g_dock->rebuildStaticWallpaperBlur();
+    if (g_dock->canvas) gtk_widget_queue_draw(g_dock->canvas);
+}
 extern "C" void sl_dock_reload() {
     onSigusr2(nullptr);
 }

@@ -183,7 +183,7 @@ static gboolean onFadeTick(GtkWidget*, GdkFrameClock*, gpointer d) {
         if (mw) mw->fadeTick = 0;
         return G_SOURCE_REMOVE;
     }
-    constexpr double DUR_US = 1000000.0; // 1s suave crossfade
+    constexpr double DUR_US = 2000000.0; // 2s suave crossfade
     gint64 now = g_get_monotonic_time();
     double u = std::clamp(double(now - mw->fadeStart) / DUR_US, 0.0, 1.0);
     if (u < 1.0 && g_animFpsLimit > 0 && mw->fadeLast > 0) {
@@ -193,7 +193,7 @@ static gboolean onFadeTick(GtkWidget*, GdkFrameClock*, gpointer d) {
         }
     }
     mw->fadeLast = now;
-    double ease = 1.0 - std::pow(1.0 - u, 3.0);
+    double ease = u * u * (3.0 - 2.0 * u); // smoothstep suave nos 2 extremos
     gtk_widget_set_opacity(mw->picFront, ease);
 
     if (u >= 1.0) {
@@ -292,6 +292,7 @@ static void applyActiveWallpaper(const std::string& path, bool fade) {
     if (eng == "video" || (eng == "gif" && isGifExt(path))) {
         if (startMpvpaper(path, eng == "gif")) {
             setWindowsVisible(false);
+            sl_dock_set_wallpaper("");
             return;
         }
     }
@@ -301,6 +302,7 @@ static void applyActiveWallpaper(const std::string& path, bool fade) {
     for (auto& [mon, mw] : g_monitors) {
         setMonitorImage(mw, mon, path, fade);
     }
+    sl_dock_set_wallpaper(path.c_str());
 }
 
 static void syncMonitors() {

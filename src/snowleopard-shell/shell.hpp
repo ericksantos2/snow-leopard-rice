@@ -339,6 +339,7 @@ void sl_wallpaper_reload();
 void sl_wallpaper_shutdown();
 
 void sl_dock_init(GtkApplication* app);
+void sl_dock_set_wallpaper(const char* path);
 void sl_dock_reload();
 void sl_dock_shutdown();
 
