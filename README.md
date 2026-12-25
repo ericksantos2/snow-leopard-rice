@@ -80,7 +80,7 @@ projeto-interface/
 
 ```bash
 sudo pacman -S --needed \
-  wayfire waybar hyprlock kitty nemo nemo-fileroller ffmpegthumbnailer wofi \
+  wayfire waybar hyprlock kitty nemo nemo-fileroller ffmpegthumbnailer playerctl wofi \
   gtk4 gtk4-layer-shell cairo gdk-pixbuf2 pango \
   python python-gobject python-cairo \
   wireplumber pipewire ffmpeg wlr-randr grim slurp swappy wl-clipboard \
