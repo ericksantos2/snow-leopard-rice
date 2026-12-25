@@ -74,4 +74,10 @@ EOF
     ok "Perfil inicial do fcitx5 criado (us-intl)."
 fi
 
+# 5. Silencia o aviso informativo "Wayland Diagnose" do fcitx5 no Wayfire
+mkdir -p "${HOME}/.config/fcitx5/conf"
+cat > "${HOME}/.config/fcitx5/conf/notifications.conf" << 'EOF'
+HiddenNotifications=wayland-diagnose-other
+EOF
+
 ok "Correção de cedilha aplicada! Faça logout/login para ativar em todos os aplicativos."

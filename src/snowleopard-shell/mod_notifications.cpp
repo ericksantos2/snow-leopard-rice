@@ -620,7 +620,10 @@ static void rebuildNotificationsList(NcState* st) {
     }
 
     std::string cntTitle = tr(st, "nc.notifs", "Notificações");
-    for (char& c : cntTitle) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    if (gchar* up = g_utf8_strup(cntTitle.c_str(), -1)) {
+        cntTitle = up;
+        g_free(up);
+    }
     cntTitle += " (" + std::to_string(st->notifications.size()) + ")";
     gtk_label_set_text(st->notifCountLbl, cntTitle.c_str());
 
