@@ -121,7 +121,7 @@ Outras opções:
   --with-safe-session     Ao final, registra a sessão "Wayfire Segurança"
   --with-cedilla          Ao final, configura correção de cedilha (ç) para teclados internacionais (fcitx5)
   --with-widgets          Usa a variante snowleopard-shell-widgets (com suporte a widgets externos)
-  --with-nemo-extras      Ao final, instala folder-color-nemo e nemo-preview via AUR (yay/paru)
+  --with-nemo-extras      Ao final, instala folder-color-nemo (pastas coloridas) via AUR (yay/paru)
   --no-menu               Não exibe o menu interativo de extras ao final da instalação
   -h, --help              Mostra esta ajuda
 
@@ -349,7 +349,7 @@ EOF
                 exit 1
             fi
             ok "Todas as dependências de runtime estão instaladas."
-            echo "  Dica opcional (AUR): nemo-preview (preview com Espaço) e folder-color-nemo (pastas coloridas)."
+            echo "  Dica opcional (AUR): folder-color-nemo (pastas coloridas no Nemo)."
         else
             # Fallback para distros não-Arch: verifica comandos essenciais e bindings GTK4
             local missing_items=()
@@ -1485,7 +1485,7 @@ IMEOF
             "Registrar sessão 'Wayfire Segurança' no login (requer sudo)"
             "Instalar tema de boot Plymouth (logo Arch — requer sudo)"
             "Corrigir cedilha (ç) — para teclados internacionais (fcitx5)"
-            "Extras do Nemo: pastas coloridas e preview com Espaço (AUR)"
+            "Pastas coloridas no Nemo: folder-color-nemo (AUR)"
         )
         local selected=(0 0 0 0 0)
         local cursor=0
@@ -1643,7 +1643,7 @@ IMEOF
     fi
 
     if [[ "$WITH_NEMO_EXTRAS" -eq 1 ]]; then
-        log "Instalando extras do Nemo (folder-color-nemo e nemo-preview via AUR)..."
+        log "Instalando pastas coloridas no Nemo (folder-color-nemo via AUR)..."
         local aur_helper=""
         if command -v yay >/dev/null 2>&1; then
             aur_helper="yay"
@@ -1652,15 +1652,15 @@ IMEOF
         fi
         if [[ -n "$aur_helper" ]]; then
             if [[ "$DRY_RUN" -eq 0 && ! -t 0 && -r /dev/tty ]]; then
-                "$aur_helper" -S --needed --noconfirm folder-color-nemo nemo-preview </dev/tty
+                "$aur_helper" -S --needed --noconfirm folder-color-nemo </dev/tty
             else
-                run_cmd "$aur_helper" -S --needed --noconfirm folder-color-nemo nemo-preview
+                run_cmd "$aur_helper" -S --needed --noconfirm folder-color-nemo
             fi
             run_cmd nemo -q 2>/dev/null || true
-            ok "Extras do Nemo instalados! Reinicie o Nemo se já estiver aberto."
+            ok "Pastas coloridas (folder-color-nemo) instaladas! Reinicie o Nemo se já estiver aberto."
         else
             warn "Nenhum helper do AUR encontrado (yay ou paru). Instale manualmente:"
-            echo "    yay -S folder-color-nemo nemo-preview"
+            echo "    yay -S folder-color-nemo"
         fi
     fi
 
