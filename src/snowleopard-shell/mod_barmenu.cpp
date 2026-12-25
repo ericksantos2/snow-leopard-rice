@@ -670,7 +670,12 @@ static void populateMenu(BarMenuState* st, const std::string& kind, int64_t vid,
             addItem(st, st->menuBox, "", isFs ? "Sair da Tela Cheia" : "Entrar em Tela Cheia", "Super+Shift+F", [vid, isFs]() {
                 wfIpcCall("wm-actions/set-fullscreen", {{"view_id", vid}, {"state", !isFs}});
             }, hasWin);
-            addItem(st, st->menuBox, "", "Mission Control", "Super+Tab", []() { sendDgram(runtimeDir() + "/snowleopard-mc.sock", "toggle"); });
+            addItem(st, st->menuBox, "", "Mission Control", "Super+Tab", []() {
+                g_timeout_add(40, +[](gpointer) -> gboolean {
+                    wfIpcCall("scale/toggle");
+                    return G_SOURCE_REMOVE;
+                }, nullptr);
+            });
             addItem(st, st->menuBox, "", "Todos os Workspaces (Expo)", "Super+`", []() { wfIpcCall("expo/toggle"); });
         }
         addSep(st->menuBox);
