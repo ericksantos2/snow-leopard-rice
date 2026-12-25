@@ -122,13 +122,27 @@ EOF
     ok "Perfil inicial do fcitx5 criado (us-intl)."
 fi
 
-# 7. Silencia definitivamente o aviso informativo "Wayland Diagnose" do fcitx5 (formato INI com seção [HiddenNotifications])
+# 7. Silencia definitivamente o aviso informativo "Wayland Diagnose" e oculta o tray icon do fcitx5
 mkdir -p "${HOME}/.config/fcitx5/conf"
 cat > "${HOME}/.config/fcitx5/conf/notifications.conf" << 'EOF'
 [HiddenNotifications]
 0=wayland-diagnose-other
 EOF
-ok "Aviso 'Wayland Diagnose' do fcitx5 silenciado."
+
+python3 - "${HOME}/.config/fcitx5/config" << 'PYEOF'
+import re, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8") if p.exists() else "[Behavior]\n"
+if "[Behavior]" not in txt:
+    txt += "\n[Behavior]\nDisabledAddons=notificationitem\n"
+elif re.search(r"^#?\s*DisabledAddons=", txt, flags=re.MULTILINE):
+    txt = re.sub(r"^#?\s*DisabledAddons=.*$", "DisabledAddons=notificationitem", txt, flags=re.MULTILINE)
+else:
+    txt = txt.replace("[Behavior]", "[Behavior]\nDisabledAddons=notificationitem", 1)
+p.write_text(txt, encoding="utf-8")
+PYEOF
+ok "Aviso 'Wayland Diagnose' e tray icon do fcitx5 desativados."
 
 # 8. Atualiza environment.d se fcitx5 estiver instalado
 ENV_CONF="${HOME}/.config/environment.d/snowleopard-input.conf"
