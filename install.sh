@@ -62,6 +62,7 @@ main() {
     local WITH_SAFE_SESSION=0
     local WITH_CEDILLA=0
     local WITH_WIDGETS=0
+    local WITH_NEMO_EXTRAS=0
     local NO_MENU=0
 
     log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -120,6 +121,7 @@ Outras opções:
   --with-safe-session     Ao final, registra a sessão "Wayfire Segurança"
   --with-cedilla          Ao final, configura correção de cedilha (ç) para teclados internacionais (fcitx5)
   --with-widgets          Usa a variante snowleopard-shell-widgets (com suporte a widgets externos)
+  --with-nemo-extras      Ao final, instala folder-color-nemo e nemo-preview via AUR (yay/paru)
   --no-menu               Não exibe o menu interativo de extras ao final da instalação
   -h, --help              Mostra esta ajuda
 
@@ -235,6 +237,10 @@ EOF
                 ;;
             --with-widgets)
                 WITH_WIDGETS=1
+                shift
+                ;;
+            --with-nemo-extras)
+                WITH_NEMO_EXTRAS=1
                 shift
                 ;;
             --no-menu)
@@ -1467,7 +1473,7 @@ IMEOF
         if [[ "$DRY_RUN" -eq 1 || "$NO_MENU" -eq 1 ]]; then
             return 0
         fi
-        if [[ "$WITH_SDDM" -eq 1 || "$WITH_BOOT" -eq 1 || "$WITH_SAFE_SESSION" -eq 1 || "$WITH_CEDILLA" -eq 1 ]]; then
+        if [[ "$WITH_SDDM" -eq 1 || "$WITH_BOOT" -eq 1 || "$WITH_SAFE_SESSION" -eq 1 || "$WITH_CEDILLA" -eq 1 || "$WITH_NEMO_EXTRAS" -eq 1 ]]; then
             return 0
         fi
         if [[ ! -r /dev/tty || ! -w /dev/tty ]]; then
@@ -1479,10 +1485,11 @@ IMEOF
             "Registrar sessão 'Wayfire Segurança' no login (requer sudo)"
             "Instalar tema de boot Plymouth (logo Arch — requer sudo)"
             "Corrigir cedilha (ç) — para teclados internacionais (fcitx5)"
+            "Extras do Nemo: pastas coloridas e preview com Espaço (AUR)"
         )
-        local selected=(0 0 0 0)
+        local selected=(0 0 0 0 0)
         local cursor=0
-        local total_rows=5   # 4 opções + 1 botão Finalizar/Aplicar
+        local total_rows=6   # 5 opções + 1 botão Finalizar/Aplicar
         local drawn=0
 
         # Garante restauração do cursor se usuário cancelar com Ctrl+C
@@ -1493,18 +1500,18 @@ IMEOF
 
         draw_menu() {
             if [[ "$drawn" -eq 1 ]]; then
-                # Volta para o início do bloco do menu (3 cabeçalho + 5 linhas + 1 rodapé = 9 linhas)
-                printf '\033[9A' >/dev/tty
+                # Volta para o início do bloco do menu (3 cabeçalho + 6 linhas + 1 rodapé = 10 linhas)
+                printf '\033[10A' >/dev/tty
             fi
             drawn=1
 
-            local sel_count=$(( selected[0] + selected[1] + selected[2] + selected[3] ))
+            local sel_count=$(( selected[0] + selected[1] + selected[2] + selected[3] + selected[4] ))
             printf '\r\033[2K\033[1;36m┌────────────────────────────────────────────────────────────────────┐\033[0m\n' >/dev/tty
             printf '\r\033[2K\033[1;36m│  Extras opcionais pós-instalação                                   │\033[0m\n' >/dev/tty
             printf '\r\033[2K\033[1;36m└────────────────────────────────────────────────────────────────────┘\033[0m\n' >/dev/tty
 
             local i mark prefix color_on color_off
-            for i in 0 1 2 3; do
+            for i in 0 1 2 3 4; do
                 if [[ "${selected[$i]}" -eq 1 ]]; then
                     mark="\033[1;32m[x]\033[0m"
                 else
@@ -1531,7 +1538,7 @@ IMEOF
                 action_label="Aplicar ${sel_count} extras selecionados e finalizar"
             fi
 
-            if [[ "$cursor" -eq 4 ]]; then
+            if [[ "$cursor" -eq 5 ]]; then
                 printf '\r\033[2K  \033[1;34m❯\033[0m \033[1;32m→ %s\033[0m\n' "$action_label" >/dev/tty
             else
                 printf '\r\033[2K    \033[2m→ %s\033[0m\n' "$action_label" >/dev/tty
@@ -1555,7 +1562,7 @@ IMEOF
                     cursor=$(( (cursor - 1 + total_rows) % total_rows ))
                     ;;
                 ' ')
-                    if [[ "$cursor" -lt 4 ]]; then
+                    if [[ "$cursor" -lt 5 ]]; then
                         selected[$cursor]=$(( 1 - selected[$cursor] ))
                     fi
                     ;;
@@ -1564,7 +1571,7 @@ IMEOF
                     break
                     ;;
                 'q'|'Q')
-                    selected=(0 0 0 0)
+                    selected=(0 0 0 0 0)
                     break
                     ;;
                 $'\x1b')
@@ -1580,7 +1587,7 @@ IMEOF
                         fi
                     else
                         # Esc puro -> pular
-                        selected=(0 0 0 0)
+                        selected=(0 0 0 0 0)
                         break
                     fi
                     ;;
@@ -1594,6 +1601,7 @@ IMEOF
         WITH_SAFE_SESSION="${selected[1]}"
         WITH_BOOT="${selected[2]}"
         WITH_CEDILLA="${selected[3]}"
+        WITH_NEMO_EXTRAS="${selected[4]}"
     }
 
     show_post_install_menu
@@ -1631,6 +1639,28 @@ IMEOF
             "${HOME}/.local/bin/snowleopard-install-cedilla" </dev/tty
         else
             run_cmd "${HOME}/.local/bin/snowleopard-install-cedilla"
+        fi
+    fi
+
+    if [[ "$WITH_NEMO_EXTRAS" -eq 1 ]]; then
+        log "Instalando extras do Nemo (folder-color-nemo e nemo-preview via AUR)..."
+        local aur_helper=""
+        if command -v yay >/dev/null 2>&1; then
+            aur_helper="yay"
+        elif command -v paru >/dev/null 2>&1; then
+            aur_helper="paru"
+        fi
+        if [[ -n "$aur_helper" ]]; then
+            if [[ "$DRY_RUN" -eq 0 && ! -t 0 && -r /dev/tty ]]; then
+                "$aur_helper" -S --needed --noconfirm folder-color-nemo nemo-preview </dev/tty
+            else
+                run_cmd "$aur_helper" -S --needed --noconfirm folder-color-nemo nemo-preview
+            fi
+            run_cmd nemo -q 2>/dev/null || true
+            ok "Extras do Nemo instalados! Reinicie o Nemo se já estiver aberto."
+        else
+            warn "Nenhum helper do AUR encontrado (yay ou paru). Instale manualmente:"
+            echo "    yay -S folder-color-nemo nemo-preview"
         fi
     fi
 
