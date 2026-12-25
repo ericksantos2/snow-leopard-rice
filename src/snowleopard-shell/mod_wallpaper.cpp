@@ -299,10 +299,21 @@ static void applyActiveWallpaper(const std::string& path, bool fade) {
 
     stopMpvpaper();
     setWindowsVisible(true);
-    // Prepara e inicia o crossfade de 2s do blur da Dock junto com o wallpaper (frame 0 sincronizado!)
-    sl_dock_transition_wallpaper(path.c_str(), fade);
+    // 1) Prepara os arquivos Retina (ffmpeg síncrono) para TODOS os monitores primeiro
+    //    sem deixar o fade da Dock avançar antes da hora.
     for (auto& [mon, mw] : g_monitors) {
         setMonitorImage(mw, mon, path, fade);
+    }
+    // 2) Agora dispara o crossfade de 2s da Dock e realinha o startUs dos monitores no mesmo frame 0!
+    sl_dock_transition_wallpaper(path.c_str(), fade);
+    if (fade) {
+        gint64 syncStart = g_get_monotonic_time();
+        for (auto& [_, mw] : g_monitors) {
+            if (mw && mw->fadeTick) {
+                mw->fadeStart = syncStart;
+                mw->fadeLast = 0;
+            }
+        }
     }
 }
 

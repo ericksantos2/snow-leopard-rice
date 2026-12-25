@@ -2168,9 +2168,9 @@ public:
             }
         }
         int stripH = FIXED_WIN_H + 36;
-        if (staticBlurSurf && !staticBlurNextSurf && cachedBlurWp == targetWp &&
-            cachedBlurMonW == monW && cachedBlurMonH == monH && cachedBlurStripH == stripH) {
-            return;
+        if (cachedBlurWp == targetWp && cachedBlurMonW == monW &&
+            cachedBlurMonH == monH && cachedBlurStripH == stripH) {
+            if (staticBlurNextSurf || staticBlurSurf) return;
         }
 
         // Constrói o novo blur ANTES de descartar o atual -> nunca perde o blur em nenhum frame!
@@ -3672,7 +3672,7 @@ public:
         if (monChanged) pinToPrimaryMonitor();
         applyCss();
         applyLayerMargins();
-        rebuildStaticWallpaperBlur();
+        rebuildStaticWallpaperBlur(true);
         if (langChanged || iconChanged || pillChanged || monChanged) {
             syncDock(true);
         } else {

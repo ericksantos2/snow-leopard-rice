@@ -903,9 +903,7 @@ def main() -> None:
             apply_wallpaper(cfg.get("wallpaper", ""))
         if only_wp:
             sync_sddm_and_hyprlock(cfg, dark, pal, lang_code)
-            if (RT_DIR / "snowleopard-shell.sock").exists():
-                send_dgram("snowleopard-dock.sock", b"reload")
-            else:
+            if not (RT_DIR / "snowleopard-shell.sock").exists():
                 signal_pidfile(RT_DIR / "snowleopard-dock.pid", signal.SIGUSR2)
                 send_dgram("snowleopard-dock.sock", b"reload")
             return
