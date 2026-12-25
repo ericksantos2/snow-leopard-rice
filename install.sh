@@ -1323,6 +1323,8 @@ EOF
             draw_variant_menu
         done
 
+        # Limpa qualquer tecla residual (\r/\n) do buffer do terminal antes de seguir
+        while IFS= read -rsn1 -t 0.05 _ </dev/tty; do :; done
         printf '\033[?25h\n' >/dev/tty
         WITH_WIDGETS="$cursor"
     }
@@ -1538,6 +1540,8 @@ IMEOF
             printf '\r\033[2K\033[2m  Tab / ↑↓: navegar  •  Espaço: marcar  •  Enter: confirmar  •  Esc/q: pular\033[0m\n' >/dev/tty
         }
 
+        # Limpa teclas residuais (\r/\n) antes de abrir o menu pós-instalação
+        while IFS= read -rsn1 -t 0.05 _ </dev/tty; do :; done
         draw_menu
 
         local key seq
@@ -1556,11 +1560,7 @@ IMEOF
                     fi
                     ;;
                 ''|$'\n'|$'\r')
-                    # Se nada estiver marcado e o cursor estiver em uma das 4 opções, marca ela
-                    local sel_count=$(( selected[0] + selected[1] + selected[2] + selected[3] ))
-                    if [[ "$sel_count" -eq 0 && "$cursor" -lt 4 ]]; then
-                        selected[$cursor]=1
-                    fi
+                    # Enter apenas confirma o que foi marcado explicitamente com Espaço
                     break
                     ;;
                 'q'|'Q')
