@@ -826,6 +826,7 @@ EOF
     local PRESERVED_PREFS=(
         ".config/snowleopard/settings.json"
         ".config/snowleopard/launchpad-groups.json"
+        ".config/snowleopard/desktop-positions.json"
         ".config/hypr/dock.json"
     )
 
@@ -842,6 +843,14 @@ EOF
                 fi
             fi
         done
+        # Preserva todas as seções [output:...] do wayfire.ini (resolução, Hz, posição, escala, rotação)
+        if [[ -f "${HOME}/.config/wayfire.ini" ]]; then
+            if [[ "$DRY_RUN" -eq 1 ]]; then
+                echo "  [dry-run] preservar seções [output:...] de ~/.config/wayfire.ini"
+            else
+                cp -a "${HOME}/.config/wayfire.ini" "${TMP_DIR}/preserved/wayfire.ini.prev"
+            fi
+        fi
     }
 
     restore_user_prefs_after_update() {
@@ -853,8 +862,75 @@ EOF
                 restored=1
             fi
         done
+        if [[ -f "${TMP_DIR}/preserved/wayfire.ini.prev" && -f "${HOME}/.config/wayfire.ini" ]]; then
+            python3 - "${TMP_DIR}/preserved/wayfire.ini.prev" "${HOME}/.config/wayfire.ini" << 'PYEOF'
+import re, sys
+from pathlib import Path
+
+prev_txt = Path(sys.argv[1]).read_text(encoding="utf-8", errors="ignore")
+cur_path = Path(sys.argv[2])
+cur_txt = cur_path.read_text(encoding="utf-8", errors="ignore")
+
+def parse_outputs(txt: str) -> dict[str, list[str]]:
+    outs: dict[str, list[str]] = {}
+    cur_sec = None
+    for line in txt.splitlines():
+        m = re.match(r"^\s*\[(output:[^\]]+)\]\s*$", line)
+        if m:
+            cur_sec = m.group(1).strip()
+            outs[cur_sec] = [line]
+            continue
+        if re.match(r"^\s*\[[^\]]+\]\s*$", line):
+            cur_sec = None
+            continue
+        if cur_sec is not None:
+            outs[cur_sec].append(line)
+    # Trim trailing blank lines inside each captured section
+    for k, lines in outs.items():
+        while lines and lines[-1].strip() == "":
+            lines.pop()
+    return outs
+
+saved_outs = parse_outputs(prev_txt)
+if saved_outs:
+    # Remove any [output:...] blocks that exist in saved_outs from cur_txt
+    out_lines: list[str] = []
+    cur_sec = None
+    emitted: set[str] = set()
+    for line in cur_txt.splitlines():
+        m = re.match(r"^\s*\[(output:[^\]]+)\]\s*$", line)
+        if m:
+            sec = m.group(1).strip()
+            if sec in saved_outs:
+                out_lines.extend(saved_outs[sec])
+                out_lines.append("")
+                emitted.add(sec)
+                cur_sec = sec
+            else:
+                out_lines.append(line)
+                cur_sec = None
+            continue
+        if re.match(r"^\s*\[[^\]]+\]\s*$", line):
+            cur_sec = None
+            out_lines.append(line)
+            continue
+        if cur_sec is not None:
+            continue
+        out_lines.append(line)
+
+    for sec, lines in saved_outs.items():
+        if sec not in emitted:
+            if out_lines and out_lines[-1].strip() != "":
+                out_lines.append("")
+            out_lines.extend(lines)
+            out_lines.append("")
+
+    cur_path.write_text("\n".join(out_lines).rstrip() + "\n", encoding="utf-8")
+PYEOF
+            restored=1
+        fi
         if [[ "$restored" -eq 1 ]]; then
-            ok "Preferências pessoais preservadas (settings.json, dock.json, launchpad-groups.json)."
+            ok "Preferências pessoais preservadas (settings.json, dock.json, launchpad-groups.json, desktop-positions.json e monitores [output:*])."
         fi
     }
 
