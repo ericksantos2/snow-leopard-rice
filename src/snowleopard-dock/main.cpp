@@ -592,6 +592,7 @@ static json wayfireCall(const std::string& method, const json& data = json::obje
 
 struct WayfireClient {
     int64_t     wfId      = -1;
+    int         pid       = -1;
     std::string address;
     std::string wclass;
     std::string title;
@@ -663,6 +664,7 @@ static bool queryWayfireClients(std::string& activeAddrOut, std::vector<WayfireC
         if (!v.value("mapped", false) || v.value("type", std::string()) != "toplevel") continue;
         WayfireClient wc;
         wc.wfId      = v.value("id", static_cast<int64_t>(-1));
+        wc.pid       = v.value("pid", -1);
         wc.address   = std::to_string(wc.wfId);
         wc.wclass     = v.value("app-id", std::string(""));
         wc.title      = v.value("title", std::string(""));
@@ -3071,13 +3073,50 @@ public:
             }
         }
 
-        // Group Spotify miniplayer (Chromium/Chrome window with "Spotify" in title) under "spotify"
-        auto effectiveClass = [](const WayfireClient& c) -> std::string {
+        // Group Spotify miniplayer (CEF Document PiP window reporting app-id "Chromium")
+        // under "spotify" by checking title AND process ownership (/proc/<pid>/{comm,cmdline}).
+        auto isSpotifyProcess = [](int pid) -> bool {
+            int cur = pid;
+            for (int depth = 0; depth < 3 && cur > 1; ++depth) {
+                std::string base = "/proc/" + std::to_string(cur);
+                {
+                    std::ifstream comm(base + "/comm");
+                    std::string s;
+                    if (comm && std::getline(comm, s) && toLower(s).find("spotify") != std::string::npos)
+                        return true;
+                }
+                {
+                    std::ifstream cmd(base + "/cmdline", std::ios::binary);
+                    if (cmd) {
+                        std::string s((std::istreambuf_iterator<char>(cmd)), std::istreambuf_iterator<char>());
+                        if (toLower(s).find("spotify") != std::string::npos) return true;
+                    }
+                }
+                // Walk up parent PID (ppid is 4th field in /proc/<pid>/stat after last ')')
+                std::ifstream statf(base + "/stat");
+                std::string line;
+                if (!statf || !std::getline(statf, line)) break;
+                size_t rp = line.rfind(')');
+                if (rp == std::string::npos || rp + 2 >= line.size()) break;
+                std::istringstream iss(line.substr(rp + 2));
+                char state = 0;
+                int ppid = -1;
+                if (!(iss >> state >> ppid)) break;
+                cur = ppid;
+            }
+            return false;
+        };
+
+        auto effectiveClass = [&](const WayfireClient& c) -> std::string {
             std::string lc = toLower(c.wclass);
             std::string lt = toLower(c.title);
-            if ((lc == "chromium" || lc == "google-chrome" || lc == "chrome") &&
-                lt.find("spotify") != std::string::npos) {
-                return "spotify";
+            if (lc == "chromium" || lc == "chromium-browser" || lc == "google-chrome" || lc == "chrome" || lc.empty()) {
+                if (lt.find("spotify") != std::string::npos ||
+                    lt.find("miniplayer") != std::string::npos ||
+                    lt.find("mini player") != std::string::npos ||
+                    isSpotifyProcess(c.pid)) {
+                    return "spotify";
+                }
             }
             return c.wclass;
         };

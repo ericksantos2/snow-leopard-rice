@@ -970,12 +970,29 @@ PYEOF
         fi
 
         python3 - "$HOME" <<'PYEOF'
-import os, re, shutil, sys
+import os, re, shutil, subprocess, sys
 from pathlib import Path
 
 home = Path(sys.argv[1])
+has_fcitx = bool(shutil.which("fcitx5"))
+has_pt_br = False
+try:
+    out = subprocess.check_output(["locale", "-a"], text=True, stderr=subprocess.DEVNULL)
+    has_pt_br = any(l.strip().lower().startswith("pt_br.utf") for l in out.splitlines())
+except Exception:
+    pass
 
-posix_block = """# SNOWLEOPARD_ENV_START
+im_lines_posix = (
+    'export GTK_IM_MODULE="fcitx"\n'
+    'export QT_IM_MODULE="fcitx"\n'
+    'export XMODIFIERS="@im=fcitx"\n'
+    if has_fcitx else
+    'export GTK_IM_MODULE="cedilla"\n'
+    'export QT_IM_MODULE="cedilla"\n'
+)
+lc_ctype_posix = 'export LC_CTYPE="pt_BR.UTF-8"\n' if has_pt_br else ''
+
+posix_block = f"""# SNOWLEOPARD_ENV_START
 case ":$PATH:" in
     *":$HOME/.local/bin:"*) ;;
     *) export PATH="$HOME/.local/bin:$PATH" ;;
@@ -984,7 +1001,9 @@ export WAYFIRE_PLUGIN_PATH="$HOME/.local/lib/wayfire:/usr/lib/wayfire"
 export WAYFIRE_PLUGIN_XML_PATH="/usr/share/wayfire/metadata"
 export XCURSOR_THEME="macOS"
 export XCURSOR_SIZE=24
-# SNOWLEOPARD_ENV_END
+export XCOMPOSEFILE="$HOME/.XCompose"
+export ELECTRON_OZONE_PLATFORM_HINT="auto"
+{lc_ctype_posix}{im_lines_posix}# SNOWLEOPARD_ENV_END
 """
 
 def upsert_block(path: Path, block: str) -> None:
@@ -1013,13 +1032,26 @@ if (home / ".zprofile").exists() or (home / ".zshrc").exists() or shutil.which("
 if (home / ".config" / "fish").exists() or shutil.which("fish"):
     fish_conf = home / ".config" / "fish" / "conf.d" / "snowleopard.fish"
     fish_conf.parent.mkdir(parents=True, exist_ok=True)
+    im_lines_fish = (
+        'set -gx GTK_IM_MODULE "fcitx"\n'
+        'set -gx QT_IM_MODULE "fcitx"\n'
+        'set -gx XMODIFIERS "@im=fcitx"\n'
+        if has_fcitx else
+        'set -gx GTK_IM_MODULE "cedilla"\n'
+        'set -gx QT_IM_MODULE "cedilla"\n'
+    )
+    lc_ctype_fish = 'set -gx LC_CTYPE "pt_BR.UTF-8"\n' if has_pt_br else ''
     fish_conf.write_text(
         "# Gerenciado pelo instalador Snow Leopard Modernized\n"
         "fish_add_path -p \"$HOME/.local/bin\"\n"
         "set -gx WAYFIRE_PLUGIN_PATH \"$HOME/.local/lib/wayfire:/usr/lib/wayfire\"\n"
         "set -gx WAYFIRE_PLUGIN_XML_PATH \"/usr/share/wayfire/metadata\"\n"
         "set -gx XCURSOR_THEME \"macOS\"\n"
-        "set -gx XCURSOR_SIZE 24\n",
+        "set -gx XCURSOR_SIZE 24\n"
+        "set -gx XCOMPOSEFILE \"$HOME/.XCompose\"\n"
+        "set -gx ELECTRON_OZONE_PLATFORM_HINT \"auto\"\n"
+        + lc_ctype_fish
+        + im_lines_fish,
         encoding="utf-8",
     )
 PYEOF
@@ -1153,7 +1185,7 @@ EOF
         chmod +x "${HOME}/.config/hypr/scripts/"*.py 2>/dev/null || true
         chmod +x "${HOME}/.config/waybar/scripts/"*.py 2>/dev/null || true
         if [[ -f "${HOME}/.config/snowleopard/XCompose" ]]; then
-            cp "${HOME}/.config/snowleopard/XCompose" "${HOME}/.XCompose"
+            install -m 644 "${HOME}/.config/snowleopard/XCompose" "${HOME}/.XCompose"
         fi
         # Habilita IME Wayland para ç/Ç em apps Chromium/Electron (Helium, Brave, Chrome, VS Code)
         for flags_file in \
@@ -1169,6 +1201,9 @@ EOF
                 printf '%s\n' "--enable-wayland-ime" "--ozone-platform-hint=auto" > "$flags_file"
             fi
         done
+        if locale -a 2>/dev/null | grep -qi '^pt_br\.utf'; then
+            echo "LC_CTYPE=pt_BR.UTF-8" >> "${HOME}/.config/environment.d/snowleopard-input.conf"
+        fi
         if command -v fcitx5 >/dev/null 2>&1; then
             cat >> "${HOME}/.config/environment.d/snowleopard-input.conf" << 'IMEOF'
 GTK_IM_MODULE=fcitx
