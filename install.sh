@@ -349,7 +349,7 @@ EOF
                 exit 1
             fi
             ok "Todas as dependências de runtime estão instaladas."
-            echo "  Dica opcional (AUR): folder-color-nemo (pastas coloridas no Nemo)."
+            echo "  Dica opcional (AUR): folder-color-nemo (pastas coloridas no Nemo) e mpvpaper (wallpapers de vídeo/GIF)."
         else
             # Fallback para distros não-Arch: verifica comandos essenciais e bindings GTK4
             local missing_items=()

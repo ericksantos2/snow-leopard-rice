@@ -334,6 +334,8 @@ inline json wfIpcCall(const std::string& method, const json& data = json::object
 extern "C" {
 void sl_wallpaper_init(GtkApplication* app, const char* initial_path);
 void sl_wallpaper_set(const char* image_path);
+void sl_wallpaper_reload();
+void sl_wallpaper_shutdown();
 
 void sl_dock_init(GtkApplication* app);
 void sl_dock_reload();

@@ -53,6 +53,14 @@ struct Settings {
     wallpaper: String,
     #[serde(default = "default_wallpaper_folders")]
     wallpaper_folders: Vec<String>,
+    #[serde(default = "default_wallpaper_engine")]
+    wallpaper_engine: String,
+    #[serde(default)]
+    wallpaper_slideshow_enabled: bool,
+    #[serde(default = "default_wallpaper_slideshow_interval")]
+    wallpaper_slideshow_interval: i32,
+    #[serde(default)]
+    wallpaper_slideshow_list: Vec<String>,
     #[serde(default = "default_icon_theme")]
     icon_theme: String,
     #[serde(default = "default_true")]
@@ -141,6 +149,12 @@ fn default_wallpaper() -> String {
 fn default_wallpaper_folders() -> Vec<String> {
     Vec::new()
 }
+fn default_wallpaper_engine() -> String {
+    "retina".to_string()
+}
+fn default_wallpaper_slideshow_interval() -> i32 {
+    60
+}
 
 fn detect_monitor_max_hz() -> i32 {
     let mut max_hz = 0;
@@ -189,6 +203,10 @@ impl Default for Settings {
             language: default_lang(),
             wallpaper: default_wallpaper(),
             wallpaper_folders: default_wallpaper_folders(),
+            wallpaper_engine: default_wallpaper_engine(),
+            wallpaper_slideshow_enabled: false,
+            wallpaper_slideshow_interval: default_wallpaper_slideshow_interval(),
+            wallpaper_slideshow_list: Vec::new(),
             icon_theme: default_icon_theme(),
             show_volume_mixer: true,
             blur_mode: default_blur_mode(),
@@ -416,6 +434,28 @@ button.wp-tile {
     font-weight: 500;
     margin-top: 3px;
 }
+.wp-order-badge {
+    background: #2080eb;
+    color: #ffffff;
+    border: 1.5px solid #ffffff;
+    border-radius: 999px;
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0 5px;
+    margin: 5px;
+    font-size: 11px;
+    font-weight: 700;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.wp-type-badge {
+    background: rgba(15, 20, 30, 0.78);
+    color: #f4f7fb;
+    border-radius: 5px;
+    padding: 1px 5px;
+    margin: 5px;
+    font-size: 9px;
+    font-weight: 700;
+}
 .wp-folder-chip {
     background: rgba(30, 42, 62, 0.06);
     border: 1px solid rgba(30, 42, 62, 0.14);
@@ -601,6 +641,28 @@ button.wp-tile {
     color: #d4d4d4;
     font-weight: 500;
     margin-top: 3px;
+}
+.wp-order-badge {
+    background: #2080eb;
+    color: #ffffff;
+    border: 1.5px solid rgba(255, 255, 255, 0.90);
+    border-radius: 999px;
+    min-width: 22px;
+    min-height: 22px;
+    padding: 0 5px;
+    margin: 5px;
+    font-size: 11px;
+    font-weight: 700;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.50);
+}
+.wp-type-badge {
+    background: rgba(0, 0, 0, 0.72);
+    color: #f4f7fb;
+    border-radius: 5px;
+    padding: 1px 5px;
+    margin: 5px;
+    font-size: 9px;
+    font-weight: 700;
 }
 .wp-folder-chip {
     background: rgba(255, 255, 255, 0.07);
@@ -793,6 +855,20 @@ fn keyval_to_wayfire_binding(keyval: gdk::Key, state: gdk::ModifierType) -> Opti
     Some(parts.join(" "))
 }
 
+fn wp_is_video(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| matches!(e.to_lowercase().as_str(), "mp4" | "mkv" | "mov" | "webm" | "m4v"))
+        .unwrap_or(false)
+}
+
+fn wp_is_gif(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| matches!(e.to_lowercase().as_str(), "gif" | "apng"))
+        .unwrap_or(false)
+}
+
 fn list_wallpapers(folders: &[String]) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -804,7 +880,10 @@ fn list_wallpapers(folders: &[String]) -> Vec<PathBuf> {
                 if p.is_file() {
                     if let Some(ext) = p.extension().and_then(|e| e.to_str()) {
                         let ext_l = ext.to_lowercase();
-                        if matches!(ext_l.as_str(), "jpg" | "jpeg" | "png" | "webp") {
+                        if matches!(
+                            ext_l.as_str(),
+                            "jpg" | "jpeg" | "png" | "webp" | "gif" | "apng" | "mp4" | "mkv" | "mov" | "webm" | "m4v"
+                        ) {
                             if seen.insert(p.clone()) {
                                 files.push(p);
                             }
@@ -1991,11 +2070,137 @@ fn main() {
         btn_add_folder.set_valign(gtk4::Align::Center);
         wp_top.append(&btn_add_folder);
 
-        let btn_pick_wp = gtk4::Button::with_label(&tr_s(&loc, "wp.choose", "Escolher Imagem..."));
+        let btn_pick_wp = gtk4::Button::with_label(&tr_s(&loc, "wp.choose", "Escolher Mídia..."));
         btn_pick_wp.add_css_class("aqua-btn");
         btn_pick_wp.set_valign(gtk4::Align::Center);
         wp_top.append(&btn_pick_wp);
         wp_pane.append(&wp_top);
+
+        // Engine & Slideshow Card
+        let eng_card = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
+        eng_card.add_css_class("pref-card");
+
+        let eng_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        let eng_col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        eng_col.set_hexpand(true);
+        let eng_lbl = gtk4::Label::new(Some("Motor de Wallpaper"));
+        eng_lbl.add_css_class("card-label");
+        eng_lbl.set_halign(gtk4::Align::Start);
+        let eng_desc = gtk4::Label::new(Some(
+            "Retina usa filtro Lanczos + Unsharp; GIF e Vídeo rodam sem filtros para economizar GPU.",
+        ));
+        eng_desc.add_css_class("card-desc");
+        eng_desc.set_halign(gtk4::Align::Start);
+        eng_desc.set_wrap(true);
+        eng_col.append(&eng_lbl);
+        eng_col.append(&eng_desc);
+
+        let eng_items = [
+            "Retina / Aprimorado (Lanczos + Unsharp)",
+            "GIF Animado (sem filtro)",
+            "Vídeo (mpvpaper, sem filtro)",
+        ];
+        let eng_dd = gtk4::DropDown::from_strings(&eng_items);
+        eng_dd.set_valign(gtk4::Align::Center);
+        let cur_eng = settings.borrow().wallpaper_engine.clone();
+        let cur_eng_idx = match cur_eng.as_str() {
+            "gif" => 1,
+            "video" => 2,
+            _ => 0,
+        };
+        eng_dd.set_selected(cur_eng_idx);
+        eng_row.append(&eng_col);
+        eng_row.append(&eng_dd);
+        eng_card.append(&eng_row);
+
+        let has_mpvpaper = Command::new("sh")
+            .args(["-c", "command -v mpvpaper >/dev/null 2>&1"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        let mpv_warn = gtk4::Label::new(Some(
+            "⚠ mpvpaper não encontrado. Para vídeos/GIFs em loop: yay -S mpvpaper",
+        ));
+        mpv_warn.add_css_class("card-desc");
+        mpv_warn.set_halign(gtk4::Align::Start);
+        mpv_warn.set_visible(!has_mpvpaper && cur_eng_idx > 0);
+        eng_card.append(&mpv_warn);
+
+        {
+            let st_e = settings.clone();
+            let mw = mpv_warn.clone();
+            eng_dd.connect_selected_notify(move |dd| {
+                let idx = dd.selected();
+                let key = match idx {
+                    1 => "gif",
+                    2 => "video",
+                    _ => "retina",
+                };
+                st_e.borrow_mut().wallpaper_engine = key.to_string();
+                save_settings(&st_e.borrow());
+                mw.set_visible(!has_mpvpaper && idx > 0);
+                run_apply_theme(&["--wallpaper-only", "--wallpaper-reload"]);
+            });
+        }
+
+        // Slideshow toggle + interval (min 30s)
+        let slide_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        let slide_col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        slide_col.set_hexpand(true);
+        let slide_lbl = gtk4::Label::new(Some("Slide de Wallpapers (Fade Suave)"));
+        slide_lbl.add_css_class("card-label");
+        slide_lbl.set_halign(gtk4::Align::Start);
+        let slide_desc = gtk4::Label::new(Some(
+            "Clique nos wallpapers na ordem desejada. Segure Shift+Clique para selecionar um intervalo.",
+        ));
+        slide_desc.add_css_class("card-desc");
+        slide_desc.set_halign(gtk4::Align::Start);
+        slide_desc.set_wrap(true);
+        slide_col.append(&slide_lbl);
+        slide_col.append(&slide_desc);
+
+        let slide_sw = gtk4::Switch::new();
+        slide_sw.set_active(settings.borrow().wallpaper_slideshow_enabled);
+        slide_sw.set_valign(gtk4::Align::Center);
+
+        let int_lbl = gtk4::Label::new(Some("Intervalo (s):"));
+        int_lbl.add_css_class("card-desc");
+        int_lbl.set_valign(gtk4::Align::Center);
+
+        let int_adj = gtk4::Adjustment::new(
+            settings.borrow().wallpaper_slideshow_interval.max(30) as f64,
+            30.0,
+            86400.0,
+            10.0,
+            60.0,
+            0.0,
+        );
+        let int_spin = gtk4::SpinButton::new(Some(&int_adj), 1.0, 0);
+        int_spin.set_valign(gtk4::Align::Center);
+        int_spin.set_sensitive(settings.borrow().wallpaper_slideshow_enabled);
+
+        slide_row.append(&slide_col);
+        slide_row.append(&int_lbl);
+        slide_row.append(&int_spin);
+        slide_row.append(&slide_sw);
+        eng_card.append(&slide_row);
+
+        let sel_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        let sel_status_lbl = gtk4::Label::new(None);
+        sel_status_lbl.add_css_class("card-desc");
+        sel_status_lbl.set_hexpand(true);
+        sel_status_lbl.set_halign(gtk4::Align::Start);
+
+        let btn_sel_all = gtk4::Button::with_label("Selecionar Todos");
+        btn_sel_all.add_css_class("sec-btn");
+        let btn_sel_clear = gtk4::Button::with_label("Limpar Seleção");
+        btn_sel_clear.add_css_class("sec-btn");
+
+        sel_bar.append(&sel_status_lbl);
+        sel_bar.append(&btn_sel_all);
+        sel_bar.append(&btn_sel_clear);
+        eng_card.append(&sel_bar);
+        wp_pane.append(&eng_card);
 
         // Wallpaper Folders Card (add/remove folders)
         let folders_card = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
@@ -2030,7 +2235,9 @@ fn main() {
         wp_scroll.set_child(Some(&wp_flow));
         wp_pane.append(&wp_scroll);
 
-        let wp_tiles: Rc<RefCell<Vec<(String, gtk4::Button)>>> = Rc::new(RefCell::new(Vec::new()));
+        let wp_tiles: Rc<RefCell<Vec<(String, gtk4::Button, gtk4::Label)>>> = Rc::new(RefCell::new(Vec::new()));
+        let wp_last_idx: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
+        let wp_all_paths: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
         let wp_gen: Rc<Cell<u64>> = Rc::new(Cell::new(0));
         let folders_empty_txt = tr_s(
             &loc,
@@ -2038,12 +2245,114 @@ fn main() {
             "Nenhuma pasta adicionada. Clique em \"+ Adicionar Pasta\" para incluir wallpapers.",
         );
 
+        let refresh_wp_badges: Rc<dyn Fn()> = {
+            let st_b = settings.clone();
+            let tiles_b = wp_tiles.clone();
+            let status_b = sel_status_lbl.clone();
+            Rc::new(move || {
+                let cfg = st_b.borrow();
+                let active_wp = &cfg.wallpaper;
+                let slide_on = cfg.wallpaper_slideshow_enabled;
+                let list = &cfg.wallpaper_slideshow_list;
+                if slide_on {
+                    status_b.set_text(&format!(
+                        "{} wallpaper(s) no slide (ordem numérica nos cards)",
+                        list.len()
+                    ));
+                } else {
+                    status_b.set_text(&format!(
+                        "Clique para definir o atual • {} marcado(s) para slide",
+                        list.len()
+                    ));
+                }
+                for (p, btn, badge) in tiles_b.borrow().iter() {
+                    if let Some(pos) = list.iter().position(|x| x == p) {
+                        badge.set_text(&format!("{}", pos + 1));
+                        badge.set_visible(true);
+                        if slide_on {
+                            btn.add_css_class("selected");
+                        } else if p == active_wp {
+                            btn.add_css_class("selected");
+                        } else {
+                            btn.remove_css_class("selected");
+                        }
+                    } else {
+                        badge.set_visible(false);
+                        if !slide_on && p == active_wp {
+                            btn.add_css_class("selected");
+                        } else {
+                            btn.remove_css_class("selected");
+                        }
+                    }
+                }
+            })
+        };
+
+        {
+            let st_s = settings.clone();
+            let spin_s = int_spin.clone();
+            let rfb = refresh_wp_badges.clone();
+            slide_sw.connect_state_set(move |_, active| {
+                st_s.borrow_mut().wallpaper_slideshow_enabled = active;
+                save_settings(&st_s.borrow());
+                spin_s.set_sensitive(active);
+                rfb();
+                run_apply_theme(&["--wallpaper-only", "--wallpaper-reload"]);
+                glib::Propagation::Proceed
+            });
+        }
+        {
+            let st_i = settings.clone();
+            int_spin.connect_value_changed(move |sp| {
+                let val = (sp.value() as i32).max(30);
+                st_i.borrow_mut().wallpaper_slideshow_interval = val;
+                save_settings(&st_i.borrow());
+                run_apply_theme(&["--wallpaper-only", "--wallpaper-reload"]);
+            });
+        }
+        {
+            let st_a = settings.clone();
+            let all_p = wp_all_paths.clone();
+            let rfb = refresh_wp_badges.clone();
+            btn_sel_all.connect_clicked(move |_| {
+                {
+                    let mut cfg = st_a.borrow_mut();
+                    for p in all_p.borrow().iter() {
+                        if !cfg.wallpaper_slideshow_list.contains(p) {
+                            cfg.wallpaper_slideshow_list.push(p.clone());
+                        }
+                    }
+                    save_settings(&cfg);
+                }
+                rfb();
+                run_apply_theme(&["--wallpaper-only", "--wallpaper-reload"]);
+            });
+        }
+        {
+            let st_c = settings.clone();
+            let last_c = wp_last_idx.clone();
+            let rfb = refresh_wp_badges.clone();
+            btn_sel_clear.connect_clicked(move |_| {
+                {
+                    let mut cfg = st_c.borrow_mut();
+                    cfg.wallpaper_slideshow_list.clear();
+                    save_settings(&cfg);
+                }
+                last_c.set(None);
+                rfb();
+                run_apply_theme(&["--wallpaper-only", "--wallpaper-reload"]);
+            });
+        }
+
         let rebuild_wp_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let rebuild_wp: Rc<dyn Fn()> = {
             let st_r = settings.clone();
             let flow_r = wp_flow.clone();
             let fflow_r = folders_flow.clone();
             let tiles_r = wp_tiles.clone();
+            let all_p_r = wp_all_paths.clone();
+            let last_r = wp_last_idx.clone();
+            let rfb_r = refresh_wp_badges.clone();
             let cur_lbl_r = wp_cur_lbl.clone();
             let tpl_r = wp_cur_tpl.clone();
             let gen_r = wp_gen.clone();
@@ -2106,14 +2415,16 @@ fn main() {
                     flow_r.remove(&ch);
                 }
                 tiles_r.borrow_mut().clear();
+                all_p_r.borrow_mut().clear();
+                last_r.set(None);
 
                 let wallpapers = list_wallpapers(&folders);
-                let active_wp = st_r.borrow().wallpaper.clone();
                 let mut pics_for_bg: Vec<gtk4::Picture> = Vec::new();
                 let mut missing_thumbs: Vec<(usize, PathBuf, PathBuf)> = Vec::new();
 
                 for (idx, wp_path) in wallpapers.into_iter().enumerate() {
                     let full_str = wp_path.to_string_lossy().to_string();
+                    all_p_r.borrow_mut().push(full_str.clone());
                     let short_name = wp_path
                         .file_stem()
                         .map(|s| s.to_string_lossy().to_string())
@@ -2121,14 +2432,29 @@ fn main() {
 
                     let tile_btn = gtk4::Button::new();
                     tile_btn.add_css_class("wp-tile");
-                    if full_str == active_wp {
-                        tile_btn.add_css_class("selected");
-                    }
                     let col = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+
+                    let ov = gtk4::Overlay::new();
                     let pic = gtk4::Picture::new();
                     pic.add_css_class("wp-pic");
                     pic.set_size_request(158, 92);
                     pic.set_content_fit(gtk4::ContentFit::Cover);
+                    ov.set_child(Some(&pic));
+
+                    let order_badge = gtk4::Label::new(None);
+                    order_badge.add_css_class("wp-order-badge");
+                    order_badge.set_halign(gtk4::Align::End);
+                    order_badge.set_valign(gtk4::Align::Start);
+                    order_badge.set_visible(false);
+                    ov.add_overlay(&order_badge);
+
+                    if wp_is_video(&wp_path) || wp_is_gif(&wp_path) {
+                        let tbadge = gtk4::Label::new(Some(if wp_is_video(&wp_path) { "VÍDEO" } else { "GIF" }));
+                        tbadge.add_css_class("wp-type-badge");
+                        tbadge.set_halign(gtk4::Align::Start);
+                        tbadge.set_valign(gtk4::Align::End);
+                        ov.add_overlay(&tbadge);
+                    }
 
                     if let Some(thumb) = thumb_path_for(&wp_path) {
                         if thumb.exists() {
@@ -2143,12 +2469,16 @@ fn main() {
                     nlbl.add_css_class("wp-name");
                     nlbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
                     nlbl.set_max_width_chars(20);
-                    col.append(&pic);
+                    col.append(&ov);
                     col.append(&nlbl);
                     tile_btn.set_child(Some(&col));
 
+                    let gest = gtk4::GestureClick::new();
+                    gest.set_button(1);
                     let st = st_r.clone();
-                    let tiles_c = tiles_r.clone();
+                    let all_p_c = all_p_r.clone();
+                    let last_c = last_r.clone();
+                    let rfb_c = rfb_r.clone();
                     let cur_lbl_c = cur_lbl_r.clone();
                     let tpl_c = tpl_r.clone();
                     let fs_c = full_str.clone();
@@ -2156,29 +2486,94 @@ fn main() {
                         .file_name()
                         .map(|s| s.to_string_lossy().to_string())
                         .unwrap_or_default();
-                    tile_btn.connect_clicked(move |_| {
-                        st.borrow_mut().wallpaper = fs_c.clone();
-                        save_settings(&st.borrow());
-                        cur_lbl_c.set_text(&tpl_c.replace("{name}", &sn_c));
-                        for (p, b) in tiles_c.borrow().iter() {
-                            if p == &fs_c {
-                                b.add_css_class("selected");
+                    gest.connect_pressed(move |g, _, _, _| {
+                        let shift = g.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
+                        let slide_on = st.borrow().wallpaper_slideshow_enabled;
+                        if shift {
+                            let all_vec = all_p_c.borrow();
+                            let start = last_c.get().unwrap_or(idx);
+                            let mut cfg = st.borrow_mut();
+                            if start <= idx {
+                                for k in start..=idx {
+                                    if let Some(p) = all_vec.get(k) {
+                                        if !cfg.wallpaper_slideshow_list.contains(p) {
+                                            cfg.wallpaper_slideshow_list.push(p.clone());
+                                        }
+                                    }
+                                }
                             } else {
-                                b.remove_css_class("selected");
+                                for k in (idx..=start).rev() {
+                                    if let Some(p) = all_vec.get(k) {
+                                        if !cfg.wallpaper_slideshow_list.contains(p) {
+                                            cfg.wallpaper_slideshow_list.push(p.clone());
+                                        }
+                                    }
+                                }
                             }
+                            save_settings(&cfg);
+                            drop(cfg);
+                            last_c.set(Some(idx));
+                            rfb_c();
+                            run_apply_theme(&["--wallpaper-only", "--wallpaper-reload"]);
+                            return;
                         }
-                        run_apply_theme(&["--wallpaper-only"]);
+                        last_c.set(Some(idx));
+                        if slide_on {
+                            {
+                                let mut cfg = st.borrow_mut();
+                                if let Some(pos) = cfg.wallpaper_slideshow_list.iter().position(|x| x == &fs_c) {
+                                    cfg.wallpaper_slideshow_list.remove(pos);
+                                } else {
+                                    cfg.wallpaper_slideshow_list.push(fs_c.clone());
+                                    if cfg.wallpaper_slideshow_list.len() == 1 {
+                                        cfg.wallpaper = fs_c.clone();
+                                    }
+                                }
+                                save_settings(&cfg);
+                            }
+                            rfb_c();
+                            run_apply_theme(&["--wallpaper-only", "--wallpaper-reload"]);
+                        } else {
+                            st.borrow_mut().wallpaper = fs_c.clone();
+                            save_settings(&st.borrow());
+                            cur_lbl_c.set_text(&tpl_c.replace("{name}", &sn_c));
+                            rfb_c();
+                            run_apply_theme(&["--wallpaper-only"]);
+                        }
                     });
+                    tile_btn.add_controller(gest);
 
                     flow_r.append(&tile_btn);
-                    tiles_r.borrow_mut().push((full_str, tile_btn));
+                    tiles_r.borrow_mut().push((full_str, tile_btn, order_badge));
                 }
+
+                rfb_r();
 
                 if !missing_thumbs.is_empty() {
                     let (tx, rx) = mpsc::channel::<(usize, PathBuf)>();
                     std::thread::spawn(move || {
                         for (idx, src, dst) in missing_thumbs {
-                            if let Ok(pb) = Pixbuf::from_file_at_scale(&src, 172, 104, false) {
+                            if wp_is_video(&src) || wp_is_gif(&src) {
+                                let ok = Command::new("ffmpeg")
+                                    .args([
+                                        "-y",
+                                        "-loglevel",
+                                        "error",
+                                        "-i",
+                                        &src.to_string_lossy(),
+                                        "-vf",
+                                        "scale=172:104:force_original_aspect_ratio=increase,crop=172:104",
+                                        "-frames:v",
+                                        "1",
+                                        &dst.to_string_lossy(),
+                                    ])
+                                    .status()
+                                    .map(|s| s.success())
+                                    .unwrap_or(false);
+                                if ok && dst.exists() {
+                                    let _ = tx.send((idx, dst));
+                                }
+                            } else if let Ok(pb) = Pixbuf::from_file_at_scale(&src, 172, 104, false) {
                                 if pb.savev(&dst, "jpeg", &[("quality", "82")]).is_ok() {
                                     let _ = tx.send((idx, dst));
                                 }
@@ -2244,8 +2639,9 @@ fn main() {
             btn_pick_wp.connect_clicked(move |_| {
                 let dlg = gtk4::FileDialog::builder().title(&dlg_title).build();
                 let filter = gtk4::FileFilter::new();
-                filter.set_name(Some("Images"));
+                filter.set_name(Some("Imagens, GIFs e Vídeos"));
                 filter.add_mime_type("image/*");
+                filter.add_mime_type("video/*");
                 let filters = gio::ListStore::new::<gtk4::FileFilter>();
                 filters.append(&filter);
                 dlg.set_filters(Some(&filters));

@@ -60,6 +60,7 @@ static void removePidFiles() {
 static void reloadAllModules() {
     json cfg = loadSettingsJson();
     applyProcessLocale(cfg);
+    sl_wallpaper_reload();
     sl_dock_reload();
     sl_launchpad_reload();
     sl_mission_control_reload();
@@ -92,6 +93,8 @@ static gboolean onShellSocket(GIOChannel*, GIOCondition, gpointer) {
     if (msg.rfind("wallpaper:", 0) == 0) {
         std::string wp = msg.substr(10);
         sl_wallpaper_set(wp.c_str());
+    } else if (msg == "wallpaper-reload") {
+        sl_wallpaper_reload();
     } else if (msg == "reload") {
         reloadAllModules();
     } else if (msg == "toggle-nc") {
@@ -264,6 +267,7 @@ int main(int argc, char** argv) {
     sl_downloads_fan_shutdown();
     sl_launchpad_shutdown();
     sl_dock_shutdown();
+    sl_wallpaper_shutdown();
 
     if (g_shellSockFd >= 0) close(g_shellSockFd);
     unlink(shellSockPath().c_str());
