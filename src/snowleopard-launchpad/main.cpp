@@ -649,7 +649,7 @@ window.lp-win {
 }
 overlay.lp-root {
     background: )CSS"
-       << (cfg.darkMode ? "rgba(10, 13, 20, 0.74)" : "rgba(18, 24, 38, 0.54)") << R"CSS(;
+       << (cfg.darkMode ? "rgba(12, 12, 12, 0.74)" : "rgba(18, 24, 38, 0.54)") << R"CSS(;
 }
 .lp-backdrop {
     background: transparent;
@@ -752,7 +752,7 @@ box.lp-group-plate {
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
 }
 box.lp-modal-bg {
-    background: rgba(8, 11, 18, 0.46);
+    background: )CSS" << (cfg.darkMode ? "rgba(10, 10, 10, 0.48)" : "rgba(8, 11, 18, 0.46)") << R"CSS(;
 }
 box.lp-group-modal {
     background: )CSS" << (cfg.darkMode ? "rgba(34, 34, 34, 0.92)" : "rgba(242, 246, 252, 0.88)") << R"CSS(;
@@ -781,13 +781,13 @@ box.lp-group-modal label.lp-app-lbl {
     text-shadow: none;
 }
 popover.lp-popover > contents {
-    background: )CSS" << (cfg.darkMode ? "#232730" : "#eef2f9") << R"CSS(;
+    background: )CSS" << (cfg.darkMode ? "#262626" : "#eef2f9") << R"CSS(;
     border: 1px solid )CSS" << (cfg.darkMode ? "rgba(255, 255, 255, 0.16)" : "#d0dae8") << R"CSS(;
     border-radius: 10px;
     padding: 4px;
 }
 popover.lp-popover > arrow {
-    background-color: )CSS" << (cfg.darkMode ? "#232730" : "#eef2f9") << R"CSS(;
+    background-color: )CSS" << (cfg.darkMode ? "#262626" : "#eef2f9") << R"CSS(;
     background-image: none;
     border: 1px solid )CSS" << (cfg.darkMode ? "rgba(255, 255, 255, 0.16)" : "#d0dae8") << R"CSS(;
 }
@@ -796,7 +796,7 @@ button.lp-ctx-btn {
     border: none;
     border-radius: 6px;
     padding: 5px 12px;
-    color: )CSS" << (cfg.darkMode ? "#eef2f8" : "#181d26") << R"CSS(;
+    color: )CSS" << (cfg.darkMode ? "#f0f0f0" : "#181d26") << R"CSS(;
     font-size: 12.5px;
     font-weight: 500;
 }

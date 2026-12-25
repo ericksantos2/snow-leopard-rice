@@ -96,19 +96,19 @@ window.sl-osd-win {
     margin: 12px;
     padding: 13px 18px 14px 16px;
     border-radius: 18px;
-    background: linear-gradient(to bottom, rgba(44, 48, 60, 0.90) 0%, rgba(28, 31, 40, 0.88) 100%);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.50), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    background: linear-gradient(to bottom, rgba(42, 42, 42, 0.92) 0%, rgba(26, 26, 26, 0.90) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.50), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 .sl-osd-title {
     font-size: 12.5px;
     font-weight: 700;
-    color: rgba(244, 247, 252, 0.94);
+    color: rgba(244, 244, 244, 0.94);
 }
 .sl-osd-pct {
     font-size: 12px;
     font-weight: 600;
-    color: rgba(185, 195, 212, 0.92);
+    color: rgba(190, 190, 190, 0.92);
 }
 )CSS";
     } else {

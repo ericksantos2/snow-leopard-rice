@@ -214,50 +214,50 @@ window.banner-window box.banner-card {
 )CSS";
 
 static const char* NC_DARK_CSS = R"CSS(
-window.nc-window, window.banner-window { color: #edf1f8; }
+window.nc-window, window.banner-window { color: #f0f0f0; }
 window.nc-window box.nc-sidebar {
-    background-image: linear-gradient(to bottom, rgba(36, 40, 50, 0.80) 0%, rgba(22, 25, 32, 0.78) 100%);
-    border-left: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.10), -4px 0 18px rgba(0, 0, 0, 0.45);
+    background-image: linear-gradient(to bottom, rgba(34, 34, 34, 0.84) 0%, rgba(20, 20, 20, 0.82) 100%);
+    border-left: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.08), -4px 0 18px rgba(0, 0, 0, 0.50);
 }
-window.nc-window box.seg-wrap { background: rgba(20, 23, 30, 0.56); border-color: rgba(255, 255, 255, 0.14); }
-window.nc-window button.seg-btn { color: #cfd6e4; }
+window.nc-window box.seg-wrap { background: rgba(18, 18, 18, 0.62); border-color: rgba(255, 255, 255, 0.13); }
+window.nc-window button.seg-btn { color: #d0d0d0; }
 window.nc-window button.seg-btn:hover { background: rgba(255, 255, 255, 0.10); }
-window.nc-window label.today-date { color: #f2f5fa; }
+window.nc-window label.today-date { color: #f2f2f2; }
 window.nc-window box.hs-card {
-    background: rgba(44, 48, 58, 0.74);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    background: rgba(42, 42, 42, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 window.nc-window box.hs-card-header {
-    background: rgba(56, 62, 74, 0.62);
+    background: rgba(54, 54, 54, 0.68);
     border-bottom: 1px solid rgba(255, 255, 255, 0.10);
 }
 window.nc-window label.hs-card-header-title,
-window.banner-window label.hs-card-header-title { color: #b8c2d4; }
+window.banner-window label.hs-card-header-title { color: #c0c0c0; }
 window.nc-window label.hs-card-time,
-window.banner-window label.hs-card-time { color: #94a0b4; }
+window.banner-window label.hs-card-time { color: #9a9a9a; }
 window.nc-window label.notif-summary,
-window.banner-window label.notif-summary { color: #f2f5fa; }
+window.banner-window label.notif-summary { color: #f2f2f2; }
 window.nc-window label.notif-body,
-window.banner-window label.notif-body { color: #cfd6e4; }
+window.banner-window label.notif-body { color: #d0d0d0; }
 window.nc-window button.card-close-btn,
-window.banner-window button.card-close-btn { color: #a4aec0; }
+window.banner-window button.card-close-btn { color: #a6a6a6; }
 window.nc-window button.card-close-btn:hover,
 window.banner-window button.card-close-btn:hover { background: rgba(255, 255, 255, 0.14); color: #ffffff; }
 window.nc-window button.action-pill {
-    background-image: linear-gradient(to bottom, rgba(72, 78, 92, 0.85), rgba(52, 57, 68, 0.85));
-    border-color: rgba(255, 255, 255, 0.18);
-    color: #eef2f8;
+    background-image: linear-gradient(to bottom, rgba(66, 66, 66, 0.88), rgba(48, 48, 48, 0.88));
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #f0f0f0;
 }
-window.nc-window label.metric-label { color: #e2e8f2; }
+window.nc-window label.metric-label { color: #e4e4e4; }
 window.nc-window label.metric-val,
-window.nc-window label.empty-label { color: #9ea8ba; }
-window.nc-window calendar { color: #edf1f8; }
+window.nc-window label.empty-label { color: #a0a0a0; }
+window.nc-window calendar { color: #f0f0f0; }
 window.banner-window box.banner-card {
-    background-image: linear-gradient(to bottom, rgba(44, 48, 58, 0.94) 0%, rgba(26, 29, 36, 0.92) 100%);
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    box-shadow: 0 5px 14px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    background-image: linear-gradient(to bottom, rgba(40, 40, 40, 0.94) 0%, rgba(24, 24, 24, 0.92) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.20);
+    box-shadow: 0 5px 14px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 )CSS";
 

@@ -133,7 +133,7 @@ Item {
     // ---- Wallpaper Background with Smooth Frosted Blur ----
     Rectangle {
         anchors.fill: parent
-        color: isDark ? "#0d111a" : "#1b263b"
+        color: isDark ? "#121212" : "#1b263b"
     }
 
     Image {
@@ -174,9 +174,9 @@ Item {
         anchors.right: parent.right
         height: 29
         gradient: Gradient {
-            GradientStop { position: 0.0; color: isDark ? "#cc252830" : "#f2f6f9fe" }
-            GradientStop { position: 0.5; color: isDark ? "#cc1e2128" : "#e8e8eef7" }
-            GradientStop { position: 1.0; color: isDark ? "#cc191c22" : "#e6dce4f0" }
+            GradientStop { position: 0.0; color: isDark ? "#cc262626" : "#f2f6f9fe" }
+            GradientStop { position: 0.5; color: isDark ? "#cc1f1f1f" : "#e8e8eef7" }
+            GradientStop { position: 1.0; color: isDark ? "#cc1a1a1a" : "#e6dce4f0" }
         }
 
         Rectangle {
@@ -200,7 +200,7 @@ Item {
                     text: "󰣇"
                     font.family: "JetBrainsMono Nerd Font Propo, JetBrainsMono Nerd Font, Inter, sans-serif"
                     font.pixelSize: 15
-                    color: isDark ? "#f0f4fa" : "#181d26"
+                    color: isDark ? "#f0f0f0" : "#181d26"
                     anchors.verticalCenter: parent.verticalCenter
                 }
                 Text {
@@ -208,7 +208,7 @@ Item {
                     font.family: "Inter, SF Pro Text, sans-serif"
                     font.pixelSize: 13
                     font.weight: Font.DemiBold
-                    color: isDark ? "#f0f4fa" : "#181d26"
+                    color: isDark ? "#f0f0f0" : "#181d26"
                     anchors.verticalCenter: parent.verticalCenter
                 }
             }
@@ -237,13 +237,13 @@ Item {
                         font.family: "Inter, sans-serif"
                         font.pixelSize: 12
                         font.weight: Font.Medium
-                        color: isDark ? "#e6ecf5" : "#1d2430"
+                        color: isDark ? "#ebebeb" : "#1d2430"
                     }
                     Text {
                         visible: sessionModel && sessionModel.count > 1
                         text: "▾"
                         font.pixelSize: 10
-                        color: isDark ? "#aeb8c8" : "#4a5568"
+                        color: isDark ? "#b0b0b0" : "#4a5568"
                     }
                 }
 
@@ -262,7 +262,7 @@ Item {
                 font.family: "Inter, SF Pro Text, sans-serif"
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
-                color: isDark ? "#f0f4fa" : "#181d26"
+                color: isDark ? "#f0f0f0" : "#181d26"
             }
         }
     }
@@ -327,9 +327,9 @@ Item {
             anchors.fill: parent
             radius: 20
             gradient: Gradient {
-                GradientStop { position: 0.0; color: isDark ? "#e6282c36" : "#ebf8fafe" }
-                GradientStop { position: 0.55; color: isDark ? "#e61f232c" : "#e3edf2fa" }
-                GradientStop { position: 1.0; color: isDark ? "#eb191c24" : "#e6e2eaf5" }
+                GradientStop { position: 0.0; color: isDark ? "#e62a2a2a" : "#ebf8fafe" }
+                GradientStop { position: 0.55; color: isDark ? "#e6212121" : "#e3edf2fa" }
+                GradientStop { position: 1.0; color: isDark ? "#eb1a1a1a" : "#e6e2eaf5" }
             }
             border.width: 1
             border.color: isDark ? "#33ffffff" : "#ccffffff"
@@ -450,7 +450,7 @@ Item {
                         visible: userModel && userModel.count > 1
                         text: "‹"
                         font.pixelSize: 22
-                        color: isDark ? "#9aa5b8" : "#526075"
+                        color: isDark ? "#a2a2a2" : "#526075"
                         MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
@@ -463,14 +463,14 @@ Item {
                         font.family: "Inter, SF Pro Display, sans-serif"
                         font.pixelSize: 21
                         font.weight: Font.Bold
-                        color: isDark ? "#f2f5fb" : "#151b26"
+                        color: isDark ? "#f2f2f2" : "#151b26"
                     }
 
                     Text {
                         visible: userModel && userModel.count > 1
                         text: "›"
                         font.pixelSize: 22
-                        color: isDark ? "#9aa5b8" : "#526075"
+                        color: isDark ? "#a2a2a2" : "#526075"
                         MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
@@ -486,7 +486,7 @@ Item {
                     font.family: "Inter, sans-serif"
                     font.pixelSize: 12
                     font.weight: Font.Medium
-                    color: isDark ? "#9aa6ba" : "#5c687c"
+                    color: isDark ? "#a0a0a0" : "#5c687c"
                 }
 
                 // ---- Snow Leopard Aqua Password Input + Submit Button ----
@@ -499,7 +499,7 @@ Item {
                         Layout.fillWidth: true
                         height: 38
                         radius: 10
-                        color: isDark ? "#cc141820" : "#f5ffffff"
+                        color: isDark ? "#cc161616" : "#f5ffffff"
                         border.width: pwField.activeFocus ? 2 : 1
                         border.color: pwField.activeFocus
                                       ? root.accent
@@ -515,7 +515,7 @@ Item {
                             passwordCharacter: "●"
                             font.family: "Inter, sans-serif"
                             font.pixelSize: 14
-                            color: isDark ? "#f3f6fc" : "#141923"
+                            color: isDark ? "#f2f2f2" : "#141923"
                             selectionColor: root.accent
                             selectedTextColor: "#ffffff"
                             clip: true
@@ -641,7 +641,7 @@ Item {
                                 text: iconText
                                 font.family: "JetBrainsMono Nerd Font Propo, JetBrainsMono Nerd Font, Inter, sans-serif"
                                 font.pixelSize: 13
-                                color: isDark ? "#e6ecf5" : "#243044"
+                                color: isDark ? "#ebebeb" : "#243044"
                                 anchors.verticalCenter: parent.verticalCenter
                             }
                             Text {
@@ -649,7 +649,7 @@ Item {
                                 font.family: "Inter, sans-serif"
                                 font.pixelSize: 12
                                 font.weight: Font.Medium
-                                color: isDark ? "#e6ecf5" : "#243044"
+                                color: isDark ? "#ebebeb" : "#243044"
                                 anchors.verticalCenter: parent.verticalCenter
                             }
                         }

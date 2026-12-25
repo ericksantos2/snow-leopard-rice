@@ -38,24 +38,55 @@ notify_saved() {
     fi
 }
 
-select_region() {
+run_capture() {
+    local target_mode="$1"
     local freeze_pid=""
     if command -v wayfreeze >/dev/null 2>&1; then
         wayfreeze --hide-cursor >/dev/null 2>&1 &
         freeze_pid=$!
         sleep 0.08
     fi
+
+    cleanup_freeze() {
+        if [[ -n "$freeze_pid" ]]; then
+            kill "$freeze_pid" 2>/dev/null || true
+            wait "$freeze_pid" 2>/dev/null || true
+            freeze_pid=""
+        fi
+    }
+    trap cleanup_freeze EXIT
+
+    # Interior 100% transparente (-s 00000000) e borda neutra fina (-c ffffffcc -w 1)
+    # para nunca tingir a captura de azul.
     local geom=""
-    geom="$(slurp -b 00000044 -c 2080ebff -s 2080eb22 -w 2 2>/dev/null || true)"
-    if [[ -n "$freeze_pid" ]]; then
-        kill "$freeze_pid" 2>/dev/null || true
-        wait "$freeze_pid" 2>/dev/null || true
+    geom="$(slurp -b 00000055 -c ffffffcc -s 00000000 -w 1 2>/dev/null || true)"
+    if [[ -z "$geom" ]]; then
+        cleanup_freeze
+        exit 0
     fi
-    # Aguarda o compositor remover totalmente a borda/overlay azul do slurp antes do grim capturar
-    if [[ -n "$geom" ]]; then
-        sleep 0.15
+
+    # Aguarda o compositor remover totalmente a superfície do slurp antes do grim capturar
+    # (se wayfreeze estiver ativo, ele continua segurando o frame congelado exato!)
+    sleep 0.25
+
+    if [[ "$target_mode" == "quick" ]]; then
+        grim -g "$geom" "$OUT_FILE"
+        cleanup_freeze
+        wl-copy --type image/png < "$OUT_FILE"
+        notify_saved "$OUT_FILE"
+    elif command -v swappy >/dev/null 2>&1; then
+        local tmp_png
+        tmp_png="$(mktemp --suffix=.png)"
+        grim -g "$geom" "$tmp_png"
+        cleanup_freeze
+        swappy -f "$tmp_png"
+        rm -f "$tmp_png"
+    else
+        grim -g "$geom" "$OUT_FILE"
+        cleanup_freeze
+        wl-copy --type image/png < "$OUT_FILE"
+        notify_saved "$OUT_FILE"
     fi
-    printf '%s' "$geom"
 }
 
 case "$MODE" in
@@ -74,21 +105,9 @@ case "$MODE" in
         notify_saved "$OUT_FILE"
         ;;
     quick)
-        GEOM="$(select_region)"
-        [[ -z "$GEOM" ]] && exit 0
-        grim -g "$GEOM" "$OUT_FILE"
-        wl-copy --type image/png < "$OUT_FILE"
-        notify_saved "$OUT_FILE"
+        run_capture quick
         ;;
     area|screen|*)
-        GEOM="$(select_region)"
-        [[ -z "$GEOM" ]] && exit 0
-        if command -v swappy >/dev/null 2>&1; then
-            grim -g "$GEOM" - | swappy -f -
-        else
-            grim -g "$GEOM" "$OUT_FILE"
-            wl-copy --type image/png < "$OUT_FILE"
-            notify_saved "$OUT_FILE"
-        fi
+        run_capture area
         ;;
 esac

@@ -587,36 +587,36 @@ static std::string buildAccentCss(const std::string& hex) {
 }
 
 static const char* CSS_DARK_OVERRIDES = R"CSS(
-window.sl-spotlight-win { color: #edf1f8; }
+window.sl-spotlight-win { color: #f0f0f0; }
 box.spotlight-card {
-    background-image: linear-gradient(to bottom, rgba(34, 38, 48, 0.80) 0%, rgba(20, 23, 30, 0.78) 100%);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    background-image: linear-gradient(to bottom, rgba(34, 34, 34, 0.86) 0%, rgba(20, 20, 20, 0.84) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 box.search-header {
-    background: rgba(44, 49, 62, 0.92);
+    background: rgba(40, 40, 40, 0.92);
     border-bottom: 1px solid rgba(255, 255, 255, 0.12);
 }
 label.search-icon { color: #5eb8ff; }
-entry.spotlight-entry, entry.spotlight-entry text { color: #f4f7fc; }
-entry.spotlight-entry text placeholder { color: rgba(210, 220, 238, 0.55); }
+entry.spotlight-entry, entry.spotlight-entry text { color: #f4f4f4; }
+entry.spotlight-entry text placeholder { color: rgba(210, 210, 210, 0.55); }
 list.results-list > row {
-    background-color: rgba(46, 51, 64, 0.94);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    background-color: rgba(44, 44, 44, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 list.results-list > row:hover {
-    background-color: rgba(56, 62, 78, 0.98);
-    border-color: rgba(255, 255, 255, 0.22);
+    background-color: rgba(58, 58, 58, 0.98);
+    border-color: rgba(255, 255, 255, 0.20);
 }
-label.app-name { color: #f4f7fc; }
-label.app-desc { color: #bcc7da; }
-label.empty-label { color: #bcc7da; }
+label.app-name { color: #f4f4f4; }
+label.app-desc { color: #bebebe; }
+label.empty-label { color: #bebebe; }
 box.spotlight-footer {
-    background: rgba(34, 38, 48, 0.88);
+    background: rgba(30, 30, 30, 0.90);
     border-top: 1px solid rgba(255, 255, 255, 0.10);
 }
-label.footer-hint { color: #b0bccf; }
+label.footer-hint { color: #a8a8a8; }
 )CSS";
 
 static void onActivate(GtkApplication* app, gpointer userData) {

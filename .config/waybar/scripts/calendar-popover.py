@@ -107,12 +107,12 @@ def build_css(dark: bool, pal: dict[str, str]) -> str:
         return f"""
 window {{
     background: transparent;
-    color: #edf1f8;
+    color: #f0f0f0;
     font-family: "Inter", "SF Pro Text", sans-serif;
     font-size: 13px;
 }}
 .popover-card {{
-    background: linear-gradient(to bottom, rgba(38, 42, 52, 0.68) 0%, rgba(26, 29, 36, 0.64) 100%);
+    background: linear-gradient(to bottom, rgba(38, 38, 38, 0.80) 0%, rgba(24, 24, 24, 0.78) 100%);
     backdrop-filter: blur(26px);
     border-radius: 14px;
     border: 1px solid rgba(255, 255, 255, 0.16);
@@ -122,12 +122,12 @@ window {{
 .cal-title {{
     font-size: 14px;
     font-weight: 700;
-    color: #f4f7fc;
+    color: #f2f2f2;
 }}
 .cal-sub {{
     font-size: 11.5px;
     font-weight: 500;
-    color: #9ba5b8;
+    color: #a2a2a2;
     margin-bottom: 6px;
 }}
 calendar.sl-cal {{
@@ -135,19 +135,19 @@ calendar.sl-cal {{
     border: none;
     box-shadow: none;
     padding: 2px 0;
-    color: #edf1f8;
+    color: #f0f0f0;
     font-size: 12.5px;
 }}
 calendar.sl-cal > header {{
     padding: 2px 4px 6px 4px;
     font-weight: 700;
-    color: #f4f7fc;
+    color: #f2f2f2;
     background: transparent;
     border: none;
     box-shadow: none;
 }}
 calendar.sl-cal > header button {{
-    color: #dce3ee;
+    color: #e0e0e0;
     background: transparent;
     background-image: none;
     border: none;
@@ -169,13 +169,13 @@ separator.glass-sep {{
     margin: 9px 0 8px 0;
 }}
 button.cal-pill {{
-    background: linear-gradient(to bottom, rgba(64, 70, 84, 0.88), rgba(44, 48, 58, 0.88));
+    background: linear-gradient(to bottom, rgba(64, 64, 64, 0.88), rgba(44, 44, 44, 0.88));
     background-image: none;
     box-shadow: none;
     border: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: 7px;
     padding: 5px 11px;
-    color: #edf1f8;
+    color: #f0f0f0;
     font-size: 12px;
     font-weight: 600;
 }}

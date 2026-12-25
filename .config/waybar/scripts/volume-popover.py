@@ -219,20 +219,20 @@ button.device-row.active {
 """
 
 CSS_DARK_OVERRIDES = """
-window { color: #eef2f8; }
+window { color: #f0f0f0; }
 .popover-card {
-    background: linear-gradient(to bottom, rgba(38, 42, 52, 0.68) 0%, rgba(26, 29, 36, 0.64) 100%);
+    background: linear-gradient(to bottom, rgba(38, 38, 38, 0.80) 0%, rgba(24, 24, 24, 0.78) 100%);
     border: 1px solid rgba(255, 255, 255, 0.16);
     box-shadow:
         0 16px 38px rgba(0, 0, 0, 0.52),
         inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
-.section-title { color: #f2f5fa; }
+.section-title { color: #f2f2f2; }
 .section-subtitle { color: rgba(255, 255, 255, 0.58); }
 .vol-percent { color: rgba(255, 255, 255, 0.72); }
 .mute-btn {
     background: rgba(255, 255, 255, 0.10);
-    color: #edf1f8;
+    color: #f0f0f0;
     border: 1px solid rgba(255, 255, 255, 0.12);
 }
 .mute-btn:hover { background: rgba(255, 255, 255, 0.18); }
@@ -241,7 +241,7 @@ scale.aqua-slider trough {
     border: 1px solid rgba(255, 255, 255, 0.10);
 }
 separator.glass-sep { background: rgba(255, 255, 255, 0.12); }
-button.device-row { color: #edf1f8; }
+button.device-row { color: #f0f0f0; }
 button.device-row:hover {
     background: rgba(255, 255, 255, 0.10);
     border-color: rgba(255, 255, 255, 0.12);
@@ -252,16 +252,16 @@ button.device-row.active {
 }
 .device-icon-badge {
     background: rgba(255, 255, 255, 0.12);
-    color: #d8e0ec;
+    color: #dcdcdc;
 }
-.device-name { color: #dce3ee; }
+.device-name { color: #e0e0e0; }
 .device-name.active { color: #ffffff; }
 .device-check { color: #5eb5ff; }
-.mixer-app-name { color: #dce3ee; }
+.mixer-app-name { color: #e0e0e0; }
 .mixer-app-name.playing { color: #ffffff; }
 .mixer-mute-btn {
     background: rgba(255, 255, 255, 0.08);
-    color: #dce3ee;
+    color: #e0e0e0;
     border: 1px solid rgba(255, 255, 255, 0.10);
 }
 .mixer-mute-btn:hover { background: rgba(255, 255, 255, 0.16); }

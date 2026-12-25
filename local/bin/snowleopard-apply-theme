@@ -553,21 +553,21 @@ def sync_sddm_and_hyprlock(cfg: dict, dark: bool, pal: dict, lang_code: str) -> 
     hypr_dir.mkdir(parents=True, exist_ok=True)
 
     if dark:
-        bar_bg = "rgba(32, 36, 44, 0.84)"
-        bar_fg = "rgb(240, 244, 250)"
-        card_bg = "rgba(34, 38, 48, 0.90)"
-        card_border = "rgba(255, 255, 255, 0.20)"
-        ring_border = "rgba(255, 255, 255, 0.35)"
-        title_fg = "rgb(242, 245, 251)"
-        sub_fg = "rgb(154, 166, 186)"
-        inp_bg = "rgba(20, 24, 32, 0.86)"
-        inp_fg = "rgb(243, 246, 252)"
-        ph_col = "rgb(118, 130, 152)"
+        bar_bg = "rgba(28, 28, 28, 0.84)"
+        bar_fg = "rgb(240, 240, 240)"
+        card_bg = "rgba(32, 32, 32, 0.90)"
+        card_border = "rgba(255, 255, 255, 0.18)"
+        ring_border = "rgba(255, 255, 255, 0.34)"
+        title_fg = "rgb(242, 242, 242)"
+        sub_fg = "rgb(162, 162, 162)"
+        inp_bg = "rgba(20, 20, 20, 0.86)"
+        inp_fg = "rgb(244, 244, 244)"
+        ph_col = "rgb(132, 132, 132)"
         fail_col = "rgb(255, 118, 118)"
         sep_col = "rgba(255, 255, 255, 0.14)"
         btn_bg = "rgba(255, 255, 255, 0.12)"
-        btn_border = "rgba(255, 255, 255, 0.22)"
-        btn_fg = "rgb(235, 240, 248)"
+        btn_border = "rgba(255, 255, 255, 0.20)"
+        btn_fg = "rgb(236, 236, 236)"
         bg_bright = "0.72"
     else:
         bar_bg = "rgba(240, 244, 251, 0.92)"
@@ -665,7 +665,7 @@ animations {{
 background {{
     monitor =
     path = {wp_path}
-    color = rgba(16, 22, 34, 1.0)
+    color = rgba(18, 18, 18, 1.0)
     blur_passes = 3
     blur_size = 7
     noise = 0.012

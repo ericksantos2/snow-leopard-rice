@@ -410,7 +410,7 @@ static void drawFan(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointe
         if (hov) {
             cairo_set_source_rgba(cr, st->cfg.accR, st->cfg.accG, st->cfg.accB, 0.94 * alpha);
         } else if (dark) {
-            cairo_set_source_rgba(cr, 0.16, 0.18, 0.23, 0.88 * alpha);
+            cairo_set_source_rgba(cr, 0.17, 0.17, 0.17, 0.88 * alpha);
         } else {
             cairo_set_source_rgba(cr, 0.96, 0.98, 1.0, 0.92 * alpha);
         }
@@ -438,7 +438,7 @@ static void drawFan(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointe
         std::string emptyTxt = st->cfg.isPt ? "Pasta Downloads vazia" : "Downloads folder is empty";
         double px = 38.0, py = baseY - 64.0 * ease;
         drawRoundedRect(cr, px, py - 24, 210, 36, 10);
-        cairo_set_source_rgba(cr, dark ? 0.15 : 0.96, dark ? 0.17 : 0.98, dark ? 0.22 : 1.0, 0.88 * alpha);
+        cairo_set_source_rgba(cr, dark ? 0.16 : 0.96, dark ? 0.16 : 0.98, dark ? 0.16 : 1.0, 0.88 * alpha);
         cairo_fill(cr);
         cairo_set_source_rgba(cr, dark ? 0.92 : 0.15, dark ? 0.94 : 0.18, dark ? 0.98 : 0.24, alpha);
         cairo_move_to(cr, px + 18, py - 1);

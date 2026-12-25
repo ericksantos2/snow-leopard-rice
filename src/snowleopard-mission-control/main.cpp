@@ -257,7 +257,7 @@ static std::string buildCss(const McSettings& st) {
     std::ostringstream os;
     os << R"CSS(
 window.mc-win {
-    background: rgba(12, 16, 26, 0.68);
+    background: rgba(14, 14, 14, 0.68);
     color: #ffffff;
     font-family: "Adwaita Sans", "Noto Sans", sans-serif;
 }
@@ -303,7 +303,7 @@ flowbox {
     margin-top: 80px;
 }
 button.win-card {
-    background: rgba(34, 38, 50, 0.82);
+    background: rgba(38, 38, 38, 0.84);
     border: 1px solid rgba(255, 255, 255, 0.22);
     border-radius: 14px;
     padding: 10px 12px;
@@ -312,7 +312,7 @@ button.win-card {
     transition: all 130ms ease;
 }
 button.win-card:hover {
-    background: rgba(54, 62, 82, 0.92);
+    background: rgba(58, 58, 58, 0.92);
     transform: translateY(-3px) scale(1.02);
 }
 .win-thumb-box {
