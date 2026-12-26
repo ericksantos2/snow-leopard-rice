@@ -36,36 +36,59 @@ enum class DeskKind {
     Mount,
 };
 
+struct DeskMonitor {
+    GdkMonitor* mon         = nullptr; // reffed
+    gulong      geoNotifyId = 0;
+    std::string connector;
+    int         gx          = 0;
+    int         gy          = 0;
+    int         gw          = 1920;
+    int         gh          = 1080;
+    int         topMargin   = 32;
+    int         botMargin   = 66;
+    GtkWindow*  window      = nullptr;
+    GtkWidget*  overlay     = nullptr;
+    GtkWidget*  fixed       = nullptr;
+    GtkWidget*  marqueeArea = nullptr;
+};
+
+struct SavedPos {
+    int         x = 0;
+    int         y = 0;
+    std::string monitor;
+};
+
 struct DeskItem {
-    std::string key;
-    DeskKind    kind        = DeskKind::File;
-    std::string label;
-    fs::path    path;
-    bool        isDir       = false;
-    uint64_t    sizeBytes   = 0;
-    int64_t     mtimeSec    = 0;
-    std::string extLower;
-    GMount*     mount       = nullptr; // reffed if kind == Mount
-    bool        trashFull   = false;
+    std::string  key;
+    DeskKind     kind        = DeskKind::File;
+    std::string  label;
+    fs::path     path;
+    bool         isDir       = false;
+    uint64_t     sizeBytes   = 0;
+    int64_t      mtimeSec    = 0;
+    std::string  extLower;
+    GMount*      mount       = nullptr; // reffed if kind == Mount
+    bool         trashFull   = false;
 
-    int         x           = 0;
-    int         y           = 0;
-    bool        hasSavedPos = false;
-    bool        selected    = false;
+    int          x           = 0;       // local to owner->fixed
+    int          y           = 0;       // local to owner->fixed
+    std::string  monitorName;
+    DeskMonitor* owner       = nullptr;
+    bool         hasSavedPos = false;
+    bool         selected    = false;
 
-    GtkWidget*  widget      = nullptr;
+    GtkWidget*   widget      = nullptr;
 };
 
 struct DesktopState {
-    GtkWindow*      window       = nullptr;
-    GtkWidget*      overlay      = nullptr;
-    GtkWidget*      fixed        = nullptr;
-    GtkWidget*      marqueeArea  = nullptr;
+    GtkApplication* app          = nullptr;
+    std::vector<DeskMonitor*> monitors;
     GtkIconTheme*   theme        = nullptr;
     GtkCssProvider* cssProv      = nullptr;
     GFileMonitor*   monitor      = nullptr;
     GFileMonitor*   trashMonitor = nullptr;
     GVolumeMonitor* volMonitor   = nullptr;
+    gulong          monChangedId = 0;
 
     fs::path        desktopDir;
     fs::path        trashFilesDir;
@@ -80,23 +103,26 @@ struct DesktopState {
     std::string     sortBy       = "name";      // name | type | date | size
     bool            darkMode     = false;       // synced to system theme (dark_mode), NOT app_dark_mode
     bool            blurOff      = false;       // true when blur_mode == "off"
+    std::string     primaryOutput;
+    std::string     dockMonitor  = "primary";
 
     std::vector<DeskItem*> items;
-    std::unordered_map<std::string, std::pair<int, int>> savedPos;
+    std::unordered_map<std::string, SavedPos> savedPos;
 
-    // Interaction / Drag / Marquee state
+    // Interaction / Drag / Marquee state (global coordinates across all monitors!)
     bool            dragActive   = false;
     bool            dragMoved    = false;
     bool            isMarquee    = false;
     bool            dragCtrlHeld = false;
-    double          dragStartX   = 0.0;
-    double          dragStartY   = 0.0;
+    DeskMonitor*    dragSrcMon   = nullptr;
+    double          dragStartGX  = 0.0;
+    double          dragStartGY  = 0.0;
     double          marqueeX0    = 0.0;
     double          marqueeY0    = 0.0;
     double          marqueeX1    = 0.0;
     double          marqueeY1    = 0.0;
     DeskItem*       dragHitItem  = nullptr;
-    std::vector<std::tuple<DeskItem*, int, int>> dragOrigins;
+    std::vector<std::tuple<DeskItem*, int, int>> dragOrigins; // item, origGlobalX, origGlobalY
     std::set<std::string> marqueeBaseSel;
 
     // Context menu guard
@@ -292,6 +318,66 @@ static void saveSettingField(const std::string& key, const json& value) {
     out << cfg.dump(2) << "\n";
 }
 
+static DeskMonitor* getPrimaryDeskMonitor(DesktopState* st) {
+    if (!st || st->monitors.empty()) return nullptr;
+    if (!st->primaryOutput.empty()) {
+        for (auto* dm : st->monitors) {
+            if (dm->connector == st->primaryOutput) return dm;
+        }
+    }
+    for (auto* dm : st->monitors) {
+        if (dm->gx == 0 && dm->gy == 0) return dm;
+    }
+    return st->monitors[0];
+}
+
+static DeskMonitor* findMonitorByName(DesktopState* st, const std::string& name) {
+    if (!st || name.empty()) return nullptr;
+    for (auto* dm : st->monitors) {
+        if (dm->connector == name) return dm;
+    }
+    return nullptr;
+}
+
+static DeskMonitor* findMonitorAtGlobal(DesktopState* st, double gx, double gy) {
+    if (!st || st->monitors.empty()) return nullptr;
+    for (auto* dm : st->monitors) {
+        if (gx >= dm->gx && gx < dm->gx + dm->gw && gy >= dm->gy && gy < dm->gy + dm->gh) {
+            return dm;
+        }
+    }
+    // Nearest monitor fallback
+    DeskMonitor* best = st->monitors[0];
+    double bestDist = 1e18;
+    for (auto* dm : st->monitors) {
+        double cx = std::clamp(gx, double(dm->gx), double(dm->gx + dm->gw));
+        double cy = std::clamp(gy, double(dm->gy), double(dm->gy + dm->gh));
+        double d = (gx - cx) * (gx - cx) + (gy - cy) * (gy - cy);
+        if (d < bestDist) {
+            bestDist = d;
+            best = dm;
+        }
+    }
+    return best;
+}
+
+static void getMonitorCanvasSize(DeskMonitor* dm, int& cw, int& ch) {
+    if (!dm) { cw = 1920; ch = 982; return; }
+    cw = dm->overlay ? gtk_widget_get_width(dm->overlay) : 0;
+    ch = dm->overlay ? gtk_widget_get_height(dm->overlay) : 0;
+    if (cw < 200 || ch < 200) {
+        cw = std::max(640, dm->gw);
+        ch = std::max(400, dm->gh - dm->topMargin - dm->botMargin);
+    }
+}
+
+static void queueDrawAllMarquees(DesktopState* st) {
+    if (!st) return;
+    for (auto* dm : st->monitors) {
+        if (dm->marqueeArea) gtk_widget_queue_draw(dm->marqueeArea);
+    }
+}
+
 static void loadPositions(DesktopState* st) {
     st->savedPos.clear();
     std::ifstream in(positionsPath());
@@ -302,7 +388,11 @@ static void loadPositions(DesktopState* st) {
         if (j.is_object()) {
             for (auto& [k, v] : j.items()) {
                 if (v.is_object() && v.contains("x") && v.contains("y")) {
-                    st->savedPos[k] = {v.value("x", 0), v.value("y", 0)};
+                    st->savedPos[k] = SavedPos{
+                        v.value("x", 0),
+                        v.value("y", 0),
+                        v.value("monitor", std::string(""))
+                    };
                 }
             }
         }
@@ -312,8 +402,9 @@ static void loadPositions(DesktopState* st) {
 static void savePositions(DesktopState* st) {
     json j = json::object();
     for (const auto* it : st->items) {
-        j[it->key] = {{"x", it->x}, {"y", it->y}};
-        st->savedPos[it->key] = {it->x, it->y};
+        std::string mname = it->owner ? it->owner->connector : it->monitorName;
+        j[it->key] = {{"x", it->x}, {"y", it->y}, {"monitor", mname}};
+        st->savedPos[it->key] = SavedPos{it->x, it->y, mname};
     }
     std::string p = positionsPath();
     std::error_code ec;
@@ -322,34 +413,32 @@ static void savePositions(DesktopState* st) {
     out << j.dump(2) << "\n";
 }
 
-static void getCanvasSize(DesktopState* st, int& cw, int& ch) {
-    cw = st->overlay ? gtk_widget_get_width(st->overlay) : 0;
-    ch = st->overlay ? gtk_widget_get_height(st->overlay) : 0;
-    if (cw < 200 || ch < 200) {
-        GdkDisplay* d = gdk_display_get_default();
-        if (d) {
-            if (GListModel* mons = gdk_display_get_monitors(d)) {
-                if (g_list_model_get_n_items(mons) > 0) {
-                    if (GdkMonitor* m = GDK_MONITOR(g_list_model_get_item(mons, 0))) {
-                        GdkRectangle g{};
-                        gdk_monitor_get_geometry(m, &g);
-                        cw = std::max(640, g.width);
-                        ch = std::max(400, g.height - 98);
-                        g_object_unref(m);
-                        return;
-                    }
-                }
-            }
-        }
-        cw = 1920;
-        ch = 982;
-    }
-}
-
-static void getGridDims(DesktopState* st, int& cols, int& rows, int& cw, int& ch) {
-    getCanvasSize(st, cw, ch);
+static void getGridDimsForMonitor(DeskMonitor* dm, int& cols, int& rows, int& cw, int& ch) {
+    getMonitorCanvasSize(dm, cw, ch);
     cols = std::max(1, (cw - PAD_X * 2) / CELL_W);
     rows = std::max(1, (ch - PAD_Y * 2) / CELL_H);
+}
+
+static void reparentItemToMonitor(DeskItem* it, DeskMonitor* dst, int lx, int ly) {
+    if (!it || !dst || !dst->fixed) return;
+    it->x = lx;
+    it->y = ly;
+    it->monitorName = dst->connector;
+    if (!it->widget) {
+        it->owner = dst;
+        return;
+    }
+    if (it->owner == dst) {
+        gtk_fixed_move(GTK_FIXED(dst->fixed), it->widget, lx, ly);
+        return;
+    }
+    g_object_ref(it->widget);
+    if (it->owner && it->owner->fixed) {
+        gtk_fixed_remove(GTK_FIXED(it->owner->fixed), it->widget);
+    }
+    it->owner = dst;
+    gtk_fixed_put(GTK_FIXED(dst->fixed), it->widget, lx, ly);
+    g_object_unref(it->widget);
 }
 
 static void cellToPixel(DesktopState* st, int col, int row, int cw, int ch, int& outX, int& outY) {
@@ -444,7 +533,7 @@ static void cancelGridAnim(DesktopState* st) {
 }
 
 static void startGridAnim(DesktopState* st, std::vector<DesktopState::AnimMove> moves) {
-    if (!st || !st->fixed) return;
+    if (!st || st->monitors.empty()) return;
     cancelGridAnim(st);
 
     // Filter out items that barely moved
@@ -458,7 +547,7 @@ static void startGridAnim(DesktopState* st, std::vector<DesktopState::AnimMove> 
     st->animStartUs = g_get_monotonic_time();
     st->animTimer = g_timeout_add(16, +[](gpointer d) -> gboolean {
         auto* s = static_cast<DesktopState*>(d);
-        if (!s || !s->fixed) return G_SOURCE_REMOVE;
+        if (!s || s->monitors.empty()) return G_SOURCE_REMOVE;
         constexpr double kDurUs = 190000.0; // crisp 190ms cubic ease-out
         double t = std::clamp(static_cast<double>(g_get_monotonic_time() - s->animStartUs) / kDurUs, 0.0, 1.0);
         double ease = 1.0 - std::pow(1.0 - t, 3.0);
@@ -466,8 +555,8 @@ static void startGridAnim(DesktopState* st, std::vector<DesktopState::AnimMove> 
         for (const auto& m : s->animMoves) {
             int cx = static_cast<int>(std::lround(m.sx + (m.tx - m.sx) * ease));
             int cy = static_cast<int>(std::lround(m.sy + (m.ty - m.sy) * ease));
-            if (m.item && m.item->widget) {
-                gtk_fixed_move(GTK_FIXED(s->fixed), m.item->widget, cx, cy);
+            if (m.item && m.item->widget && m.item->owner && m.item->owner->fixed) {
+                gtk_fixed_move(GTK_FIXED(m.item->owner->fixed), m.item->widget, cx, cy);
             }
         }
         if (t >= 1.0) {
@@ -484,9 +573,11 @@ static void freeItems(DesktopState* st) {
     cancelGridAnim(st);
     st->dragHitItem = nullptr;
     st->dragOrigins.clear();
-    if (st->fixed) {
-        while (GtkWidget* ch = gtk_widget_get_first_child(st->fixed)) {
-            gtk_fixed_remove(GTK_FIXED(st->fixed), ch);
+    for (auto* dm : st->monitors) {
+        if (dm && dm->fixed) {
+            while (GtkWidget* ch = gtk_widget_get_first_child(dm->fixed)) {
+                gtk_fixed_remove(GTK_FIXED(dm->fixed), ch);
+            }
         }
     }
     for (auto* it : st->items) {
@@ -520,10 +611,13 @@ static std::vector<DeskItem*> selectedItems(DesktopState* st) {
     return out;
 }
 
-static DeskItem* findItemAt(DesktopState* st, double x, double y) {
+static DeskItem* findItemAt(DesktopState* st, DeskMonitor* dm, double x, double y) {
+    DeskMonitor* prim = getPrimaryDeskMonitor(st);
     // Search in reverse order so top-most widget wins
     for (int i = static_cast<int>(st->items.size()) - 1; i >= 0; --i) {
         DeskItem* it = st->items[i];
+        DeskMonitor* owner = it->owner ? it->owner : prim;
+        if (dm && owner != dm) continue;
         int w = it->widget ? std::max(ICON_W, gtk_widget_get_width(it->widget)) : ICON_W;
         int h = it->widget ? std::max(ICON_H, gtk_widget_get_height(it->widget)) : ICON_H;
         if (x >= it->x && x <= it->x + w && y >= it->y && y <= it->y + h) {
@@ -575,34 +669,48 @@ static void compareAndSortItems(DesktopState* st, std::vector<DeskItem*>& list) 
 }
 
 static void applyGridCleanUp(DesktopState* st) {
-    int cols = 1, rows = 1, cw = 1920, ch = 982;
-    getGridDims(st, cols, rows, cw, ch);
-    std::set<std::pair<int, int>> used;
+    DeskMonitor* prim = getPrimaryDeskMonitor(st);
+    if (!prim) return;
 
-    // Sort by current distance to anchor so Clean Up keeps approximate placement
-    std::vector<DeskItem*> sorted = st->items;
+    // Group items by their owning monitor so icons on monitor 2 stay on monitor 2
+    std::unordered_map<DeskMonitor*, std::vector<DeskItem*>> groups;
+    for (auto* it : st->items) {
+        DeskMonitor* dm = it->owner ? it->owner : prim;
+        groups[dm].push_back(it);
+    }
+
     bool right  = (st->anchor == "top-right" || st->anchor == "bottom-right");
     bool bottom = (st->anchor == "bottom-left" || st->anchor == "bottom-right");
-    std::sort(sorted.begin(), sorted.end(), [&](const DeskItem* a, const DeskItem* b) {
-        int ax = right ? (cw - a->x) : a->x;
-        int bx = right ? (cw - b->x) : b->x;
-        int ac = ax / CELL_W, bc = bx / CELL_W;
-        if (ac != bc) return ac < bc;
-        int ay = bottom ? (ch - a->y) : a->y;
-        int by = bottom ? (ch - b->y) : b->y;
-        return ay < by;
-    });
 
     std::vector<DesktopState::AnimMove> moves;
-    for (auto* it : sorted) {
-        int sx = it->x, sy = it->y;
-        int c = 0, r = 0;
-        nearestGridCell(st, it->x, it->y, cols, rows, cw, ch, c, r);
-        auto [fc, fr] = findNearestFreeCell(c, r, cols, rows, used);
-        used.insert({fc, fr});
-        cellToPixel(st, fc, fr, cw, ch, it->x, it->y);
-        it->hasSavedPos = true;
-        moves.push_back({it, sx, sy, it->x, it->y});
+    for (auto& [dm, sorted] : groups) {
+        int cols = 1, rows = 1, cw = 1920, ch = 982;
+        getGridDimsForMonitor(dm, cols, rows, cw, ch);
+        std::set<std::pair<int, int>> used;
+
+        // Sort by current distance to anchor so Clean Up keeps approximate placement
+        std::sort(sorted.begin(), sorted.end(), [&](const DeskItem* a, const DeskItem* b) {
+            int ax = right ? (cw - a->x) : a->x;
+            int bx = right ? (cw - b->x) : b->x;
+            int ac = ax / CELL_W, bc = bx / CELL_W;
+            if (ac != bc) return ac < bc;
+            int ay = bottom ? (ch - a->y) : a->y;
+            int by = bottom ? (ch - b->y) : b->y;
+            return ay < by;
+        });
+
+        for (auto* it : sorted) {
+            int sx = it->x, sy = it->y;
+            if (it->owner != dm) reparentItemToMonitor(it, dm, sx, sy);
+            int c = 0, r = 0;
+            nearestGridCell(st, it->x, it->y, cols, rows, cw, ch, c, r);
+            auto [fc, fr] = findNearestFreeCell(c, r, cols, rows, used);
+            used.insert({fc, fr});
+            cellToPixel(st, fc, fr, cw, ch, it->x, it->y);
+            it->monitorName = dm->connector;
+            it->hasSavedPos = true;
+            moves.push_back({it, sx, sy, it->x, it->y});
+        }
     }
     savePositions(st);
     startGridAnim(st, std::move(moves));
@@ -612,8 +720,10 @@ static void applySortFromAnchor(DesktopState* st, const std::string& mode) {
     st->sortBy = mode;
     saveSettingField("desktop_sort_by", mode);
 
+    DeskMonitor* prim = getPrimaryDeskMonitor(st);
+    if (!prim) return;
     int cols = 1, rows = 1, cw = 1920, ch = 982;
-    getGridDims(st, cols, rows, cw, ch);
+    getGridDimsForMonitor(prim, cols, rows, cw, ch);
 
     std::vector<DeskItem*> sorted = st->items;
     compareAndSortItems(st, sorted);
@@ -622,17 +732,27 @@ static void applySortFromAnchor(DesktopState* st, const std::string& mode) {
     std::vector<DesktopState::AnimMove> moves;
     for (auto* it : sorted) {
         int sx = it->x, sy = it->y;
+        bool wasOnPrim = (it->owner == prim);
         auto [fc, fr] = firstFreeCell(cols, rows, used);
         used.insert({fc, fr});
-        cellToPixel(st, fc, fr, cw, ch, it->x, it->y);
+        int tx = 0, ty = 0;
+        cellToPixel(st, fc, fr, cw, ch, tx, ty);
         it->hasSavedPos = true;
-        moves.push_back({it, sx, sy, it->x, it->y});
+        if (!wasOnPrim) {
+            reparentItemToMonitor(it, prim, tx, ty);
+        } else {
+            it->x = tx;
+            it->y = ty;
+            it->monitorName = prim->connector;
+            moves.push_back({it, sx, sy, tx, ty});
+        }
     }
     savePositions(st);
     startGridAnim(st, std::move(moves));
 }
 
-static void createFolder(DesktopState* st, const std::string& name) {
+static void createFolder(DesktopState* st, const std::string& name,
+                         DeskMonitor* dm = nullptr, int lx = -1, int ly = -1) {
     std::error_code ec;
     fs::path target = st->desktopDir / name;
     int idx = 2;
@@ -640,6 +760,28 @@ static void createFolder(DesktopState* st, const std::string& name) {
         target = st->desktopDir / (name + " (" + std::to_string(idx++) + ")");
     }
     fs::create_directories(target, ec);
+    if (dm && lx >= 0 && ly >= 0) {
+        int cw = 1920, ch = 982;
+        getMonitorCanvasSize(dm, cw, ch);
+        int px = std::clamp(lx, 0, std::max(0, cw - ICON_W));
+        int py = std::clamp(ly, 0, std::max(0, ch - ICON_H));
+        if (st->snapToGrid) {
+            int cols = 1, rows = 1;
+            getGridDimsForMonitor(dm, cols, rows, cw, ch);
+            std::set<std::pair<int, int>> used;
+            for (auto* it : st->items) {
+                if (it->owner != dm) continue;
+                int c = 0, r = 0;
+                nearestGridCell(st, it->x, it->y, cols, rows, cw, ch, c, r);
+                used.insert({c, r});
+            }
+            int c = 0, r = 0;
+            nearestGridCell(st, px, py, cols, rows, cw, ch, c, r);
+            auto [fc, fr] = findNearestFreeCell(c, r, cols, rows, used);
+            cellToPixel(st, fc, fr, cw, ch, px, py);
+        }
+        st->savedPos["file:" + target.filename().string()] = SavedPos{px, py, dm->connector};
+    }
     refreshItems(st);
 }
 
@@ -682,17 +824,20 @@ static void closeActivePopover(DesktopState* st) {
     }
 }
 
-static void showPromptName(DesktopState* st, const std::string& title, const std::string& initial,
+static void showPromptName(DesktopState* st, DeskMonitor* dm,
+                           const std::string& title, const std::string& initial,
                            std::function<void(const std::string&)> onOk,
                            double x, double y) {
     closeActivePopover(st);
+    if (!dm) dm = getPrimaryDeskMonitor(st);
+    if (!dm || !dm->overlay) return;
     GtkWidget* pop = gtk_popover_new();
     gtk_widget_add_css_class(pop, "desk-popover");
     gtk_popover_set_has_arrow(GTK_POPOVER(pop), FALSE);
     gtk_popover_set_autohide(GTK_POPOVER(pop), TRUE);
-    gtk_widget_set_parent(pop, st->overlay);
+    gtk_widget_set_parent(pop, dm->overlay);
     int cw = 1920, ch = 982;
-    getCanvasSize(st, cw, ch);
+    getMonitorCanvasSize(dm, cw, ch);
     GdkRectangle rect{
         std::clamp(static_cast<int>(x), 8, std::max(8, cw - 20)),
         std::clamp(static_cast<int>(y), 8, std::max(8, ch - 20)),
@@ -786,16 +931,18 @@ static void addCtxSep(GtkWidget* box) {
     gtk_box_append(GTK_BOX(box), sep);
 }
 
-static GtkWidget* createBasePopover(DesktopState* st, double x, double y, GtkWidget** outBox) {
+static GtkWidget* createBasePopover(DesktopState* st, DeskMonitor* dm, double x, double y, GtkWidget** outBox) {
     closeActivePopover(st);
+    if (!dm) dm = getPrimaryDeskMonitor(st);
+    if (!dm || !dm->overlay) return nullptr;
     GtkWidget* pop = gtk_popover_new();
     gtk_widget_add_css_class(pop, "desk-popover");
     gtk_popover_set_has_arrow(GTK_POPOVER(pop), FALSE);
     gtk_popover_set_autohide(GTK_POPOVER(pop), TRUE);
-    gtk_widget_set_parent(pop, st->overlay);
+    gtk_widget_set_parent(pop, dm->overlay);
 
     int cw = 1920, ch = 982;
-    getCanvasSize(st, cw, ch);
+    getMonitorCanvasSize(dm, cw, ch);
     GdkRectangle rect{
         std::clamp(static_cast<int>(x), 4, std::max(4, cw - 8)),
         std::clamp(static_cast<int>(y), 4, std::max(4, ch - 8)),
@@ -870,22 +1017,30 @@ static GtkWidget* createBasePopover(DesktopState* st, double x, double y, GtkWid
     return pop;
 }
 
-static void openDesktopMenu(DesktopState* st, double x, double y) {
+static void openDesktopMenu(DesktopState* st, DeskMonitor* dm, double x, double y) {
     GtkWidget* box = nullptr;
-    GtkWidget* pop = createBasePopover(st, x, y, &box);
+    GtkWidget* pop = createBasePopover(st, dm, x, y, &box);
+    if (!pop) return;
+    std::string conn = dm ? dm->connector : "";
 
-    addCtxAction(box, pop, tr(st, "desktop.new_folder", "Nova Pasta"), [st, x, y]() {
+    addCtxAction(box, pop, tr(st, "desktop.new_folder", "Nova Pasta"), [st, conn, x, y]() {
         g_idle_add(+[](gpointer d) -> gboolean {
-            auto* p = static_cast<std::tuple<DesktopState*, double, double>*>(d);
-            auto [s, px, py] = *p;
+            auto* p = static_cast<std::tuple<DesktopState*, std::string, double, double>*>(d);
+            auto [s, c, px, py] = *p;
             delete p;
-            showPromptName(s,
+            DeskMonitor* targetDm = findMonitorByName(s, c);
+            if (!targetDm) targetDm = getPrimaryDeskMonitor(s);
+            showPromptName(s, targetDm,
                            tr(s, "desktop.folder_prompt", "Nome da Nova Pasta"),
                            tr(s, "desktop.default_folder", "Nova Pasta"),
-                           [s](const std::string& nm) { createFolder(s, nm); },
+                           [s, c, px, py](const std::string& nm) {
+                               DeskMonitor* tdm = findMonitorByName(s, c);
+                               if (!tdm) tdm = getPrimaryDeskMonitor(s);
+                               createFolder(s, nm, tdm, static_cast<int>(std::lround(px)), static_cast<int>(std::lround(py)));
+                           },
                            px, py);
             return G_SOURCE_REMOVE;
-        }, new std::tuple<DesktopState*, double, double>(st, x, y));
+        }, new std::tuple<DesktopState*, std::string, double, double>(st, conn, x, y));
     });
 
     addCtxSep(box);
@@ -939,9 +1094,11 @@ static void openDesktopMenu(DesktopState* st, double x, double y) {
     gtk_popover_popup(GTK_POPOVER(pop));
 }
 
-static void openItemMenu(DesktopState* st, DeskItem* hit, double x, double y) {
+static void openItemMenu(DesktopState* st, DeskMonitor* dm, DeskItem* hit, double x, double y) {
     GtkWidget* box = nullptr;
-    GtkWidget* pop = createBasePopover(st, x, y, &box);
+    GtkWidget* pop = createBasePopover(st, dm, x, y, &box);
+    if (!pop) return;
+    std::string conn = dm ? dm->connector : "";
 
     if (hit->kind == DeskKind::Trash) {
         addCtxAction(box, pop, tr(st, "desktop.open_trash", "Abrir Lixeira"), [hit]() { openItem(hit); });
@@ -991,18 +1148,20 @@ static void openItemMenu(DesktopState* st, DeskItem* hit, double x, double y) {
     if (sel.size() <= 1) {
         fs::path p = hit->path;
         addCtxAction(box, pop, tr(st, "desktop.open", "Abrir"), [hit]() { openItem(hit); });
-        addCtxAction(box, pop, tr(st, "desktop.rename", "Renomear"), [st, p, x, y]() {
+        addCtxAction(box, pop, tr(st, "desktop.rename", "Renomear"), [st, conn, p, x, y]() {
             g_idle_add(+[](gpointer d) -> gboolean {
-                auto* t = static_cast<std::tuple<DesktopState*, fs::path, double, double>*>(d);
-                auto [s, path, px, py] = *t;
+                auto* t = static_cast<std::tuple<DesktopState*, std::string, fs::path, double, double>*>(d);
+                auto [s, c, path, px, py] = *t;
                 delete t;
-                showPromptName(s,
+                DeskMonitor* targetDm = findMonitorByName(s, c);
+                if (!targetDm) targetDm = getPrimaryDeskMonitor(s);
+                showPromptName(s, targetDm,
                                tr(s, "desktop.rename", "Renomear"),
                                path.filename().string(),
                                [s, path](const std::string& nm) { renameItem(s, path, nm); },
                                px, py);
                 return G_SOURCE_REMOVE;
-            }, new std::tuple<DesktopState*, fs::path, double, double>(st, p, x, y));
+            }, new std::tuple<DesktopState*, std::string, fs::path, double, double>(st, conn, p, x, y));
         });
     } else {
         std::string openLbl = tr(st, "desktop.open", "Abrir") + " (" + std::to_string(sel.size()) + ")";
@@ -1092,7 +1251,9 @@ static GtkWidget* resolveItemIcon(DesktopState* st, const DeskItem* it) {
 }
 
 static void refreshItems(DesktopState* st) {
-    if (!st || !st->fixed) return;
+    if (!st || st->monitors.empty()) return;
+    DeskMonitor* prim = getPrimaryDeskMonitor(st);
+    if (!prim || !prim->fixed) return;
 
     // Remember previously selected keys
     std::set<std::string> prevSel;
@@ -1170,29 +1331,38 @@ static void refreshItems(DesktopState* st) {
         st->items.push_back(it);
     }
 
-    // Compute positions: honor saved positions first, then place new items from anchor corner
-    int cols = 1, rows = 1, cw = 1920, ch = 982;
-    getGridDims(st, cols, rows, cw, ch);
-    std::set<std::pair<int, int>> used;
+    // Compute positions per monitor: honor saved monitor & coords first, then place new items on primary monitor
+    std::unordered_map<DeskMonitor*, std::set<std::pair<int, int>>> usedByMon;
     std::vector<DeskItem*> unplaced;
 
     for (auto* it : st->items) {
         auto found = st->savedPos.find(it->key);
         if (found != st->savedPos.end()) {
-            it->x = std::clamp(found->second.first, 0, std::max(0, cw - ICON_W));
-            it->y = std::clamp(found->second.second, 0, std::max(0, ch - ICON_H));
+            DeskMonitor* targetMon = findMonitorByName(st, found->second.monitor);
+            if (!targetMon) targetMon = prim;
+            int cols = 1, rows = 1, cw = 1920, ch = 982;
+            getGridDimsForMonitor(targetMon, cols, rows, cw, ch);
+            it->owner = targetMon;
+            it->monitorName = targetMon->connector;
+            it->x = std::clamp(found->second.x, 0, std::max(0, cw - ICON_W));
+            it->y = std::clamp(found->second.y, 0, std::max(0, ch - ICON_H));
             it->hasSavedPos = true;
             int c = 0, r = 0;
             nearestGridCell(st, it->x, it->y, cols, rows, cw, ch, c, r);
-            used.insert({c, r});
+            usedByMon[targetMon].insert({c, r});
         } else {
             unplaced.push_back(it);
         }
     }
 
     if (!unplaced.empty()) {
+        int cols = 1, rows = 1, cw = 1920, ch = 982;
+        getGridDimsForMonitor(prim, cols, rows, cw, ch);
+        auto& used = usedByMon[prim];
         compareAndSortItems(st, unplaced);
         for (auto* it : unplaced) {
+            it->owner = prim;
+            it->monitorName = prim->connector;
             auto [fc, fr] = firstFreeCell(cols, rows, used);
             used.insert({fc, fr});
             cellToPixel(st, fc, fr, cw, ch, it->x, it->y);
@@ -1201,6 +1371,10 @@ static void refreshItems(DesktopState* st) {
 
     // Build widgets cleanly (plain GtkBox -> zero Adwaita button border/hover box!)
     for (auto* it : st->items) {
+        DeskMonitor* owner = it->owner ? it->owner : prim;
+        it->owner = owner;
+        it->monitorName = owner->connector;
+
         GtkWidget* col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
         gtk_widget_add_css_class(col, "desk-item");
         gtk_widget_set_size_request(col, ICON_W, -1);
@@ -1223,7 +1397,7 @@ static void refreshItems(DesktopState* st) {
         it->widget = col;
         if (prevSel.count(it->key)) setItemSelected(it, true);
 
-        gtk_fixed_put(GTK_FIXED(st->fixed), col, it->x, it->y);
+        gtk_fixed_put(GTK_FIXED(owner->fixed), col, it->x, it->y);
     }
 
     // Keep savedPos pruned to currently existing keys only when items change
@@ -1241,20 +1415,27 @@ static void scheduleRefresh(DesktopState* st, guint delayMs) {
     }, st);
 }
 
-static void drawMarquee(GtkDrawingArea*, cairo_t* cr, int, int, gpointer d) {
-    auto* st = static_cast<DesktopState*>(d);
-    if (!st || !st->isMarquee) return;
-    double x = std::min(st->marqueeX0, st->marqueeX1);
-    double y = std::min(st->marqueeY0, st->marqueeY1);
-    double w = std::fabs(st->marqueeX1 - st->marqueeX0);
-    double h = std::fabs(st->marqueeY1 - st->marqueeY0);
-    if (w < 2.0 && h < 2.0) return;
+static void drawMarquee(GtkDrawingArea*, cairo_t* cr, int areaW, int areaH, gpointer d) {
+    auto* dm = static_cast<DeskMonitor*>(d);
+    auto* st = g_desk;
+    if (!st || !dm || !st->isMarquee) return;
+    double gx0 = std::min(st->marqueeX0, st->marqueeX1);
+    double gy0 = std::min(st->marqueeY0, st->marqueeY1);
+    double gx1 = std::max(st->marqueeX0, st->marqueeX1);
+    double gy1 = std::max(st->marqueeY0, st->marqueeY1);
+    if (gx1 - gx0 < 2.0 && gy1 - gy0 < 2.0) return;
+
+    double lx0 = gx0 - dm->gx;
+    double ly0 = gy0 - (dm->gy + dm->topMargin);
+    double lx1 = gx1 - dm->gx;
+    double ly1 = gy1 - (dm->gy + dm->topMargin);
+    if (lx1 < 0.0 || ly1 < 0.0 || lx0 > areaW || ly0 > areaH) return;
 
     double r = st->pal.r / 255.0;
     double g = st->pal.g / 255.0;
     double b = st->pal.b / 255.0;
     cairo_set_source_rgba(cr, r, g, b, 0.22);
-    cairo_rectangle(cr, x, y, w, h);
+    cairo_rectangle(cr, lx0, ly0, lx1 - lx0, ly1 - ly0);
     cairo_fill_preserve(cr);
     cairo_set_source_rgba(cr, r, g, b, 0.85);
     cairo_set_line_width(cr, 1.3);
@@ -1272,11 +1453,13 @@ static void loadSettingsAndApply(DesktopState* st) {
     if (anc != "top-left" && anc != "top-right" && anc != "bottom-left" && anc != "bottom-right") {
         anc = "top-right";
     }
-    st->anchor     = anc;
-    st->snapToGrid = cfg.value("desktop_snap_to_grid", true);
-    st->showTrash  = cfg.value("desktop_show_trash", true);
-    st->showDrives = cfg.value("desktop_show_drives", true);
-    st->sortBy     = cfg.value("desktop_sort_by", "name");
+    st->anchor        = anc;
+    st->snapToGrid    = cfg.value("desktop_snap_to_grid", true);
+    st->showTrash     = cfg.value("desktop_show_trash", true);
+    st->showDrives    = cfg.value("desktop_show_drives", true);
+    st->sortBy        = cfg.value("desktop_sort_by", "name");
+    st->primaryOutput = cfg.value("primary_output", "");
+    st->dockMonitor   = cfg.value("dock_monitor", "primary");
 
     std::string themeName = cfg.value("icon_theme", "WhiteSur");
     bool dark = cfg.value("dark_mode", false);
@@ -1292,9 +1475,12 @@ static void loadSettingsAndApply(DesktopState* st) {
     applyDesktopCss(st);
 }
 
+static void syncDesktopMonitors(DesktopState* st);
+
 static void reloadDesktop(DesktopState* st) {
     if (!st) return;
     loadSettingsAndApply(st);
+    syncDesktopMonitors(st);
     loadPositions(st);
     refreshItems(st);
 }
@@ -1323,66 +1509,138 @@ static gboolean onDeskSocket(GIOChannel*, GIOCondition, gpointer d) {
     return G_SOURCE_CONTINUE;
 }
 
-} // namespace
+static bool isDockMonitor(DesktopState* st, DeskMonitor* dm) {
+    if (!st || !dm) return false;
+    if (!st->dockMonitor.empty() && st->dockMonitor != "primary" && st->dockMonitor != "cursor") {
+        return dm->connector == st->dockMonitor;
+    }
+    DeskMonitor* prim = getPrimaryDeskMonitor(st);
+    return dm == prim;
+}
 
-extern "C" void sl_desktop_init(GtkApplication* app) {
-    g_desk = new DesktopState();
-    auto* st = g_desk;
+static void updateDeskMonitorMargins(DesktopState* st, DeskMonitor* dm) {
+    if (!st || !dm || !dm->window) return;
+    dm->topMargin = 32;
+    dm->botMargin = isDockMonitor(st, dm) ? 66 : 16;
+    if (gtk_layer_is_supported()) {
+        gtk_layer_set_margin(dm->window, GTK_LAYER_SHELL_EDGE_TOP, dm->topMargin);
+        gtk_layer_set_margin(dm->window, GTK_LAYER_SHELL_EDGE_BOTTOM, dm->botMargin);
+    }
+}
 
-    loadSettingsAndApply(st);
-    loadPositions(st);
+static void updateDeskMonitorGeometry(DeskMonitor* dm, int fallbackIdx) {
+    if (!dm || !dm->mon) return;
+    const char* conn = gdk_monitor_get_connector(dm->mon);
+    dm->connector = (conn && conn[0] != '\0') ? std::string(conn) : ("mon-" + std::to_string(fallbackIdx));
+    GdkRectangle geo{};
+    gdk_monitor_get_geometry(dm->mon, &geo);
+    dm->gx = geo.x;
+    dm->gy = geo.y;
+    dm->gw = std::max(1, geo.width);
+    dm->gh = std::max(1, geo.height);
+}
 
-    GtkWidget* win = gtk_application_window_new(app);
-    st->window = GTK_WINDOW(win);
-    gtk_window_set_title(st->window, "Desktop");
+static void destroyDeskMonitor(DesktopState* st, DeskMonitor* dm) {
+    if (!dm) return;
+    if (st && st->activePopover && dm->overlay &&
+        gtk_widget_get_parent(st->activePopover) == dm->overlay) {
+        closeActivePopover(st);
+    }
+    if (st) {
+        if (st->dragSrcMon == dm) {
+            st->dragActive = false;
+            st->isMarquee = false;
+            st->dragSrcMon = nullptr;
+            st->dragHitItem = nullptr;
+            st->dragOrigins.clear();
+        }
+        for (auto* it : st->items) {
+            if (it->owner == dm) {
+                it->owner = nullptr;
+                it->widget = nullptr;
+            }
+        }
+    }
+    if (dm->mon) {
+        if (dm->geoNotifyId) {
+            g_signal_handler_disconnect(dm->mon, dm->geoNotifyId);
+            dm->geoNotifyId = 0;
+        }
+        g_object_unref(dm->mon);
+        dm->mon = nullptr;
+    }
+    if (dm->window) {
+        gtk_window_destroy(dm->window);
+        dm->window = nullptr;
+    }
+    dm->overlay = nullptr;
+    dm->fixed = nullptr;
+    dm->marqueeArea = nullptr;
+    delete dm;
+}
+
+static DeskMonitor* createDeskMonitorWindow(DesktopState* st, GdkMonitor* mon, int idx) {
+    auto* dm = new DeskMonitor();
+    dm->mon = GDK_MONITOR(g_object_ref(mon));
+    updateDeskMonitorGeometry(dm, idx);
+
+    GtkWidget* win = gtk_application_window_new(st->app);
+    dm->window = GTK_WINDOW(win);
+    gtk_window_set_title(dm->window, ("Desktop " + dm->connector).c_str());
     gtk_widget_add_css_class(win, "desktop-win");
-    gtk_window_set_decorated(st->window, FALSE);
-    gtk_window_set_resizable(st->window, TRUE);
+    gtk_window_set_decorated(dm->window, FALSE);
+    gtk_window_set_resizable(dm->window, TRUE);
 
     if (gtk_layer_is_supported()) {
-        gtk_layer_init_for_window(st->window);
-        gtk_layer_set_namespace(st->window, "snowleopard-desktop");
-        gtk_layer_set_layer(st->window, GTK_LAYER_SHELL_LAYER_BACKGROUND);
-        gtk_layer_set_anchor(st->window, GTK_LAYER_SHELL_EDGE_TOP, TRUE);
-        gtk_layer_set_anchor(st->window, GTK_LAYER_SHELL_EDGE_BOTTOM, TRUE);
-        gtk_layer_set_anchor(st->window, GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
-        gtk_layer_set_anchor(st->window, GTK_LAYER_SHELL_EDGE_RIGHT, TRUE);
-        gtk_layer_set_margin(st->window, GTK_LAYER_SHELL_EDGE_TOP, 32);
-        gtk_layer_set_margin(st->window, GTK_LAYER_SHELL_EDGE_BOTTOM, 66);
-        gtk_layer_set_exclusive_zone(st->window, -1);
-        gtk_layer_set_keyboard_mode(st->window, GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND);
+        gtk_layer_init_for_window(dm->window);
+        gtk_layer_set_monitor(dm->window, mon);
+        gtk_layer_set_namespace(dm->window, "snowleopard-desktop");
+        gtk_layer_set_layer(dm->window, GTK_LAYER_SHELL_LAYER_BACKGROUND);
+        gtk_layer_set_anchor(dm->window, GTK_LAYER_SHELL_EDGE_TOP, TRUE);
+        gtk_layer_set_anchor(dm->window, GTK_LAYER_SHELL_EDGE_BOTTOM, TRUE);
+        gtk_layer_set_anchor(dm->window, GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
+        gtk_layer_set_anchor(dm->window, GTK_LAYER_SHELL_EDGE_RIGHT, TRUE);
+        gtk_layer_set_exclusive_zone(dm->window, -1);
+        gtk_layer_set_keyboard_mode(dm->window, GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND);
     }
 
-    st->overlay = gtk_overlay_new();
-    gtk_widget_set_hexpand(st->overlay, TRUE);
-    gtk_widget_set_vexpand(st->overlay, TRUE);
-    gtk_window_set_child(st->window, st->overlay);
+    dm->overlay = gtk_overlay_new();
+    gtk_widget_set_hexpand(dm->overlay, TRUE);
+    gtk_widget_set_vexpand(dm->overlay, TRUE);
+    gtk_window_set_child(dm->window, dm->overlay);
 
-    st->fixed = gtk_fixed_new();
-    gtk_widget_set_hexpand(st->fixed, TRUE);
-    gtk_widget_set_vexpand(st->fixed, TRUE);
-    gtk_overlay_set_child(GTK_OVERLAY(st->overlay), st->fixed);
+    dm->fixed = gtk_fixed_new();
+    gtk_widget_set_hexpand(dm->fixed, TRUE);
+    gtk_widget_set_vexpand(dm->fixed, TRUE);
+    gtk_overlay_set_child(GTK_OVERLAY(dm->overlay), dm->fixed);
 
-    st->marqueeArea = gtk_drawing_area_new();
-    gtk_widget_set_hexpand(st->marqueeArea, TRUE);
-    gtk_widget_set_vexpand(st->marqueeArea, TRUE);
-    gtk_widget_set_can_target(st->marqueeArea, FALSE);
-    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(st->marqueeArea), drawMarquee, st, nullptr);
-    gtk_overlay_add_overlay(GTK_OVERLAY(st->overlay), st->marqueeArea);
+    dm->marqueeArea = gtk_drawing_area_new();
+    gtk_widget_set_hexpand(dm->marqueeArea, TRUE);
+    gtk_widget_set_vexpand(dm->marqueeArea, TRUE);
+    gtk_widget_set_can_target(dm->marqueeArea, FALSE);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(dm->marqueeArea), drawMarquee, dm, nullptr);
+    gtk_overlay_add_overlay(GTK_OVERLAY(dm->overlay), dm->marqueeArea);
 
     // 1. Left-click gesture (double-click open, Ctrl toggle, single select)
     GtkGesture* gClick = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(gClick), 1);
     gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(gClick), GTK_PHASE_CAPTURE);
     g_signal_connect(gClick, "pressed", G_CALLBACK(+[](GtkGestureClick* g, int nPress, double x, double y, gpointer d) {
-        auto* s = static_cast<DesktopState*>(d);
-        if (s->activePopover) return; // let popover handle click-outside
+        auto* s = g_desk;
+        auto* m = static_cast<DeskMonitor*>(d);
+        if (!s || !m) return;
+        if (s->activePopover) {
+            if (gtk_widget_get_parent(s->activePopover) != m->overlay) {
+                closeActivePopover(s);
+            }
+            return; // let popover handle click-outside
+        }
         closeOtherPopovers("desktop");
 
         GdkModifierType mods = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(g));
         bool ctrl = (mods & GDK_CONTROL_MASK) != 0;
 
-        DeskItem* hit = findItemAt(s, x, y);
+        DeskItem* hit = findItemAt(s, m, x, y);
         if (hit && nPress >= 2) {
             if (!hit->selected) {
                 clearSelection(s);
@@ -1399,16 +1657,18 @@ extern "C" void sl_desktop_init(GtkApplication* app) {
         } else if (!hit && !ctrl) {
             clearSelection(s);
         }
-    }), st);
-    gtk_widget_add_controller(st->overlay, GTK_EVENT_CONTROLLER(gClick));
+    }), dm);
+    gtk_widget_add_controller(dm->overlay, GTK_EVENT_CONTROLLER(gClick));
 
-    // 2. Left-button drag gesture (drag selected icons OR rubber-band marquee!)
+    // 2. Left-button drag gesture (continuous global coords across ALL monitors!)
     GtkGesture* gDrag = gtk_gesture_drag_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(gDrag), 1);
     gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(gDrag), GTK_PHASE_CAPTURE);
 
     g_signal_connect(gDrag, "drag-begin", G_CALLBACK(+[](GtkGestureDrag* g, double sx, double sy, gpointer d) {
-        auto* s = static_cast<DesktopState*>(d);
+        auto* s = g_desk;
+        auto* m = static_cast<DeskMonitor*>(d);
+        if (!s || !m) return;
         if (s->activePopover) {
             s->dragActive = false;
             return;
@@ -1417,12 +1677,13 @@ extern "C" void sl_desktop_init(GtkApplication* app) {
         s->dragCtrlHeld = (mods & GDK_CONTROL_MASK) != 0;
         s->dragActive = true;
         s->dragMoved = false;
-        s->dragStartX = sx;
-        s->dragStartY = sy;
+        s->dragSrcMon = m;
+        s->dragStartGX = m->gx + sx;
+        s->dragStartGY = m->gy + m->topMargin + sy;
         s->dragOrigins.clear();
         s->marqueeBaseSel.clear();
 
-        DeskItem* hit = findItemAt(s, sx, sy);
+        DeskItem* hit = findItemAt(s, m, sx, sy);
         s->dragHitItem = hit;
         if (hit) {
             cancelGridAnim(s);
@@ -1431,101 +1692,122 @@ extern "C" void sl_desktop_init(GtkApplication* app) {
                 if (!s->dragCtrlHeld) clearSelection(s);
                 setItemSelected(hit, true);
             }
+            DeskMonitor* prim = getPrimaryDeskMonitor(s);
             for (auto* it : s->items) {
-                if (it->selected) s->dragOrigins.emplace_back(it, it->x, it->y);
+                if (!it->selected) continue;
+                DeskMonitor* owner = it->owner ? it->owner : prim;
+                if (!owner) continue;
+                s->dragOrigins.emplace_back(it, owner->gx + it->x, owner->gy + owner->topMargin + it->y);
             }
         } else {
             s->isMarquee = true;
-            s->marqueeX0 = s->marqueeX1 = sx;
-            s->marqueeY0 = s->marqueeY1 = sy;
+            s->marqueeX0 = s->marqueeX1 = s->dragStartGX;
+            s->marqueeY0 = s->marqueeY1 = s->dragStartGY;
             if (s->dragCtrlHeld) {
                 for (auto* it : s->items) {
                     if (it->selected) s->marqueeBaseSel.insert(it->key);
                 }
             }
         }
-    }), st);
+    }), dm);
 
     auto onDragUpdate = +[](GtkGestureDrag*, double dx, double dy, gpointer d) {
-        auto* s = static_cast<DesktopState*>(d);
-        if (!s->dragActive) return;
+        auto* s = g_desk;
+        auto* m = static_cast<DeskMonitor*>(d);
+        if (!s || !m || !s->dragActive || s->monitors.empty()) return;
         if (!s->dragMoved && (std::fabs(dx) > 4.0 || std::fabs(dy) > 4.0)) {
             s->dragMoved = true;
             if (!s->isMarquee) {
-                for (auto& [it, ox, oy] : s->dragOrigins) {
+                for (auto& [it, ogx, ogy] : s->dragOrigins) {
                     if (it->widget) gtk_widget_add_css_class(it->widget, "dragging");
                 }
             }
         }
         if (!s->dragMoved) return;
 
-        int cw = 1920, ch = 982;
-        getCanvasSize(s, cw, ch);
-
         if (s->isMarquee) {
-            s->marqueeX1 = s->dragStartX + dx;
-            s->marqueeY1 = s->dragStartY + dy;
+            s->marqueeX1 = s->dragStartGX + dx;
+            s->marqueeY1 = s->dragStartGY + dy;
             double x0 = std::min(s->marqueeX0, s->marqueeX1);
             double y0 = std::min(s->marqueeY0, s->marqueeY1);
             double x1 = std::max(s->marqueeX0, s->marqueeX1);
             double y1 = std::max(s->marqueeY0, s->marqueeY1);
+            DeskMonitor* prim = getPrimaryDeskMonitor(s);
             for (auto* it : s->items) {
-                bool hit = !(it->x + ICON_W < x0 || it->x > x1 || it->y + ICON_H < y0 || it->y > y1);
+                DeskMonitor* owner = it->owner ? it->owner : prim;
+                if (!owner) continue;
+                double igx = owner->gx + it->x;
+                double igy = owner->gy + owner->topMargin + it->y;
+                bool hit = !(igx + ICON_W < x0 || igx > x1 || igy + ICON_H < y0 || igy > y1);
                 bool want = hit || (s->dragCtrlHeld && s->marqueeBaseSel.count(it->key) > 0);
                 setItemSelected(it, want);
             }
-            gtk_widget_queue_draw(s->marqueeArea);
+            queueDrawAllMarquees(s);
         } else {
-            for (auto& [it, ox, oy] : s->dragOrigins) {
-                int nx = std::clamp(ox + static_cast<int>(std::lround(dx)), 0, std::max(0, cw - ICON_W));
-                int ny = std::clamp(oy + static_cast<int>(std::lround(dy)), 0, std::max(0, ch - ICON_H));
-                it->x = nx;
-                it->y = ny;
-                if (it->widget) gtk_fixed_move(GTK_FIXED(s->fixed), it->widget, nx, ny);
+            for (auto& [it, ogx, ogy] : s->dragOrigins) {
+                int ngx = ogx + static_cast<int>(std::lround(dx));
+                int ngy = ogy + static_cast<int>(std::lround(dy));
+                DeskMonitor* dst = findMonitorAtGlobal(s, ngx + ICON_W * 0.5, ngy + ICON_H * 0.5);
+                if (!dst) continue;
+                int cw = 1920, ch = 982;
+                getMonitorCanvasSize(dst, cw, ch);
+                int lx = std::clamp(ngx - dst->gx, 0, std::max(0, cw - ICON_W));
+                int ly = std::clamp(ngy - (dst->gy + dst->topMargin), 0, std::max(0, ch - ICON_H));
+                reparentItemToMonitor(it, dst, lx, ly);
             }
         }
     };
-    g_signal_connect(gDrag, "drag-update", G_CALLBACK(onDragUpdate), st);
+    g_signal_connect(gDrag, "drag-update", G_CALLBACK(onDragUpdate), dm);
 
     auto onDragEnd = +[](GtkGestureDrag*, double, double, gpointer d) {
-        auto* s = static_cast<DesktopState*>(d);
-        if (!s->dragActive) return;
+        auto* s = g_desk;
+        if (!s || !s->dragActive) return;
         s->dragActive = false;
 
         if (s->isMarquee) {
             s->isMarquee = false;
-            gtk_widget_queue_draw(s->marqueeArea);
+            queueDrawAllMarquees(s);
             return;
         }
 
         if (s->dragMoved) {
-            for (auto& [it, ox, oy] : s->dragOrigins) {
+            for (auto& [it, ogx, ogy] : s->dragOrigins) {
                 if (it->widget) gtk_widget_remove_css_class(it->widget, "dragging");
             }
             if (s->snapToGrid) {
-                int cols = 1, rows = 1, cw = 1920, ch = 982;
-                getGridDims(s, cols, rows, cw, ch);
-                std::set<std::pair<int, int>> used;
+                DeskMonitor* prim = getPrimaryDeskMonitor(s);
                 std::set<DeskItem*> movedSet;
-                for (auto& [it, ox, oy] : s->dragOrigins) movedSet.insert(it);
-
-                // Reserve cells of non-moved items
-                for (auto* it : s->items) {
-                    if (movedSet.count(it)) continue;
-                    int c = 0, r = 0;
-                    nearestGridCell(s, it->x, it->y, cols, rows, cw, ch, c, r);
-                    used.insert({c, r});
+                std::unordered_map<DeskMonitor*, std::vector<DeskItem*>> movedByMon;
+                for (auto& [it, ogx, ogy] : s->dragOrigins) {
+                    movedSet.insert(it);
+                    DeskMonitor* owner = it->owner ? it->owner : prim;
+                    if (owner) movedByMon[owner].push_back(it);
                 }
                 std::vector<DesktopState::AnimMove> moves;
-                for (auto& [it, ox, oy] : s->dragOrigins) {
-                    int sx = it->x, sy = it->y;
-                    int c = 0, r = 0;
-                    nearestGridCell(s, it->x, it->y, cols, rows, cw, ch, c, r);
-                    auto [fc, fr] = findNearestFreeCell(c, r, cols, rows, used);
-                    used.insert({fc, fr});
-                    cellToPixel(s, fc, fr, cw, ch, it->x, it->y);
-                    it->hasSavedPos = true;
-                    moves.push_back({it, sx, sy, it->x, it->y});
+                for (auto& [dst, movedList] : movedByMon) {
+                    int cols = 1, rows = 1, cw = 1920, ch = 982;
+                    getGridDimsForMonitor(dst, cols, rows, cw, ch);
+                    std::set<std::pair<int, int>> used;
+                    // Reserve cells of non-moved items on this monitor
+                    for (auto* it : s->items) {
+                        if (movedSet.count(it)) continue;
+                        DeskMonitor* owner = it->owner ? it->owner : prim;
+                        if (owner != dst) continue;
+                        int c = 0, r = 0;
+                        nearestGridCell(s, it->x, it->y, cols, rows, cw, ch, c, r);
+                        used.insert({c, r});
+                    }
+                    for (auto* it : movedList) {
+                        int sx = it->x, sy = it->y;
+                        int c = 0, r = 0;
+                        nearestGridCell(s, it->x, it->y, cols, rows, cw, ch, c, r);
+                        auto [fc, fr] = findNearestFreeCell(c, r, cols, rows, used);
+                        used.insert({fc, fr});
+                        cellToPixel(s, fc, fr, cw, ch, it->x, it->y);
+                        it->monitorName = dst->connector;
+                        it->hasSavedPos = true;
+                        moves.push_back({it, sx, sy, it->x, it->y});
+                    }
                 }
                 startGridAnim(s, std::move(moves));
             }
@@ -1533,35 +1815,39 @@ extern "C" void sl_desktop_init(GtkApplication* app) {
         }
         s->dragOrigins.clear();
         s->dragHitItem = nullptr;
+        s->dragSrcMon = nullptr;
+        (void)d;
     };
-    g_signal_connect(gDrag, "drag-end", G_CALLBACK(onDragEnd), st);
-    gtk_widget_add_controller(st->overlay, GTK_EVENT_CONTROLLER(gDrag));
+    g_signal_connect(gDrag, "drag-end", G_CALLBACK(onDragEnd), dm);
+    gtk_widget_add_controller(dm->overlay, GTK_EVENT_CONTROLLER(gDrag));
 
-    // 3. Right-click gesture (context menu for empty desktop OR clicked item)
+    // 3. Right-click gesture (context menu on ANY monitor's desktop or item)
     GtkGesture* gRight = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(gRight), 3);
     gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(gRight), GTK_PHASE_CAPTURE);
     g_signal_connect(gRight, "pressed", G_CALLBACK(+[](GtkGestureClick*, int, double x, double y, gpointer d) {
-        auto* s = static_cast<DesktopState*>(d);
+        auto* s = g_desk;
+        auto* m = static_cast<DeskMonitor*>(d);
+        if (!s || !m) return;
         closeOtherPopovers("desktop");
-        DeskItem* hit = findItemAt(s, x, y);
+        DeskItem* hit = findItemAt(s, m, x, y);
         if (hit) {
             if (!hit->selected) {
                 clearSelection(s);
                 setItemSelected(hit, true);
             }
-            openItemMenu(s, hit, x, y);
+            openItemMenu(s, m, hit, x, y);
         } else {
-            openDesktopMenu(s, x, y);
+            openDesktopMenu(s, m, x, y);
         }
-    }), st);
-    gtk_widget_add_controller(st->overlay, GTK_EVENT_CONTROLLER(gRight));
+    }), dm);
+    gtk_widget_add_controller(dm->overlay, GTK_EVENT_CONTROLLER(gRight));
 
     // 4. Keyboard shortcuts (Ctrl+A, Delete, Enter, Escape)
     GtkEventController* kCtrl = gtk_event_controller_key_new();
     g_signal_connect(kCtrl, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint keyval, guint, GdkModifierType state, gpointer d) -> gboolean {
         auto* s = static_cast<DesktopState*>(d);
-        if (s->activePopover) return FALSE;
+        if (!s || s->activePopover) return FALSE;
         bool ctrl = (state & GDK_CONTROL_MASK) != 0;
         if (ctrl && (keyval == GDK_KEY_a || keyval == GDK_KEY_A)) {
             for (auto* it : s->items) setItemSelected(it, true);
@@ -1591,6 +1877,88 @@ extern "C" void sl_desktop_init(GtkApplication* app) {
         return FALSE;
     }), st);
     gtk_widget_add_controller(win, kCtrl);
+
+    dm->geoNotifyId = g_signal_connect(mon, "notify::geometry", G_CALLBACK(+[](GObject*, GParamSpec*, gpointer d) {
+        auto* s = g_desk;
+        auto* m = static_cast<DeskMonitor*>(d);
+        if (!s || !m) return;
+        updateDeskMonitorGeometry(m, 0);
+        for (auto* other : s->monitors) updateDeskMonitorMargins(s, other);
+        scheduleRefresh(s, 120);
+    }), dm);
+
+    gtk_window_present(dm->window);
+    return dm;
+}
+
+static void syncDesktopMonitors(DesktopState* st) {
+    if (!st || !st->app) return;
+    GdkDisplay* display = gdk_display_get_default();
+    if (!display) return;
+    GListModel* list = gdk_display_get_monitors(display);
+    if (!list) return;
+
+    guint n = g_list_model_get_n_items(list);
+    std::vector<GdkMonitor*> live;
+    live.reserve(n);
+    for (guint i = 0; i < n; ++i) {
+        if (auto* mon = GDK_MONITOR(g_list_model_get_item(list, i))) {
+            live.push_back(mon);
+        }
+    }
+
+    // Remove monitors that are no longer connected
+    for (auto it = st->monitors.begin(); it != st->monitors.end(); ) {
+        bool found = (std::find(live.begin(), live.end(), (*it)->mon) != live.end());
+        if (!found) {
+            destroyDeskMonitor(st, *it);
+            it = st->monitors.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    // Update existing or create newly connected monitors
+    for (guint i = 0; i < live.size(); ++i) {
+        GdkMonitor* mon = live[i];
+        DeskMonitor* existing = nullptr;
+        for (auto* dm : st->monitors) {
+            if (dm->mon == mon) { existing = dm; break; }
+        }
+        if (existing) {
+            updateDeskMonitorGeometry(existing, static_cast<int>(i));
+        } else {
+            st->monitors.push_back(createDeskMonitorWindow(st, mon, static_cast<int>(i)));
+        }
+        g_object_unref(mon);
+    }
+
+    // Apply top/bottom margins once primary/dock monitor is known
+    for (auto* dm : st->monitors) {
+        updateDeskMonitorMargins(st, dm);
+    }
+}
+
+} // namespace
+
+extern "C" void sl_desktop_init(GtkApplication* app) {
+    g_desk = new DesktopState();
+    auto* st = g_desk;
+    st->app = app;
+
+    loadSettingsAndApply(st);
+    loadPositions(st);
+    syncDesktopMonitors(st);
+
+    if (GdkDisplay* display = gdk_display_get_default()) {
+        if (GListModel* list = gdk_display_get_monitors(display)) {
+            st->monChangedId = g_signal_connect(list, "items-changed", G_CALLBACK(+[](GListModel*, guint, guint, guint, gpointer d) {
+                auto* s = static_cast<DesktopState*>(d);
+                syncDesktopMonitors(s);
+                scheduleRefresh(s, 150);
+            }), st);
+        }
+    }
 
     // 5. Monitors: desktop directory (with WATCH_MOVES!), Trash directory, and mounted volumes
     GFile* gdir = g_file_new_for_path(st->desktopDir.c_str());
@@ -1638,7 +2006,6 @@ extern "C" void sl_desktop_init(GtkApplication* app) {
         }
     }
 
-    gtk_window_present(st->window);
     // Defer initial item layout slightly so GtkOverlay reports real screen dimensions!
     scheduleRefresh(st, 60);
 }
@@ -1651,7 +2018,19 @@ extern "C" void sl_desktop_shutdown() {
     if (!g_desk) return;
     cancelGridAnim(g_desk);
     if (g_desk->refreshTimer) g_source_remove(g_desk->refreshTimer);
+    if (g_desk->monChangedId) {
+        if (GdkDisplay* display = gdk_display_get_default()) {
+            if (GListModel* list = gdk_display_get_monitors(display)) {
+                g_signal_handler_disconnect(list, g_desk->monChangedId);
+            }
+        }
+        g_desk->monChangedId = 0;
+    }
     freeItems(g_desk);
+    for (auto* dm : g_desk->monitors) {
+        destroyDeskMonitor(g_desk, dm);
+    }
+    g_desk->monitors.clear();
     if (g_desk->monitor) g_object_unref(g_desk->monitor);
     if (g_desk->trashMonitor) g_object_unref(g_desk->trashMonitor);
     if (g_desk->volMonitor) g_object_unref(g_desk->volMonitor);
