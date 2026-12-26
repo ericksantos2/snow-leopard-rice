@@ -399,7 +399,7 @@ button.choice-card {
     min-height: 54px;
 }
 .preview-dark {
-    background: linear-gradient(to bottom, #2c313c 0%, #171a21 100%);
+    background: linear-gradient(to bottom, #2c2c2c 0%, #171717 100%);
     border: 1px solid rgba(255, 255, 255, 0.15);
     border-radius: 8px;
     min-height: 54px;
@@ -448,8 +448,8 @@ button.wp-tile {
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
 .wp-type-badge {
-    background: rgba(15, 20, 30, 0.78);
-    color: #f4f7fb;
+    background: rgba(18, 18, 18, 0.78);
+    color: #f4f4f4;
     border-radius: 5px;
     padding: 1px 5px;
     margin: 5px;

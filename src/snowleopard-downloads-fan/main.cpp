@@ -480,7 +480,7 @@ static void drawFan(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointe
 
         // Card plate (subtle glass backing + crisp anti-aliased edge)
         drawRoundedRect(cr, -half, -half, cardSize, cardSize, 11.0);
-        if (dark) cairo_set_source_rgba(cr, 0.20, 0.23, 0.29, 0.90 * alpha);
+        if (dark) cairo_set_source_rgba(cr, 0.18, 0.18, 0.18, 0.90 * alpha);
         else cairo_set_source_rgba(cr, 0.98, 0.99, 1.0, 0.94 * alpha);
         cairo_fill(cr);
 
@@ -529,7 +529,7 @@ static void drawFan(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointe
         if (hov) {
             cairo_set_source_rgba(cr, st->cfg.accR, st->cfg.accG, st->cfg.accB, 0.94 * alpha);
         } else if (dark) {
-            cairo_set_source_rgba(cr, 0.14, 0.16, 0.21, 0.86 * alpha);
+            cairo_set_source_rgba(cr, 0.14, 0.14, 0.14, 0.88 * alpha);
         } else {
             cairo_set_source_rgba(cr, 0.97, 0.98, 1.0, 0.90 * alpha);
         }

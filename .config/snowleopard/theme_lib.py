@@ -640,9 +640,9 @@ def build_macos_icon_texture(
         _rrect(cr, tile_x, tile_y, tile_sz, tile_sz, tile_r)
         grad = cairo.LinearGradient(0, tile_y, 0, tile_y + tile_sz)
         if use_dark_plate:
-            grad.add_color_stop_rgba(0.00, 0.24, 0.27, 0.33, 0.98)
-            grad.add_color_stop_rgba(0.52, 0.17, 0.19, 0.24, 0.98)
-            grad.add_color_stop_rgba(1.00, 0.11, 0.13, 0.17, 0.98)
+            grad.add_color_stop_rgba(0.00, 0.25, 0.25, 0.25, 0.98)
+            grad.add_color_stop_rgba(0.52, 0.18, 0.18, 0.18, 0.98)
+            grad.add_color_stop_rgba(1.00, 0.12, 0.12, 0.12, 0.98)
         else:
             grad.add_color_stop_rgba(0.00, 0.995, 0.998, 1.000, 0.98)
             grad.add_color_stop_rgba(0.52, 0.945, 0.957, 0.976, 0.98)
@@ -656,7 +656,10 @@ def build_macos_icon_texture(
         cr.stroke()
 
         _rrect(cr, tile_x + 0.5, tile_y + 0.5, tile_sz - 1.0, tile_sz - 1.0, tile_r - 0.5)
-        cr.set_source_rgba(0.10, 0.12, 0.18, 0.52 if use_dark_plate else 0.24)
+        if use_dark_plate:
+            cr.set_source_rgba(0.10, 0.10, 0.10, 0.52)
+        else:
+            cr.set_source_rgba(0.10, 0.12, 0.18, 0.24)
         cr.set_line_width(1.0)
         cr.stroke()
 

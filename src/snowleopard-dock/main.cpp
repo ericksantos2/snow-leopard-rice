@@ -1065,8 +1065,8 @@ static cairo_surface_t* buildMinimizedThumbSurface(GdkPixbuf* winPb, cairo_surfa
     double barH = hi * 0.12;
     cairo_pattern_t* barGrad = cairo_pattern_create_linear(0, cy, 0, cy + barH);
     if (darkMode) {
-        cairo_pattern_add_color_stop_rgba(barGrad, 0.0, 0.25, 0.28, 0.34, 0.92);
-        cairo_pattern_add_color_stop_rgba(barGrad, 1.0, 0.16, 0.18, 0.22, 0.92);
+        cairo_pattern_add_color_stop_rgba(barGrad, 0.0, 0.26, 0.26, 0.26, 0.92);
+        cairo_pattern_add_color_stop_rgba(barGrad, 1.0, 0.17, 0.17, 0.17, 0.92);
     } else {
         cairo_pattern_add_color_stop_rgba(barGrad, 0.0, 0.92, 0.94, 0.97, 0.92);
         cairo_pattern_add_color_stop_rgba(barGrad, 1.0, 0.80, 0.83, 0.89, 0.92);
@@ -1150,7 +1150,7 @@ separator.ctx-sep { min-height: 1px; margin: 4px 6px; }
     if (darkMode) {
         os << R"CSS(
 popover.dock-popover > contents {
-    background: linear-gradient(to bottom, #2f3239, #202227);
+    background: linear-gradient(to bottom, #2c2c2c, #1f1f1f);
     border: 1px solid rgba(255, 255, 255, 0.14);
     border-radius: 11px;
     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.54);
@@ -1158,7 +1158,7 @@ popover.dock-popover > contents {
     padding: 2px;
 }
 popover.dock-popover > arrow {
-    background-color: #202227;
+    background-color: #1f1f1f;
     background-image: none;
     border: 1px solid rgba(255, 255, 255, 0.14);
 }
@@ -2365,9 +2365,9 @@ public:
                 cairo_pattern_t* body = cairo_pattern_create_linear(0, py, 0, py + ph);
                 double br = (it.hoverAlpha > 0.01) ? 0.06 * it.hoverAlpha : 0.0;
                 if (dark) {
-                    cairo_pattern_add_color_stop_rgba(body, 0.00, 0.34 + br, 0.36 + br, 0.40 + br, 0.88 * itemAlpha);
-                    cairo_pattern_add_color_stop_rgba(body, 0.50, 0.22 + br, 0.24 + br, 0.28 + br, 0.84 * itemAlpha);
-                    cairo_pattern_add_color_stop_rgba(body, 1.00, 0.16 + br, 0.17 + br, 0.20 + br, 0.90 * itemAlpha);
+                    cairo_pattern_add_color_stop_rgba(body, 0.00, 0.35 + br, 0.35 + br, 0.35 + br, 0.88 * itemAlpha);
+                    cairo_pattern_add_color_stop_rgba(body, 0.50, 0.23 + br, 0.23 + br, 0.23 + br, 0.84 * itemAlpha);
+                    cairo_pattern_add_color_stop_rgba(body, 1.00, 0.17 + br, 0.17 + br, 0.17 + br, 0.90 * itemAlpha);
                 } else {
                     cairo_pattern_add_color_stop_rgba(body, 0.00, 0.98, 0.99, 1.00, (0.90 + br) * itemAlpha);
                     cairo_pattern_add_color_stop_rgba(body, 0.48, 0.89, 0.91, 0.94, (0.86 + br) * itemAlpha);

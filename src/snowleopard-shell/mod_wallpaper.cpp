@@ -416,7 +416,7 @@ extern "C" void sl_wallpaper_init(GtkApplication* app, const char* initial_path)
     GdkDisplay* display = gdk_display_get_default();
     if (display) {
         GtkCssProvider* css = gtk_css_provider_new();
-        gtk_css_provider_load_from_string(css, "window.wp-win { background: #0a0c14; }");
+        gtk_css_provider_load_from_string(css, "window.wp-win { background: #0d0d0d; }");
         gtk_style_context_add_provider_for_display(
             display, GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_USER);
         g_object_unref(css);

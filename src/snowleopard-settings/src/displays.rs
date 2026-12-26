@@ -971,11 +971,11 @@ pub fn build_displays_page(
                 cr.close_path();
 
                 if !o.enabled {
-                    cr.set_source_rgba(0.35, 0.38, 0.44, 0.35);
+                    cr.set_source_rgba(0.36, 0.36, 0.36, 0.35);
                 } else if is_sel {
                     cr.set_source_rgba(0.13, 0.50, 0.92, 0.34);
                 } else {
-                    cr.set_source_rgba(0.28, 0.33, 0.42, 0.45);
+                    cr.set_source_rgba(0.30, 0.30, 0.30, 0.45);
                 }
                 let _ = cr.fill_preserve();
 
@@ -983,7 +983,7 @@ pub fn build_displays_page(
                     cr.set_source_rgba(0.20, 0.60, 1.0, 0.95);
                     cr.set_line_width(2.4);
                 } else {
-                    cr.set_source_rgba(0.60, 0.66, 0.76, 0.55);
+                    cr.set_source_rgba(0.62, 0.62, 0.62, 0.55);
                     cr.set_line_width(1.3);
                 }
                 let _ = cr.stroke();
