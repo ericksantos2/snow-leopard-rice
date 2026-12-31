@@ -3,6 +3,7 @@ use gtk4::gdk_pixbuf::Pixbuf;
 use gtk4::gio;
 use gtk4::glib;
 mod about;
+mod autostart;
 mod bluetooth;
 mod defaults;
 mod desktop;
@@ -1144,6 +1145,7 @@ fn main() {
                 vec![
                     ("keybinds", tr_s(&loc, "nav.keybinds", "Atalhos do Sistema"), "preferences-desktop-keyboard"),
                     ("defaults", tr_s(&loc, "nav.defaults", "Aplicativos Padrão"), "applications-system"),
+                    ("autostart", tr_s(&loc, "nav.autostart", "Início de Sessão"), "system-run"),
                     ("advanced", tr_s(&loc, "nav.advanced", "Avançado"), "preferences-system"),
                     ("about", tr_s(&loc, "nav.about", "Sobre"), "help-about"),
                 ],
@@ -3387,6 +3389,12 @@ fn main() {
         // =====================================================================
         let defaults_pane = defaults::build_defaults_page(&loc);
         stack.add_named(&wrap_scroll(&defaults_pane), Some("defaults"));
+
+        // =====================================================================
+        // PAGE: AUTOSTART (Itens de Início de Sessão)
+        // =====================================================================
+        let autostart_pane = autostart::build_autostart_page(&loc);
+        stack.add_named(&wrap_scroll(&autostart_pane), Some("autostart"));
 
         // =====================================================================
         // PAGE: ABOUT (Sobre)
