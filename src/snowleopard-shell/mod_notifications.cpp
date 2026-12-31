@@ -9,6 +9,12 @@
 #include <gtk4-layer-shell.h>
 #include <regex>
 #include <sys/statvfs.h>
+#ifdef SNOWLEOPARD_WITH_WIDGETS
+#include <chrono>
+#include <memory>
+#include <set>
+#include <thread>
+#endif
 
 namespace {
 
@@ -312,6 +318,7 @@ struct NcState {
     GtkWidget*  calendar      = nullptr;
 #ifdef SNOWLEOPARD_WITH_WIDGETS
     GtkWidget*  extWidgetsBox = nullptr;
+    uint64_t    extWidgetsGen = 0;
 #endif
     GtkLabel*   notifCountLbl = nullptr;
     GtkButton*  clearBtn      = nullptr;
@@ -904,6 +911,217 @@ static void ncAnimateClose(NcState* st) {
     ncStartSlide(st, static_cast<double>(NcState::HIDDEN_MARGIN), 200.0, false);
 }
 
+#ifdef SNOWLEOPARD_WITH_WIDGETS
+static std::tuple<GtkWidget*, GtkWidget*, GtkLabel*> makeWidgetCard(const std::string& title, const char* iconName);
+
+struct ExtWidgetUi {
+    NcState*    st = nullptr;
+    uint64_t    gen = 0;
+    std::string statusCmd;
+    GtkLabel*   statusLbl = nullptr;
+    std::vector<std::pair<std::string, GtkWidget*>> actionBtns;
+};
+
+struct ExtWidgetStatusResult {
+    std::shared_ptr<ExtWidgetUi> ui;
+    bool hasData = false;
+    std::string subtitle;
+    std::set<std::string> activeActions;
+};
+
+static std::string captureShellOutput(const std::string& cmd) {
+    std::string out;
+    FILE* fp = popen(cmd.c_str(), "r");
+    if (!fp) return out;
+    char buf[512];
+    while (size_t n = std::fread(buf, 1, sizeof(buf), fp)) {
+        out.append(buf, n);
+        if (out.size() > 65536) break;
+    }
+    pclose(fp);
+    return out;
+}
+
+static void runExtWidgetStatusAsync(std::shared_ptr<ExtWidgetUi> ui) {
+    if (!ui || ui->statusCmd.empty()) return;
+    std::thread([ui]() {
+        std::string raw = captureShellOutput(ui->statusCmd);
+        auto* res = new ExtWidgetStatusResult();
+        res->ui = ui;
+        if (!raw.empty()) {
+            try {
+                json sj = json::parse(raw);
+                if (sj.is_object()) {
+                    res->hasData = true;
+                    if (sj.contains("subtitle") && sj["subtitle"].is_string()) {
+                        res->subtitle = sj["subtitle"].get<std::string>();
+                    }
+                    if (sj.contains("active_actions") && sj["active_actions"].is_array()) {
+                        for (const auto& a : sj["active_actions"]) {
+                            if (a.is_string()) res->activeActions.insert(a.get<std::string>());
+                        }
+                    }
+                }
+            } catch (...) {}
+        }
+        g_idle_add(+[](gpointer d) -> gboolean {
+            auto* r = static_cast<ExtWidgetStatusResult*>(d);
+            if (r->ui && r->ui->st && r->ui->st->extWidgetsGen == r->ui->gen) {
+                if (r->hasData) {
+                    if (r->ui->statusLbl) {
+                        gtk_label_set_text(r->ui->statusLbl, r->subtitle.c_str());
+                        gtk_widget_set_visible(GTK_WIDGET(r->ui->statusLbl), !r->subtitle.empty());
+                    }
+                    for (const auto& [id, btn] : r->ui->actionBtns) {
+                        if (r->activeActions.count(id)) {
+                            gtk_widget_add_css_class(btn, "active");
+                        } else {
+                            gtk_widget_remove_css_class(btn, "active");
+                        }
+                    }
+                }
+            }
+            delete r;
+            return G_SOURCE_REMOVE;
+        }, res);
+    }).detach();
+}
+
+static void refreshExternalWidgets(NcState* st) {
+    if (!st || !st->extWidgetsBox) return;
+    uint64_t myGen = ++st->extWidgetsGen;
+    while (GtkWidget* ch = gtk_widget_get_first_child(st->extWidgetsBox)) {
+        gtk_box_remove(GTK_BOX(st->extWidgetsBox), ch);
+    }
+    fs::path wdir = fs::path(homeDir()) / ".config/snowleopard/widgets";
+    std::error_code ec;
+    if (!fs::is_directory(wdir, ec)) return;
+
+    std::vector<fs::path> entries;
+    for (const auto& ent : fs::directory_iterator(wdir, ec)) {
+        if (ent.is_directory(ec)) entries.push_back(ent.path());
+    }
+    std::sort(entries.begin(), entries.end());
+
+    for (const auto& dir : entries) {
+        fs::path mp = dir / "manifest.json";
+        if (!fs::is_regular_file(mp, ec)) continue;
+        std::ifstream in(mp);
+        if (!in) continue;
+        try {
+            json mj;
+            in >> mj;
+            if (!mj.is_object()) continue;
+
+            std::string name      = mj.value("name", dir.filename().string());
+            std::string icon      = mj.value("icon", "preferences-desktop-apps-symbolic");
+            std::string desc      = mj.value("description", "");
+            std::string openExec  = mj.value("open_exec", "");
+            std::string legacyExec = mj.value("exec", "");
+            std::string statusCmd = mj.value("status_cmd", "");
+            bool hasActions = mj.contains("actions") && mj["actions"].is_array() && !mj["actions"].empty();
+            if (openExec.empty() && !hasActions) openExec = legacyExec;
+
+            auto [card, body, titleLbl] = makeWidgetCard(name, icon.c_str());
+
+            // Cabeçalho clicável quando open_exec (ou exec v1) estiver definido
+            if (!openExec.empty()) {
+                GtkWidget* hdr = gtk_widget_get_first_child(card);
+                if (hdr) {
+                    gtk_widget_set_cursor_from_name(hdr, "pointer");
+                    gtk_widget_set_tooltip_text(hdr, ("Abrir " + name).c_str());
+                    auto* openCopy = new std::string(openExec);
+                    GtkGesture* click = gtk_gesture_click_new();
+                    g_signal_connect_data(
+                        click, "released",
+                        G_CALLBACK(+[](GtkGestureClick*, gint, gdouble, gdouble, gpointer d) {
+                            auto* cmd = static_cast<std::string*>(d);
+                            spawnArgv({"/bin/sh", "-c", *cmd});
+                        }),
+                        openCopy,
+                        +[](gpointer d, GClosure*) { delete static_cast<std::string*>(d); },
+                        static_cast<GConnectFlags>(0));
+                    gtk_widget_add_controller(hdr, GTK_EVENT_CONTROLLER(click));
+                }
+            }
+            (void)titleLbl;
+
+            auto ui = std::make_shared<ExtWidgetUi>();
+            ui->st = st;
+            ui->gen = myGen;
+            ui->statusCmd = statusCmd;
+
+            GtkWidget* subLbl = gtk_label_new(desc.c_str());
+            gtk_widget_add_css_class(subLbl, "notif-body");
+            gtk_widget_set_halign(subLbl, GTK_ALIGN_START);
+            gtk_label_set_wrap(GTK_LABEL(subLbl), TRUE);
+            gtk_widget_set_visible(subLbl, !desc.empty());
+            gtk_box_append(GTK_BOX(body), subLbl);
+            ui->statusLbl = GTK_LABEL(subLbl);
+
+            if (hasActions) {
+                GtkWidget* actRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+                gtk_box_set_homogeneous(GTK_BOX(actRow), TRUE);
+                for (const auto& act : mj["actions"]) {
+                    if (!act.is_object()) continue;
+                    std::string actId    = act.value("id", "");
+                    std::string actLabel = act.value("label", actId);
+                    std::string actExec  = act.value("exec", "");
+                    if (actLabel.empty()) continue;
+
+                    GtkWidget* btn = gtk_button_new_with_label(actLabel.c_str());
+                    gtk_widget_add_css_class(btn, "action-pill");
+                    if (!actExec.empty()) {
+                        struct ActionClickCtx {
+                            std::shared_ptr<ExtWidgetUi> ui;
+                            std::string cmd;
+                        };
+                        auto* ctx = new ActionClickCtx{ui, actExec};
+                        g_signal_connect_data(
+                            btn, "clicked",
+                            G_CALLBACK(+[](GtkButton*, gpointer d) {
+                                auto* c = static_cast<ActionClickCtx*>(d);
+                                std::string cmdCopy = c->cmd;
+                                auto uiRef = c->ui;
+                                std::thread([cmdCopy, uiRef]() {
+                                    captureShellOutput(cmdCopy + " >/dev/null 2>&1");
+                                    std::this_thread::sleep_for(std::chrono::milliseconds(350));
+                                    runExtWidgetStatusAsync(uiRef);
+                                }).detach();
+                            }),
+                            ctx,
+                            +[](gpointer d, GClosure*) { delete static_cast<ActionClickCtx*>(d); },
+                            static_cast<GConnectFlags>(0));
+                    }
+                    gtk_box_append(GTK_BOX(actRow), btn);
+                    ui->actionBtns.emplace_back(actId, btn);
+                }
+                gtk_box_append(GTK_BOX(body), actRow);
+            } else if (!legacyExec.empty()) {
+                GtkWidget* runB = gtk_button_new_with_label("Abrir");
+                gtk_widget_add_css_class(runB, "action-pill");
+                auto* cmdCopy = new std::string(legacyExec);
+                g_signal_connect_data(
+                    runB, "clicked",
+                    G_CALLBACK(+[](GtkButton*, gpointer d) {
+                        std::string* cmd = static_cast<std::string*>(d);
+                        spawnArgv({"/bin/sh", "-c", *cmd});
+                    }),
+                    cmdCopy,
+                    +[](gpointer d, GClosure*) { delete static_cast<std::string*>(d); },
+                    static_cast<GConnectFlags>(0));
+                gtk_box_append(GTK_BOX(body), runB);
+            }
+
+            gtk_box_append(GTK_BOX(st->extWidgetsBox), card);
+            if (!statusCmd.empty()) {
+                runExtWidgetStatusAsync(ui);
+            }
+        } catch (...) {}
+    }
+}
+#endif
+
 static void ncAnimateOpen(NcState* st) {
     if (!st || !st->ncWin) return;
     closeOtherPopovers("notifications");
@@ -914,70 +1132,7 @@ static void ncAnimateOpen(NcState* st) {
     resetCalendarToday(st);
     refreshTodayWidgets(st);
 #ifdef SNOWLEOPARD_WITH_WIDGETS
-    if (st->extWidgetsBox) {
-        while (GtkWidget* ch = gtk_widget_get_first_child(st->extWidgetsBox)) {
-            gtk_box_remove(GTK_BOX(st->extWidgetsBox), ch);
-        }
-        fs::path wdir = fs::path(homeDir()) / ".config/snowleopard/widgets";
-        std::error_code ec;
-        int found = 0;
-        if (fs::is_directory(wdir, ec)) {
-            for (const auto& ent : fs::directory_iterator(wdir, ec)) {
-                if (!ent.is_directory(ec)) continue;
-                fs::path mp = ent.path() / "manifest.json";
-                if (!fs::is_regular_file(mp, ec)) continue;
-                std::ifstream in(mp);
-                if (!in) continue;
-                try {
-                    json mj;
-                    in >> mj;
-                    if (!mj.is_object()) continue;
-                    std::string name = mj.value("name", ent.path().filename().string());
-                    std::string desc = mj.value("description", "");
-                    std::string exec = mj.value("exec", "");
-                    GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-                    GtkWidget* col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
-                    gtk_widget_set_hexpand(col, TRUE);
-                    GtkWidget* nl = gtk_label_new(name.c_str());
-                    gtk_widget_add_css_class(nl, "notif-summary");
-                    gtk_widget_set_halign(nl, GTK_ALIGN_START);
-                    gtk_box_append(GTK_BOX(col), nl);
-                    if (!desc.empty()) {
-                        GtkWidget* dl = gtk_label_new(desc.c_str());
-                        gtk_widget_add_css_class(dl, "notif-body");
-                        gtk_widget_set_halign(dl, GTK_ALIGN_START);
-                        gtk_label_set_wrap(GTK_LABEL(dl), TRUE);
-                        gtk_box_append(GTK_BOX(col), dl);
-                    }
-                    gtk_box_append(GTK_BOX(row), col);
-                    if (!exec.empty()) {
-                        GtkWidget* runB = gtk_button_new_with_label("Abrir");
-                        gtk_widget_add_css_class(runB, "action-pill");
-                        auto* cmdCopy = new std::string(exec);
-                        g_signal_connect_data(
-                            runB, "clicked",
-                            G_CALLBACK(+[](GtkButton*, gpointer d) {
-                                std::string* cmd = static_cast<std::string*>(d);
-                                spawnArgv({"/bin/sh", "-c", *cmd});
-                            }),
-                            cmdCopy,
-                            +[](gpointer d, GClosure*) { delete static_cast<std::string*>(d); },
-                            static_cast<GConnectFlags>(0));
-                        gtk_box_append(GTK_BOX(row), runB);
-                    }
-                    gtk_box_append(GTK_BOX(st->extWidgetsBox), row);
-                    ++found;
-                } catch (...) {}
-            }
-        }
-        if (found == 0) {
-            GtkWidget* em = gtk_label_new("Nenhum widget em ~/.config/snowleopard/widgets/");
-            gtk_widget_add_css_class(em, "empty-label");
-            gtk_widget_set_halign(em, GTK_ALIGN_START);
-            gtk_label_set_wrap(GTK_LABEL(em), TRUE);
-            gtk_box_append(GTK_BOX(st->extWidgetsBox), em);
-        }
-    }
+    refreshExternalWidgets(st);
 #endif
     rebuildNotificationsList(st);
     if (!gtk_widget_get_visible(GTK_WIDGET(st->ncWin))) {
@@ -1029,70 +1184,7 @@ static void refreshLocaleLabels(NcState* st, bool recreateCalendar) {
     resetCalendarToday(st);
     refreshTodayWidgets(st);
 #ifdef SNOWLEOPARD_WITH_WIDGETS
-    if (st->extWidgetsBox) {
-        while (GtkWidget* ch = gtk_widget_get_first_child(st->extWidgetsBox)) {
-            gtk_box_remove(GTK_BOX(st->extWidgetsBox), ch);
-        }
-        fs::path wdir = fs::path(homeDir()) / ".config/snowleopard/widgets";
-        std::error_code ec;
-        int found = 0;
-        if (fs::is_directory(wdir, ec)) {
-            for (const auto& ent : fs::directory_iterator(wdir, ec)) {
-                if (!ent.is_directory(ec)) continue;
-                fs::path mp = ent.path() / "manifest.json";
-                if (!fs::is_regular_file(mp, ec)) continue;
-                std::ifstream in(mp);
-                if (!in) continue;
-                try {
-                    json mj;
-                    in >> mj;
-                    if (!mj.is_object()) continue;
-                    std::string name = mj.value("name", ent.path().filename().string());
-                    std::string desc = mj.value("description", "");
-                    std::string exec = mj.value("exec", "");
-                    GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-                    GtkWidget* col = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
-                    gtk_widget_set_hexpand(col, TRUE);
-                    GtkWidget* nl = gtk_label_new(name.c_str());
-                    gtk_widget_add_css_class(nl, "notif-summary");
-                    gtk_widget_set_halign(nl, GTK_ALIGN_START);
-                    gtk_box_append(GTK_BOX(col), nl);
-                    if (!desc.empty()) {
-                        GtkWidget* dl = gtk_label_new(desc.c_str());
-                        gtk_widget_add_css_class(dl, "notif-body");
-                        gtk_widget_set_halign(dl, GTK_ALIGN_START);
-                        gtk_label_set_wrap(GTK_LABEL(dl), TRUE);
-                        gtk_box_append(GTK_BOX(col), dl);
-                    }
-                    gtk_box_append(GTK_BOX(row), col);
-                    if (!exec.empty()) {
-                        GtkWidget* runB = gtk_button_new_with_label("Abrir");
-                        gtk_widget_add_css_class(runB, "action-pill");
-                        auto* cmdCopy = new std::string(exec);
-                        g_signal_connect_data(
-                            runB, "clicked",
-                            G_CALLBACK(+[](GtkButton*, gpointer d) {
-                                std::string* cmd = static_cast<std::string*>(d);
-                                spawnArgv({"/bin/sh", "-c", *cmd});
-                            }),
-                            cmdCopy,
-                            +[](gpointer d, GClosure*) { delete static_cast<std::string*>(d); },
-                            static_cast<GConnectFlags>(0));
-                        gtk_box_append(GTK_BOX(row), runB);
-                    }
-                    gtk_box_append(GTK_BOX(st->extWidgetsBox), row);
-                    ++found;
-                } catch (...) {}
-            }
-        }
-        if (found == 0) {
-            GtkWidget* em = gtk_label_new("Nenhum widget em ~/.config/snowleopard/widgets/");
-            gtk_widget_add_css_class(em, "empty-label");
-            gtk_widget_set_halign(em, GTK_ALIGN_START);
-            gtk_label_set_wrap(GTK_LABEL(em), TRUE);
-            gtk_box_append(GTK_BOX(st->extWidgetsBox), em);
-        }
-    }
+    refreshExternalWidgets(st);
 #endif
     rebuildNotificationsList(st);
 }
@@ -1465,11 +1557,9 @@ static void buildUi(NcState* st) {
     gtk_box_append(GTK_BOX(todayBox), calCard);
 
 #ifdef SNOWLEOPARD_WITH_WIDGETS
-    // Extensible external widgets slot (only compiled into snowleopard-shell-widgets)
-    auto [extCard, extBody, extTitle] = makeWidgetCard("Widgets", "preferences-desktop-apps-symbolic");
-    (void)extTitle;
-    st->extWidgetsBox = extBody;
-    gtk_box_append(GTK_BOX(todayBox), extCard);
+    // Cada widget externo em ~/.config/snowleopard/widgets/ vira seu próprio card (snowleopard-shell-widgets)
+    st->extWidgetsBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_box_append(GTK_BOX(todayBox), st->extWidgetsBox);
 #endif
 
     gtk_stack_add_named(st->stack, todayScroll, "today");
