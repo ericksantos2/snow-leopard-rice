@@ -340,6 +340,7 @@ FRIENDLY_NAMES = {
     "kitty": "Kitty",
     "thunar": "Thunar",
     "nemo": "Nemo",
+    "pengvin": "PengVIn",
 }
 
 IGNORED_MIXER_APPS = {
@@ -367,7 +368,7 @@ def normalize_app_key(raw: str) -> str:
         return ""
     if s in KEY_ALIASES:
         return KEY_ALIASES[s]
-    s = re.sub(r"(\.bin|-bin|\.exe|\.appimage)$", "", s)
+    s = re.sub(r"(\.bin|-bin|\.exe|\.appimage|-audio|_audio|-playback)$", "", s)
     if s in KEY_ALIASES:
         return KEY_ALIASES[s]
     if "." in s and not s.startswith("."):
@@ -459,7 +460,14 @@ def get_mixer_entries() -> list[dict]:
                 props = inp.get("properties") or {}
                 app_name = (props.get("application.name") or "").strip()
                 binary = (props.get("application.process.binary") or "").strip()
-                key = normalize_app_key(binary) or normalize_app_key(app_name)
+                node_name = (props.get("node.name") or "").strip()
+                media_name = (props.get("media.name") or "").strip()
+                key = (
+                    normalize_app_key(binary)
+                    or normalize_app_key(app_name)
+                    or normalize_app_key(node_name)
+                    or normalize_app_key(media_name)
+                )
                 if not key or key in IGNORED_MIXER_APPS:
                     continue
                 vol = 100
@@ -941,7 +949,9 @@ class AudioPopoverWindow(Gtk.ApplicationWindow):
                         props = inp.get("properties") or {}
                         k1 = normalize_app_key(props.get("application.process.binary") or "")
                         k2 = normalize_app_key(props.get("application.name") or "")
-                        if st["key"] in (k1, k2):
+                        k3 = normalize_app_key(props.get("node.name") or "")
+                        k4 = normalize_app_key(props.get("media.name") or "")
+                        if st["key"] in (k1, k2, k3, k4):
                             subprocess.Popen(
                                 ["pactl", "set-sink-input-mute", idx, "1" if st["mute"] else "0"],
                                 stdout=subprocess.DEVNULL,

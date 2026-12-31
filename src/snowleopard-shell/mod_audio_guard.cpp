@@ -90,17 +90,23 @@ static void applySavedForIndex(const std::string& idxStr) {
         }
         if (curIdx != idxStr) continue;
 
-        std::string appName, binary;
+        std::string appName, binary, nodeName, mediaName;
         if (inp.contains("properties") && inp["properties"].is_object()) {
             const auto& props = inp["properties"];
-            appName = props.value("application.name", "");
-            binary  = props.value("application.process.binary", "");
+            appName   = props.value("application.name", "");
+            binary    = props.value("application.process.binary", "");
+            nodeName  = props.value("node.name", "");
+            mediaName = props.value("media.name", "");
         }
         std::string k1 = normalizeAppKey(binary);
         std::string k2 = normalizeAppKey(appName);
+        std::string k3 = normalizeAppKey(nodeName);
+        std::string k4 = normalizeAppKey(mediaName);
         const json* matched = nullptr;
         if (!k1.empty() && cache.contains(k1) && cache[k1].is_object()) matched = &cache[k1];
         else if (!k2.empty() && cache.contains(k2) && cache[k2].is_object()) matched = &cache[k2];
+        else if (!k3.empty() && cache.contains(k3) && cache[k3].is_object()) matched = &cache[k3];
+        else if (!k4.empty() && cache.contains(k4) && cache[k4].is_object()) matched = &cache[k4];
 
         if (matched) {
             int vol = std::clamp(matched->value("volume", 100), 0, 150);
