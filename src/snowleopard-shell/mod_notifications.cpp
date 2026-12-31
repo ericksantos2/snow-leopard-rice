@@ -918,13 +918,16 @@ struct ExtWidgetUi {
     NcState*    st = nullptr;
     uint64_t    gen = 0;
     std::string statusCmd;
+    GtkWidget*  card = nullptr;
     GtkLabel*   statusLbl = nullptr;
+    bool        hideWhenDisconnected = false;
     std::vector<std::pair<std::string, GtkWidget*>> actionBtns;
 };
 
 struct ExtWidgetStatusResult {
     std::shared_ptr<ExtWidgetUi> ui;
     bool hasData = false;
+    bool connected = true;
     std::string subtitle;
     std::set<std::string> activeActions;
 };
@@ -953,6 +956,9 @@ static void runExtWidgetStatusAsync(std::shared_ptr<ExtWidgetUi> ui) {
                 json sj = json::parse(raw);
                 if (sj.is_object()) {
                     res->hasData = true;
+                    if (sj.contains("connected") && sj["connected"].is_boolean()) {
+                        res->connected = sj["connected"].get<bool>();
+                    }
                     if (sj.contains("subtitle") && sj["subtitle"].is_string()) {
                         res->subtitle = sj["subtitle"].get<std::string>();
                     }
@@ -968,6 +974,9 @@ static void runExtWidgetStatusAsync(std::shared_ptr<ExtWidgetUi> ui) {
             auto* r = static_cast<ExtWidgetStatusResult*>(d);
             if (r->ui && r->ui->st && r->ui->st->extWidgetsGen == r->ui->gen) {
                 if (r->hasData) {
+                    if (r->ui->hideWhenDisconnected && r->ui->card) {
+                        gtk_widget_set_visible(r->ui->card, r->connected);
+                    }
                     if (r->ui->statusLbl) {
                         gtk_label_set_text(r->ui->statusLbl, r->subtitle.c_str());
                         gtk_widget_set_visible(GTK_WIDGET(r->ui->statusLbl), !r->subtitle.empty());
@@ -1050,6 +1059,11 @@ static void refreshExternalWidgets(NcState* st) {
             ui->st = st;
             ui->gen = myGen;
             ui->statusCmd = statusCmd;
+            ui->card = card;
+            ui->hideWhenDisconnected = mj.value("hide_when_disconnected", false);
+            if (ui->hideWhenDisconnected) {
+                gtk_widget_set_visible(card, FALSE);
+            }
 
             GtkWidget* subLbl = gtk_label_new(desc.c_str());
             gtk_widget_add_css_class(subLbl, "notif-body");
