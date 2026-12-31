@@ -200,6 +200,41 @@ window.nc-window button.action-pill:disabled {
     color: rgba(40, 48, 61, 0.42);
     opacity: 0.65;
 }
+window.nc-window dropdown > button,
+window.nc-window dropdown button.toggle {
+    background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.88), rgba(232, 238, 246, 0.88));
+    border: 1px solid rgba(120, 134, 154, 0.42);
+    border-radius: 7px;
+    padding: 4px 10px;
+    color: #1c2430;
+    font-size: 11.5px;
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+window.nc-window dropdown > button:hover,
+window.nc-window dropdown button.toggle:hover {
+    background-image: linear-gradient(to bottom, rgba(255, 255, 255, 0.96), rgba(238, 243, 250, 0.96));
+    border-color: rgba(90, 110, 138, 0.55);
+}
+window.nc-window dropdown popover > contents,
+window.nc-window dropdown popover listview {
+    background-color: rgba(246, 248, 252, 0.96);
+    color: #1c2430;
+    border-radius: 8px;
+}
+window.nc-window dropdown popover > contents {
+    border: 1px solid rgba(120, 134, 154, 0.38);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.18);
+    padding: 4px;
+}
+window.nc-window dropdown popover listview > row {
+    border-radius: 6px;
+    padding: 4px 8px;
+    color: #1c2430;
+}
+window.nc-window dropdown popover listview > row:hover {
+    background-color: rgba(0, 0, 0, 0.07);
+}
 window.nc-window progressbar trough {
     background: rgba(160, 172, 190, 0.38);
     border-radius: 99px;
@@ -276,6 +311,33 @@ window.nc-window button.action-pill:disabled {
     border-color: rgba(255, 255, 255, 0.08);
     color: rgba(240, 240, 240, 0.35);
     opacity: 0.60;
+}
+window.nc-window dropdown > button,
+window.nc-window dropdown button.toggle {
+    background-image: linear-gradient(to bottom, rgba(66, 66, 66, 0.88), rgba(48, 48, 48, 0.88));
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #f0f0f0;
+    box-shadow: none;
+}
+window.nc-window dropdown > button:hover,
+window.nc-window dropdown button.toggle:hover {
+    background-image: linear-gradient(to bottom, rgba(76, 76, 76, 0.92), rgba(56, 56, 56, 0.92));
+    border-color: rgba(255, 255, 255, 0.24);
+}
+window.nc-window dropdown popover > contents,
+window.nc-window dropdown popover listview {
+    background-color: rgba(34, 34, 34, 0.96);
+    color: #f0f0f0;
+}
+window.nc-window dropdown popover > contents {
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48);
+}
+window.nc-window dropdown popover listview > row {
+    color: #f0f0f0;
+}
+window.nc-window dropdown popover listview > row:hover {
+    background-color: rgba(255, 255, 255, 0.10);
 }
 window.nc-window label.metric-label { color: #e4e4e4; }
 window.nc-window label.metric-val,
@@ -1422,6 +1484,8 @@ static void applyNcTheme(NcState* st) {
         << "  border-color: " << pal.rgba45 << "; color: #ffffff;\n}\n"
         << "window.nc-window progressbar progress {\n"
         << "  background-image: linear-gradient(to right, " << pal.base << " 0%, " << pal.light << " 100%);\n}\n"
+        << "window.nc-window dropdown popover listview > row:selected {\n"
+        << "  background-color: " << pal.base << "; color: #ffffff;\n}\n"
         << "window.nc-window calendar:selected, window.nc-window calendar grid label.day-number:selected {\n"
         << "  background: linear-gradient(to bottom, " << pal.light << " 0%, " << pal.base << " 100%);\n"
         << "  color: #ffffff; border-radius: 6px;\n}\n";
