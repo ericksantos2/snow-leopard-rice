@@ -1121,6 +1121,14 @@ fn main() {
         // Notion-style collapsible categories
         let nav_groups: Vec<(String, bool, Vec<(&str, String, &str)>)> = vec![
             (
+                tr_s(&loc, "nav.cat.apps", "Aplicativos"),
+                false,
+                vec![
+                    ("defaults", tr_s(&loc, "nav.defaults", "Aplicativos Padrão"), "applications-system"),
+                    ("autostart", tr_s(&loc, "nav.autostart", "Início de Sessão"), "system-run"),
+                ],
+            ),
+            (
                 tr_s(&loc, "nav.cat.personalization", "Personalização"),
                 true,
                 vec![
@@ -1137,14 +1145,6 @@ fn main() {
                     ("displays", tr_s(&loc, "nav.displays", "Telas"), "preferences-desktop-display"),
                     ("sound", tr_s(&loc, "nav.sound", "Som"), "audio-volume-high"),
                     ("bluetooth", tr_s(&loc, "nav.bluetooth", "Bluetooth"), "bluetooth-active"),
-                ],
-            ),
-            (
-                tr_s(&loc, "nav.cat.apps", "Aplicativos"),
-                false,
-                vec![
-                    ("defaults", tr_s(&loc, "nav.defaults", "Aplicativos Padrão"), "applications-system"),
-                    ("autostart", tr_s(&loc, "nav.autostart", "Início de Sessão"), "system-run"),
                 ],
             ),
             (
