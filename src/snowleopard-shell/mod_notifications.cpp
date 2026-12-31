@@ -941,6 +941,7 @@ struct ExtWidgetStatusResult {
     bool connected = true;
     std::string subtitle;
     std::set<std::string> activeActions;
+    std::set<std::string> disabledActions;
 };
 
 static std::string captureShellOutput(const std::string& cmd) {
@@ -978,6 +979,11 @@ static void runExtWidgetStatusAsync(std::shared_ptr<ExtWidgetUi> ui) {
                             if (a.is_string()) res->activeActions.insert(a.get<std::string>());
                         }
                     }
+                    if (sj.contains("disabled_actions") && sj["disabled_actions"].is_array()) {
+                        for (const auto& a : sj["disabled_actions"]) {
+                            if (a.is_string()) res->disabledActions.insert(a.get<std::string>());
+                        }
+                    }
                 }
             } catch (...) {}
         }
@@ -993,6 +999,7 @@ static void runExtWidgetStatusAsync(std::shared_ptr<ExtWidgetUi> ui) {
                         gtk_widget_set_visible(GTK_WIDGET(r->ui->statusLbl), !r->subtitle.empty());
                     }
                     for (const auto& [id, btn] : r->ui->actionBtns) {
+                        gtk_widget_set_sensitive(btn, !r->disabledActions.count(id));
                         if (r->activeActions.count(id)) {
                             gtk_widget_add_css_class(btn, "active");
                         } else {
