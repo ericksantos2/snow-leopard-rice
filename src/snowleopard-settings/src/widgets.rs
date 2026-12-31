@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 use std::rc::Rc;
 
 fn home_dir() -> PathBuf {
@@ -261,6 +262,189 @@ fn rebuild_rows(
     }
 }
 
+fn read_tray_ignore_list() -> Vec<String> {
+    let cfg = read_settings_json();
+    cfg.get("tray_ignore_list")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn write_tray_ignore_list(ignore: &[String]) -> std::io::Result<()> {
+    let mut cfg = read_settings_json();
+    if let Some(obj) = cfg.as_object_mut() {
+        obj.insert(
+            "tray_ignore_list".to_string(),
+            Value::Array(ignore.iter().map(|s| Value::String(s.clone())).collect()),
+        );
+    }
+    let p = settings_path();
+    if let Some(parent) = p.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let out = serde_json::to_string_pretty(&cfg).unwrap_or_else(|_| "{}".to_string());
+    fs::write(&p, out + "\n")?;
+
+    // Atualiza também ~/.config/waybar/config.jsonc e reinicia a Waybar
+    let wb = home_dir().join(".config/waybar/config.jsonc");
+    if let Ok(raw) = fs::read_to_string(&wb) {
+        if let Ok(mut wjson) = serde_json::from_str::<Value>(&raw) {
+            if let Some(tray_obj) = wjson.get_mut("tray").and_then(|v| v.as_object_mut()) {
+                if ignore.is_empty() {
+                    tray_obj.remove("ignore-list");
+                } else {
+                    tray_obj.insert(
+                        "ignore-list".to_string(),
+                        Value::Array(ignore.iter().map(|s| Value::String(s.clone())).collect()),
+                    );
+                }
+                if let Ok(new_wb) = serde_json::to_string_pretty(&wjson) {
+                    let _ = fs::write(&wb, new_wb + "\n");
+                }
+            }
+        }
+    }
+    let restart = home_dir().join(".local/bin/snowleopard-restart-waybar");
+    if restart.is_file() {
+        let _ = Command::new(restart).spawn();
+    }
+    Ok(())
+}
+
+fn discover_active_tray_ids() -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    let Ok(out) = Command::new("busctl").args(["--user", "list"]).output() else {
+        return ids;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        let Some(service) = line.split_whitespace().next() else {
+            continue;
+        };
+        if !service.starts_with("org.kde.StatusNotifierItem-") {
+            continue;
+        }
+        let Ok(prop) = Command::new("busctl")
+            .args([
+                "--user",
+                "get-property",
+                service,
+                "/StatusNotifierItem",
+                "org.kde.StatusNotifierItem",
+                "Id",
+            ])
+            .output()
+        else {
+            continue;
+        };
+        let raw = String::from_utf8_lossy(&prop.stdout);
+        // Formato: s "Galaxy Buds"
+        if let Some(start) = raw.find('"') {
+            if let Some(end) = raw.rfind('"') {
+                if end > start {
+                    let id = raw[start + 1..end].trim().to_string();
+                    if !id.is_empty() && !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+        }
+    }
+    ids.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+    ids
+}
+
+fn rebuild_tray_rows(
+    list_box: &gtk4::Box,
+    ignored: &Rc<RefCell<Vec<String>>>,
+    status_lbl: &gtk4::Label,
+) {
+    while let Some(child) = list_box.first_child() {
+        list_box.remove(&child);
+    }
+
+    let mut all_ids = discover_active_tray_ids();
+    for ig in ignored.borrow().iter() {
+        if !all_ids.iter().any(|x| x.eq_ignore_ascii_case(ig)) {
+            all_ids.push(ig.clone());
+        }
+    }
+    all_ids.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+
+    if all_ids.is_empty() {
+        let empty = gtk4::Label::new(Some("Nenhum ícone de bandeja detectado no momento."));
+        empty.add_css_class("card-desc");
+        empty.set_halign(gtk4::Align::Start);
+        empty.set_margin_start(14);
+        empty.set_margin_end(14);
+        empty.set_margin_top(12);
+        empty.set_margin_bottom(12);
+        list_box.append(&empty);
+        return;
+    }
+
+    for (idx, id) in all_ids.iter().enumerate() {
+        if idx > 0 {
+            let sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
+            sep.add_css_class("card-sep");
+            list_box.append(&sep);
+        }
+        let is_hidden = ignored
+            .borrow()
+            .iter()
+            .any(|x| x.eq_ignore_ascii_case(id));
+
+        let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        row.add_css_class("card-row");
+
+        let tcol = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        tcol.set_hexpand(true);
+        let name_lbl = gtk4::Label::new(Some(id));
+        name_lbl.add_css_class("card-label");
+        name_lbl.set_halign(gtk4::Align::Start);
+        let sub_lbl = gtk4::Label::new(Some(if is_hidden { "Oculto na Waybar" } else { "Visível na Waybar" }));
+        sub_lbl.add_css_class("card-desc");
+        sub_lbl.set_halign(gtk4::Align::Start);
+        tcol.append(&name_lbl);
+        tcol.append(&sub_lbl);
+        row.append(&tcol);
+
+        let sw = gtk4::Switch::new();
+        sw.set_active(!is_hidden);
+        sw.set_valign(gtk4::Align::Center);
+        {
+            let ig_c = ignored.clone();
+            let id_c = id.clone();
+            let st_c = status_lbl.clone();
+            let sub_c = sub_lbl.clone();
+            sw.connect_state_set(move |_, visible| {
+                {
+                    let mut v = ig_c.borrow_mut();
+                    v.retain(|x| !x.eq_ignore_ascii_case(&id_c));
+                    if !visible {
+                        v.push(id_c.clone());
+                    }
+                    let _ = write_tray_ignore_list(&v);
+                }
+                sub_c.set_text(if visible { "Visível na Waybar" } else { "Oculto na Waybar" });
+                st_c.set_text(&format!(
+                    "✓ Ícone \"{}\" {} na Waybar.",
+                    id_c,
+                    if visible { "exibido" } else { "ocultado" }
+                ));
+                gtk4::glib::Propagation::Proceed
+            });
+        }
+        row.append(&sw);
+        list_box.append(&row);
+    }
+}
+
 pub fn build_widgets_page(loc: &HashMap<String, String>) -> gtk4::Box {
     let pane = gtk4::Box::new(gtk4::Orientation::Vertical, 14);
     pane.add_css_class("content-pane");
@@ -268,7 +452,7 @@ pub fn build_widgets_page(loc: &HashMap<String, String>) -> gtk4::Box {
     let title = gtk4::Label::new(Some(&tr_s(
         loc,
         "widgets.title",
-        "Widgets da Central",
+        "Widgets & Bandeja",
     )));
     title.add_css_class("page-title");
     title.set_halign(gtk4::Align::Start);
@@ -276,7 +460,7 @@ pub fn build_widgets_page(loc: &HashMap<String, String>) -> gtk4::Box {
     let sub = gtk4::Label::new(Some(&tr_s(
         loc,
         "widgets.subtitle",
-        "Escolha quais cards aparecem na aba Hoje da Central de Notificações e ajuste a ordem.",
+        "Escolha quais cards aparecem na aba Hoje, ajuste a ordem e oculte ícones da bandeja da Waybar.",
     )));
     sub.add_css_class("page-subtitle");
     sub.set_halign(gtk4::Align::Start);
@@ -297,12 +481,63 @@ pub fn build_widgets_page(loc: &HashMap<String, String>) -> gtk4::Box {
     pane.append(&card);
 
     let note = gtk4::Label::new(Some(
-        "As alterações são aplicadas automaticamente na próxima vez que você abrir a Central de Notificações.",
+        "As alterações nos cards são aplicadas na próxima vez que você abrir a Central de Notificações.",
     ));
     note.add_css_class("card-desc");
     note.set_halign(gtk4::Align::Start);
     note.set_wrap(true);
     pane.append(&note);
+
+    // Seção: Ícones da Bandeja (Tray)
+    let tray_title = gtk4::Label::new(Some("Ícones da Bandeja (Waybar)"));
+    tray_title.add_css_class("section-title");
+    tray_title.set_halign(gtk4::Align::Start);
+    tray_title.set_margin_top(6);
+    pane.append(&tray_title);
+
+    let ignored = Rc::new(RefCell::new(read_tray_ignore_list()));
+    let tray_card = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    tray_card.add_css_class("card");
+    rebuild_tray_rows(&tray_card, &ignored, &status_lbl);
+    pane.append(&tray_card);
+
+    let add_card = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    add_card.add_css_class("card");
+    let add_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    add_row.add_css_class("card-row");
+    let id_entry = gtk4::Entry::new();
+    id_entry.set_placeholder_text(Some("Nome/ID do ícone (ex.: Galaxy Buds)"));
+    id_entry.set_hexpand(true);
+    let hide_btn = gtk4::Button::with_label("Ocultar");
+    hide_btn.add_css_class("btn-primary");
+    hide_btn.set_valign(gtk4::Align::Center);
+    {
+        let ig_c = ignored.clone();
+        let tc_c = tray_card.clone();
+        let st_c = status_lbl.clone();
+        let en_c = id_entry.clone();
+        hide_btn.connect_clicked(move |_| {
+            let val = en_c.text().trim().to_string();
+            if val.is_empty() {
+                return;
+            }
+            {
+                let mut v = ig_c.borrow_mut();
+                if !v.iter().any(|x| x.eq_ignore_ascii_case(&val)) {
+                    v.push(val.clone());
+                }
+                let _ = write_tray_ignore_list(&v);
+            }
+            en_c.set_text("");
+            st_c.set_text(&format!("✓ Ícone \"{}\" ocultado na Waybar.", val));
+            rebuild_tray_rows(&tc_c, &ig_c, &st_c);
+        });
+    }
+    add_row.append(&id_entry);
+    add_row.append(&hide_btn);
+    add_card.append(&add_row);
+    pane.append(&add_card);
+
     pane.append(&status_lbl);
 
     pane

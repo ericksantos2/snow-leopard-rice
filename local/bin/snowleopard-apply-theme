@@ -401,6 +401,23 @@ def sync_waybar_locale(lang_code: str) -> bool:
                 data[mod]["tooltip"] = False
                 changed = True
 
+    # Sincroniza ícones ocultos da bandeja a partir de settings.json (persiste após install.sh)
+    try:
+        scfg_path = Path.home() / ".config" / "snowleopard" / "settings.json"
+        if scfg_path.exists() and isinstance(data.get("tray"), dict):
+            scfg = json.loads(scfg_path.read_text(encoding="utf-8"))
+            raw_ign = scfg.get("tray_ignore_list")
+            if isinstance(raw_ign, list):
+                ign = [str(x).strip() for x in raw_ign if str(x).strip()]
+                if data["tray"].get("ignore-list", []) != ign:
+                    if ign:
+                        data["tray"]["ignore-list"] = ign
+                    elif "ignore-list" in data["tray"]:
+                        del data["tray"]["ignore-list"]
+                    changed = True
+    except Exception:
+        pass
+
     if changed:
         cfg_path.write_text(json.dumps(data, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
     return changed
