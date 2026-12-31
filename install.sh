@@ -861,10 +861,18 @@ EOF
                 fi
             fi
         done
-        # Preserva todas as seções [output:...] do wayfire.ini (resolução, Hz, posição, escala, rotação)
+        # Preserva também waybar/config.jsonc para merge aditivo (nunca sobrescreve chaves locais)
+        if [[ -f "${HOME}/.config/waybar/config.jsonc" ]]; then
+            if [[ "$DRY_RUN" -eq 1 ]]; then
+                echo "  [dry-run] preservar chaves locais de ~/.config/waybar/config.jsonc"
+            else
+                cp -a "${HOME}/.config/waybar/config.jsonc" "${TMP_DIR}/preserved/waybar-config.jsonc.prev"
+            fi
+        fi
+        # Preserva todas as seções/chaves existentes do wayfire.ini (adiciona apenas chaves/seções novas)
         if [[ -f "${HOME}/.config/wayfire.ini" ]]; then
             if [[ "$DRY_RUN" -eq 1 ]]; then
-                echo "  [dry-run] preservar seções [output:...] de ~/.config/wayfire.ini"
+                echo "  [dry-run] preservar chaves e seções existentes de ~/.config/wayfire.ini"
             else
                 cp -a "${HOME}/.config/wayfire.ini" "${TMP_DIR}/preserved/wayfire.ini.prev"
             fi
@@ -876,79 +884,156 @@ EOF
         local restored=0
         for rel in "${PRESERVED_PREFS[@]}"; do
             if [[ -f "${TMP_DIR}/preserved/${rel}" ]]; then
-                cp -a "${TMP_DIR}/preserved/${rel}" "${HOME}/${rel}"
+                # Merge aditivo para JSONs (mantém chaves locais, adiciona apenas chaves novas do repo)
+                if [[ "$rel" == *.json && -f "${HOME}/${rel}" ]]; then
+                    python3 - "${TMP_DIR}/preserved/${rel}" "${HOME}/${rel}" << 'PYEOF'
+import json, sys
+from pathlib import Path
+
+prev_p, cur_p = Path(sys.argv[1]), Path(sys.argv[2])
+try:
+    prev = json.loads(prev_p.read_text(encoding="utf-8"))
+    new  = json.loads(cur_p.read_text(encoding="utf-8"))
+except Exception:
+    # Em caso de erro de parse, preserva o arquivo local intacto
+    cur_p.write_text(prev_p.read_text(encoding="utf-8", errors="ignore"), encoding="utf-8")
+    raise SystemExit(0)
+
+def merge_add_missing(local, template):
+    if isinstance(local, dict) and isinstance(template, dict):
+        merged = dict(local)
+        for k, v in template.items():
+            if k not in merged:
+                merged[k] = v
+            else:
+                merged[k] = merge_add_missing(merged[k], v)
+        return merged
+    return local
+
+merged = merge_add_missing(prev, new)
+cur_p.write_text(json.dumps(merged, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+PYEOF
+                else
+                    cp -a "${TMP_DIR}/preserved/${rel}" "${HOME}/${rel}"
+                fi
                 restored=1
             fi
         done
+
+        # Merge aditivo para ~/.config/waybar/config.jsonc
+        if [[ -f "${TMP_DIR}/preserved/waybar-config.jsonc.prev" && -f "${HOME}/.config/waybar/config.jsonc" ]]; then
+            python3 - "${TMP_DIR}/preserved/waybar-config.jsonc.prev" "${HOME}/.config/waybar/config.jsonc" << 'PYEOF'
+import json, sys
+from pathlib import Path
+
+prev_p, cur_p = Path(sys.argv[1]), Path(sys.argv[2])
+try:
+    prev = json.loads(prev_p.read_text(encoding="utf-8"))
+    new  = json.loads(cur_p.read_text(encoding="utf-8"))
+except Exception:
+    cur_p.write_text(prev_p.read_text(encoding="utf-8", errors="ignore"), encoding="utf-8")
+    raise SystemExit(0)
+
+def merge_add_missing(local, template):
+    if isinstance(local, dict) and isinstance(template, dict):
+        merged = dict(local)
+        for k, v in template.items():
+            if k not in merged:
+                merged[k] = v
+            else:
+                merged[k] = merge_add_missing(merged[k], v)
+        return merged
+    return local
+
+merged = merge_add_missing(prev, new)
+cur_p.write_text(json.dumps(merged, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
+PYEOF
+            restored=1
+        fi
+
+        # Merge aditivo para ~/.config/wayfire.ini:
+        # mantém TODAS as seções/chaves locais intactas e só adiciona seções/chaves novas do repositório.
         if [[ -f "${TMP_DIR}/preserved/wayfire.ini.prev" && -f "${HOME}/.config/wayfire.ini" ]]; then
             python3 - "${TMP_DIR}/preserved/wayfire.ini.prev" "${HOME}/.config/wayfire.ini" << 'PYEOF'
 import re, sys
 from pathlib import Path
 
 prev_txt = Path(sys.argv[1]).read_text(encoding="utf-8", errors="ignore")
+new_txt  = Path(sys.argv[2]).read_text(encoding="utf-8", errors="ignore")
 cur_path = Path(sys.argv[2])
-cur_txt = cur_path.read_text(encoding="utf-8", errors="ignore")
 
-def parse_outputs(txt: str) -> dict[str, list[str]]:
-    outs: dict[str, list[str]] = {}
-    cur_sec = None
+sec_re = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+kv_re  = re.compile(r"^\s*([A-Za-z0-9_.\-:]+)\s*=")
+
+def parse_ini(txt: str):
+    order: list[str] = []
+    sections: dict[str, list[str]] = {}
+    keys: dict[str, set[str]] = {}
+    preamble: list[str] = []
+    cur = None
     for line in txt.splitlines():
-        m = re.match(r"^\s*\[(output:[^\]]+)\]\s*$", line)
+        m = sec_re.match(line)
         if m:
-            cur_sec = m.group(1).strip()
-            outs[cur_sec] = [line]
+            cur = m.group(1).strip()
+            if cur not in sections:
+                order.append(cur)
+                sections[cur] = [line]
+                keys[cur] = set()
             continue
-        if re.match(r"^\s*\[[^\]]+\]\s*$", line):
-            cur_sec = None
+        if cur is None:
+            preamble.append(line)
             continue
-        if cur_sec is not None:
-            outs[cur_sec].append(line)
-    # Trim trailing blank lines inside each captured section
-    for k, lines in outs.items():
-        while lines and lines[-1].strip() == "":
-            lines.pop()
-    return outs
+        sections[cur].append(line)
+        km = kv_re.match(line)
+        if km:
+            keys[cur].add(km.group(1).strip())
+    return preamble, order, sections, keys
 
-saved_outs = parse_outputs(prev_txt)
-if saved_outs:
-    # Remove any [output:...] blocks that exist in saved_outs from cur_txt
-    out_lines: list[str] = []
-    cur_sec = None
-    emitted: set[str] = set()
-    for line in cur_txt.splitlines():
-        m = re.match(r"^\s*\[(output:[^\]]+)\]\s*$", line)
-        if m:
-            sec = m.group(1).strip()
-            if sec in saved_outs:
-                out_lines.extend(saved_outs[sec])
-                out_lines.append("")
-                emitted.add(sec)
-                cur_sec = sec
-            else:
-                out_lines.append(line)
-                cur_sec = None
-            continue
-        if re.match(r"^\s*\[[^\]]+\]\s*$", line):
-            cur_sec = None
-            out_lines.append(line)
-            continue
-        if cur_sec is not None:
-            continue
-        out_lines.append(line)
+prev_pre, prev_ord, prev_sec, prev_keys = parse_ini(prev_txt)
+_,        new_ord,  new_sec,  _         = parse_ini(new_txt)
 
-    for sec, lines in saved_outs.items():
-        if sec not in emitted:
-            if out_lines and out_lines[-1].strip() != "":
-                out_lines.append("")
-            out_lines.extend(lines)
-            out_lines.append("")
+added: list[str] = []
+for sec in new_ord:
+    if sec not in prev_sec:
+        # Seção inteiramente nova no repositório
+        prev_ord.append(sec)
+        prev_sec[sec] = list(new_sec[sec])
+        added.append(f"[{sec}] (nova seção)")
+        continue
+    # Seção já existe localmente: adiciona apenas chaves que ainda não existem
+    for line in new_sec[sec][1:]:
+        km = kv_re.match(line)
+        if not km:
+            continue
+        k = km.group(1).strip()
+        if k not in prev_keys[sec]:
+            # Remove linhas em branco no final da seção antes de anexar a nova chave
+            while prev_sec[sec] and prev_sec[sec][-1].strip() == "":
+                prev_sec[sec].pop()
+            prev_sec[sec].append(line)
+            prev_keys[sec].add(k)
+            added.append(f"[{sec}] {k}")
 
-    cur_path.write_text("\n".join(out_lines).rstrip() + "\n", encoding="utf-8")
+out_lines: list[str] = []
+out_lines.extend(prev_pre)
+for sec in prev_ord:
+    if out_lines and out_lines[-1].strip() != "":
+        out_lines.append("")
+    lines = prev_sec[sec]
+    while lines and lines[-1].strip() == "":
+        lines.pop()
+    out_lines.extend(lines)
+
+cur_path.write_text("\n".join(out_lines).rstrip() + "\n", encoding="utf-8")
+if added:
+    print("Novas configurações adicionadas em ~/.config/wayfire.ini:")
+    for item in added:
+        print(f"  + {item}")
 PYEOF
             restored=1
         fi
         if [[ "$restored" -eq 1 ]]; then
-            ok "Preferências pessoais preservadas (settings.json, dock.json, launchpad-groups.json, desktop-positions.json e monitores [output:*])."
+            ok "Preferências locais preservadas por merge aditivo (somente chaves/seções novas foram adicionadas)."
         fi
     }
 
