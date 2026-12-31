@@ -943,8 +943,12 @@ struct ExtWidgetUi {
     NcState*    st = nullptr;
     uint64_t    gen = 0;
     std::string statusCmd;
+    std::string selectExec;
     GtkWidget*  card = nullptr;
     GtkLabel*   statusLbl = nullptr;
+    GtkWidget*  selectRow = nullptr;
+    GtkDropDown* selectDd = nullptr;
+    std::vector<std::string> selectIds;
     bool        hideWhenDisconnected = false;
     std::vector<std::pair<std::string, GtkWidget*>> actionBtns;
 };
@@ -953,9 +957,11 @@ struct ExtWidgetStatusResult {
     std::shared_ptr<ExtWidgetUi> ui;
     bool hasData = false;
     bool connected = true;
+    bool hasSelect = false;
     std::string subtitle;
     std::set<std::string> activeActions;
     std::set<std::string> disabledActions;
+    std::vector<std::pair<std::string, std::string>> selectItems;
 };
 
 static std::string captureShellOutput(const std::string& cmd) {
@@ -998,6 +1004,15 @@ static void runExtWidgetStatusAsync(std::shared_ptr<ExtWidgetUi> ui) {
                             if (a.is_string()) res->disabledActions.insert(a.get<std::string>());
                         }
                     }
+                    if (sj.contains("select_items") && sj["select_items"].is_array()) {
+                        res->hasSelect = true;
+                        for (const auto& it : sj["select_items"]) {
+                            if (!it.is_object()) continue;
+                            std::string id = it.value("id", "");
+                            std::string label = it.value("label", id);
+                            if (!id.empty()) res->selectItems.emplace_back(id, label);
+                        }
+                    }
                 }
             } catch (...) {}
         }
@@ -1011,6 +1026,17 @@ static void runExtWidgetStatusAsync(std::shared_ptr<ExtWidgetUi> ui) {
                     if (r->ui->statusLbl) {
                         gtk_label_set_text(r->ui->statusLbl, r->subtitle.c_str());
                         gtk_widget_set_visible(GTK_WIDGET(r->ui->statusLbl), !r->subtitle.empty());
+                    }
+                    if (r->hasSelect && r->ui->selectRow && r->ui->selectDd) {
+                        r->ui->selectIds.clear();
+                        GtkStringList* sl = gtk_string_list_new(nullptr);
+                        for (const auto& [id, label] : r->selectItems) {
+                            r->ui->selectIds.push_back(id);
+                            gtk_string_list_append(sl, label.c_str());
+                        }
+                        gtk_drop_down_set_model(r->ui->selectDd, G_LIST_MODEL(sl));
+                        g_object_unref(sl);
+                        gtk_widget_set_visible(r->ui->selectRow, !r->ui->selectIds.empty());
                     }
                     for (const auto& [id, btn] : r->ui->actionBtns) {
                         gtk_widget_set_sensitive(btn, !r->disabledActions.count(id));
@@ -1190,6 +1216,49 @@ static void refreshExternalWidgets(NcState* st) {
             gtk_widget_set_visible(subLbl, !desc.empty());
             gtk_box_append(GTK_BOX(body), subLbl);
             ui->statusLbl = GTK_LABEL(subLbl);
+
+            std::string selectExec = mj.value("select_exec", "");
+            std::string selectLabel = mj.value("select_label", "Tocar");
+            if (!selectExec.empty()) {
+                ui->selectExec = selectExec;
+                GtkWidget* selRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+                GtkWidget* dd = gtk_drop_down_new(nullptr, nullptr);
+                gtk_widget_set_hexpand(dd, TRUE);
+                gtk_box_append(GTK_BOX(selRow), dd);
+
+                GtkWidget* goBtn = gtk_button_new_with_label(selectLabel.c_str());
+                gtk_widget_add_css_class(goBtn, "action-pill");
+                auto* uiHolder = new std::shared_ptr<ExtWidgetUi>(ui);
+                g_signal_connect_data(
+                    goBtn, "clicked",
+                    G_CALLBACK(+[](GtkButton*, gpointer d) {
+                        auto uiRef = *static_cast<std::shared_ptr<ExtWidgetUi>*>(d);
+                        if (!uiRef || !uiRef->selectDd || uiRef->selectIds.empty()) return;
+                        guint idx = gtk_drop_down_get_selected(uiRef->selectDd);
+                        if (idx >= uiRef->selectIds.size()) return;
+                        std::string val = shellQuote(uiRef->selectIds[idx]);
+                        std::string cmd = uiRef->selectExec;
+                        size_t pos = cmd.find("__VALUE__");
+                        if (pos != std::string::npos) {
+                            cmd.replace(pos, 9, val);
+                        } else {
+                            cmd += " " + val;
+                        }
+                        std::thread([cmd, uiRef]() {
+                            captureShellOutput(cmd + " >/dev/null 2>&1");
+                            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                            runExtWidgetStatusAsync(uiRef);
+                        }).detach();
+                    }),
+                    uiHolder,
+                    +[](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<ExtWidgetUi>*>(d); },
+                    static_cast<GConnectFlags>(0));
+                gtk_box_append(GTK_BOX(selRow), goBtn);
+                gtk_widget_set_visible(selRow, FALSE);
+                gtk_box_append(GTK_BOX(body), selRow);
+                ui->selectRow = selRow;
+                ui->selectDd = GTK_DROP_DOWN(dd);
+            }
 
             if (hasActions) {
                 GtkWidget* actRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
