@@ -190,6 +190,7 @@ POPOVER_PID_FILES = {
     "app-menu": "snowleopard-app-menu.pid",
     "volume": "snowleopard-volume-popover.pid",
     "bluetooth": "snowleopard-bluetooth-popover.pid",
+    "wifi": "snowleopard-wifi-popover.pid",
     "calendar": "snowleopard-calendar-popover.pid",
     "screenshot": "snowleopard-screenshot-hud.pid",
 }

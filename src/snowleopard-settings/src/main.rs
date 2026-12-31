@@ -10,6 +10,7 @@ mod desktop;
 mod displays;
 mod sound;
 mod widgets;
+mod wifi;
 
 use gtk4::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -1187,6 +1188,7 @@ fn main() {
                 vec![
                     ("displays", tr_s(&loc, "nav.displays", "Telas"), "preferences-desktop-display"),
                     ("sound", tr_s(&loc, "nav.sound", "Som"), "audio-volume-high"),
+                    ("wifi", tr_s(&loc, "nav.wifi", "Wi-Fi"), "network-wireless-signal-excellent"),
                     ("bluetooth", tr_s(&loc, "nav.bluetooth", "Bluetooth"), "bluetooth-active"),
                 ],
             ),
@@ -3464,6 +3466,12 @@ fn main() {
         // =====================================================================
         let widgets_pane = widgets::build_widgets_page(&loc);
         stack.add_named(&wrap_scroll(&widgets_pane), Some("widgets"));
+
+        // =====================================================================
+        // PAGE: WI-FI (Redes sem Fio)
+        // =====================================================================
+        let wifi_pane = wifi::build_wifi_page(&loc);
+        stack.add_named(&wrap_scroll(&wifi_pane), Some("wifi"));
 
         // =====================================================================
         // PAGE: ABOUT (Sobre)

@@ -22,6 +22,7 @@
     ],
     "modules-right": [
         "tray",
+        "custom/wifi",
         "custom/bluetooth",
         "wireplumber",
         "clock",
@@ -109,6 +110,15 @@
         "icon-size": 16,
         "spacing": 15,
         "tooltip": false
+    },
+    "custom/wifi": {
+        "exec": "__HOME__/.config/waybar/scripts/wifi-status.py",
+        "return-type": "json",
+        "interval": 4,
+        "signal": 10,
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.config/waybar/scripts/wifi-popover.py"
     },
     "custom/bluetooth": {
         "exec": "__HOME__/.config/waybar/scripts/bluetooth-status.py",
