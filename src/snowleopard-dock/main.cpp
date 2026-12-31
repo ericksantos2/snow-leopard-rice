@@ -1260,12 +1260,19 @@ public:
     std::string                        lastIconTheme;
 
     // Thumbnails cache
-    std::mutex                             thumbMtx;
+    struct ThumbGeom { int x = 0, y = 0, w = 0, h = 0; };
+    std::mutex                              thumbMtx;
     std::unordered_map<int64_t, GdkPixbuf*> windowThumbs;
-    std::unordered_map<int64_t, int64_t>   thumbCaptureUs;
-    std::atomic<bool>                      thumbBusy{false};
-    guint                                  pendingThumbTimer = 0;
-    int64_t                                pendingThumbWfId  = -1;
+    std::unordered_map<int64_t, int64_t>    thumbCaptureUs;
+    std::unordered_map<int64_t, uint64_t>   thumbGen;
+    std::unordered_map<int64_t, int64_t>    viewAnimEndUs;
+    std::unordered_map<int64_t, ThumbGeom>  lastClientGeom;
+    std::set<int64_t>                       minimizedThumbIds;
+    std::set<int64_t>                       seenVisibleIds;
+    bool                                    seenVisibleInit   = false;
+    std::atomic<bool>                       thumbBusy{false};
+    guint                                   pendingThumbTimer = 0;
+    int64_t                                 pendingThumbWfId  = -1;
 
     // Fixed surface & subpixel animation state
     int         fixedWinW      = 920;
@@ -2862,6 +2869,13 @@ public:
         }
         int localTx = (prim.x + slotX) - viewOut.x;
         int localTy = (prim.y + targetY) - viewOut.y;
+        {
+            // Genie restore animation runs 330ms; wait 550ms before capturing so we never grab background pixels.
+            std::lock_guard<std::mutex> lk(thumbMtx);
+            int64_t endUs = g_get_monotonic_time() + 550000LL;
+            if (viewAnimEndUs[wfId] < endUs) viewAnimEndUs[wfId] = endUs;
+            thumbGen[wfId]++;
+        }
         setViewMinimizeTargetSync(wfId, localTx, localTy);
         focusOrRestoreWindow(wfId, true);
     }
@@ -2958,21 +2972,113 @@ public:
     // Thumbnails Capture
     // -----------------------------------------------------------------------
 
-    void captureThumbWorker(int64_t wfId, int gx, int gy, int gw, int gh, const std::string& outName = "") {
+    static bool queryCapturableView(int64_t wfId, bool requireActivated,
+                                    int& gx, int& gy, int& gw, int& gh, std::string& outName) {
+        json views = wayfireCall("window-rules/list-views");
+        if (!views.is_array()) return false;
+        for (const auto& v : views) {
+            if (!v.is_object()) continue;
+            if (v.value("id", static_cast<int64_t>(-1)) != wfId) continue;
+            if (!v.value("mapped", false) || v.value("minimized", false)) return false;
+            if (requireActivated && !v.value("activated", false)) return false;
+            if (!v.contains("geometry") || !v["geometry"].is_object()) return false;
+            const auto& g = v["geometry"];
+            gx = g.value("x", 0);
+            gy = g.value("y", 0);
+            gw = g.value("width", 0);
+            gh = g.value("height", 0);
+            outName = v.value("output-name", std::string(""));
+            return gw >= 80 && gh >= 60;
+        }
+        return false;
+    }
+
+    void updateThumbVisibilityState(const std::vector<WayfireClient>& clients) {
+        int64_t now = g_get_monotonic_time();
+        std::set<int64_t> curMinIds, curVisIds, liveIds;
+        for (const auto& c : clients) {
+            if (IGNORED_CLASSES.count(toLower(c.wclass))) continue;
+            liveIds.insert(c.wfId);
+            if (c.minimized) curMinIds.insert(c.wfId);
+            else curVisIds.insert(c.wfId);
+        }
+        std::lock_guard<std::mutex> lk(thumbMtx);
+        for (int64_t id : curMinIds) {
+            if (!minimizedThumbIds.count(id)) {
+                thumbGen[id]++;
+            }
+        }
+        for (const auto& c : clients) {
+            if (IGNORED_CLASSES.count(toLower(c.wclass)) || c.minimized) continue;
+            bool wasMin = minimizedThumbIds.count(c.wfId) > 0;
+            bool newlyVisible = seenVisibleInit && !seenVisibleIds.count(c.wfId);
+            if (wasMin || newlyVisible) {
+                // Wait past Wayfire's open (320ms) / genie restore (330ms) animations before capturing.
+                int64_t endUs = now + 550000LL;
+                if (viewAnimEndUs[c.wfId] < endUs) viewAnimEndUs[c.wfId] = endUs;
+                thumbGen[c.wfId]++;
+            } else {
+                auto git = lastClientGeom.find(c.wfId);
+                if (git != lastClientGeom.end()) {
+                    const auto& pg = git->second;
+                    if (std::abs(pg.x - c.gx) > 4 || std::abs(pg.y - c.gy) > 4 ||
+                        std::abs(pg.w - c.gw) > 4 || std::abs(pg.h - c.gh) > 4) {
+                        int64_t endUs = now + 260000LL;
+                        if (viewAnimEndUs[c.wfId] < endUs) viewAnimEndUs[c.wfId] = endUs;
+                    }
+                }
+            }
+            lastClientGeom[c.wfId] = {c.gx, c.gy, c.gw, c.gh};
+        }
+        minimizedThumbIds = std::move(curMinIds);
+        seenVisibleIds = std::move(curVisIds);
+        seenVisibleInit = true;
+        if (pendingThumbTimer && minimizedThumbIds.count(pendingThumbWfId)) {
+            g_source_remove(pendingThumbTimer);
+            pendingThumbTimer = 0;
+            pendingThumbWfId = -1;
+        }
+        for (auto it = viewAnimEndUs.begin(); it != viewAnimEndUs.end();) {
+            if (!liveIds.count(it->first)) it = viewAnimEndUs.erase(it);
+            else ++it;
+        }
+        for (auto it = lastClientGeom.begin(); it != lastClientGeom.end();) {
+            if (!liveIds.count(it->first)) it = lastClientGeom.erase(it);
+            else ++it;
+        }
+    }
+
+    void captureThumbWorker(int64_t wfId, int gx, int gy, int gw, int gh,
+                            const std::string& outName = "", bool requireActivated = true) {
         if (thumbBusy.exchange(true)) return;
         struct Guard { std::atomic<bool>& b; ~Guard() { b.store(false); } } guard{thumbBusy};
-        if (gw < 80 || gh < 60) return;
+
+        uint64_t startGen = 0;
+        int64_t preNow = g_get_monotonic_time();
+        {
+            std::lock_guard<std::mutex> lk(thumbMtx);
+            if (minimizedThumbIds.count(wfId)) return;
+            auto ait = viewAnimEndUs.find(wfId);
+            if (ait != viewAnimEndUs.end() && ait->second > preNow) return;
+            startGen = thumbGen[wfId];
+        }
+
+        // Always fetch live geometry right before grim so open/restore/move coordinates are exact.
+        int liveX = gx, liveY = gy, liveW = gw, liveH = gh;
+        std::string liveOut = outName;
+        if (!queryCapturableView(wfId, requireActivated, liveX, liveY, liveW, liveH, liveOut)) return;
+
         int ox = 0, oy = 0, ow = screenWidth(), oh = screenHeight();
-        if (!outName.empty()) {
+        if (!liveOut.empty()) {
             auto outs = queryWayfireOutputs();
-            auto it = outs.find(outName);
+            auto it = outs.find(liveOut);
             if (it != outs.end()) {
                 ox = it->second.x; oy = it->second.y;
                 ow = it->second.w; oh = it->second.h;
             }
         }
-        int x0 = std::max(ox, ox + gx), y0 = std::max(oy, oy + gy);
-        int x1 = std::min(ox + ow, ox + gx + gw), y1 = std::min(oy + oh, oy + gy + gh);
+        int x0 = std::max(ox, ox + liveX), y0 = std::max(oy, oy + liveY);
+        int x1 = std::min(ox + ow, ox + liveX + liveW), y1 = std::min(oy + oh, oy + liveY + liveH);
         int cw = x1 - x0, ch = y1 - y0;
         if (cw < 60 || ch < 50) return;
 
@@ -3000,6 +3106,14 @@ public:
         waitpid(pid, &st, 0);
         if (!WIFEXITED(st) || WEXITSTATUS(st) != 0 || bytes.empty()) return;
 
+        // Re-check after grim completes so a window that started minimizing, animating, moving,
+        // or lost focus during capture never overwrites its thumbnail with genie/background pixels.
+        int postX = 0, postY = 0, postW = 0, postH = 0;
+        std::string postOut;
+        if (!queryCapturableView(wfId, requireActivated, postX, postY, postW, postH, postOut)) return;
+        if (std::abs(postX - liveX) > 8 || std::abs(postY - liveY) > 8 ||
+            std::abs(postW - liveW) > 8 || std::abs(postH - liveH) > 8) return;
+
         GdkPixbufLoader* loader = gdk_pixbuf_loader_new_with_type("pnm", nullptr);
         if (!loader) return;
         if (gdk_pixbuf_loader_write(loader, bytes.data(), bytes.size(), nullptr)) {
@@ -3007,10 +3121,16 @@ public:
             if (GdkPixbuf* pb = gdk_pixbuf_loader_get_pixbuf(loader)) {
                 g_object_ref(pb);
                 std::lock_guard<std::mutex> lk(thumbMtx);
-                auto old = windowThumbs.find(wfId);
-                if (old != windowThumbs.end() && old->second) g_object_unref(old->second);
-                windowThumbs[wfId] = pb;
-                thumbCaptureUs[wfId] = g_get_monotonic_time();
+                auto ait = viewAnimEndUs.find(wfId);
+                bool animTriggeredDuringCap = (ait != viewAnimEndUs.end() && ait->second > preNow);
+                if (minimizedThumbIds.count(wfId) || thumbGen[wfId] != startGen || animTriggeredDuringCap) {
+                    g_object_unref(pb);
+                } else {
+                    auto old = windowThumbs.find(wfId);
+                    if (old != windowThumbs.end() && old->second) g_object_unref(old->second);
+                    windowThumbs[wfId] = pb;
+                    thumbCaptureUs[wfId] = g_get_monotonic_time();
+                }
             }
         }
         g_object_unref(loader);
@@ -3018,22 +3138,35 @@ public:
 
     void scheduleThumbCapture(const WayfireClient& c) {
         if (c.wfId < 0 || c.minimized) return;
+        int64_t now = g_get_monotonic_time();
+        bool hasThumb = false;
+        int64_t animWaitMs = 0;
         {
             std::lock_guard<std::mutex> lk(thumbMtx);
+            if (minimizedThumbIds.count(c.wfId)) return;
+            hasThumb = windowThumbs.count(c.wfId) > 0;
             auto it = thumbCaptureUs.find(c.wfId);
-            if (it != thumbCaptureUs.end() && (g_get_monotonic_time() - it->second) < 8000000LL && windowThumbs.count(c.wfId)) return;
+            if (hasThumb && it != thumbCaptureUs.end() && (now - it->second) < 2500000LL) return;
+            auto ait = viewAnimEndUs.find(c.wfId);
+            if (ait != viewAnimEndUs.end() && ait->second > now) {
+                animWaitMs = (ait->second - now + 999) / 1000 + 20;
+            }
         }
-        if (pendingThumbTimer && pendingThumbWfId == c.wfId) return;
+        guint delayMs = static_cast<guint>(std::max<int64_t>(hasThumb ? 180 : 140, animWaitMs));
+        if (pendingThumbTimer && pendingThumbWfId == c.wfId) {
+            // If an animation just extended the wait time, reschedule with the longer delay.
+            if (animWaitMs == 0) return;
+        }
         if (pendingThumbTimer) { g_source_remove(pendingThumbTimer); pendingThumbTimer = 0; }
         pendingThumbWfId = c.wfId;
         struct CapData { SnowLeopardDock* dock; WayfireClient c; };
         auto* cd = new CapData{this, c};
-        pendingThumbTimer = g_timeout_add(240, +[](gpointer data) -> gboolean {
+        pendingThumbTimer = g_timeout_add(delayMs, +[](gpointer data) -> gboolean {
             auto* d = static_cast<CapData*>(data);
             d->dock->pendingThumbTimer = 0;
             d->dock->pendingThumbWfId = -1;
             std::thread([dock = d->dock, wc = d->c]() {
-                dock->captureThumbWorker(wc.wfId, wc.gx, wc.gy, wc.gw, wc.gh, wc.outputName);
+                dock->captureThumbWorker(wc.wfId, wc.gx, wc.gy, wc.gw, wc.gh, wc.outputName, true);
             }).detach();
             delete d;
             return G_SOURCE_REMOVE;
@@ -3117,6 +3250,7 @@ public:
 
         bool trashFull = isTrashNonEmpty();
         std::vector<WayfireClient> visibleClients, minimizedClients;
+        updateThumbVisibilityState(clients);
         for (const auto& c : clients) {
             if (IGNORED_CLASSES.count(toLower(c.wclass))) continue;
             if (c.minimized) minimizedClients.push_back(c);
@@ -3153,6 +3287,7 @@ public:
                 if (!liveIds.count(it->first)) {
                     if (it->second) g_object_unref(it->second);
                     thumbCaptureUs.erase(it->first);
+                    thumbGen.erase(it->first);
                     it = windowThumbs.erase(it);
                 } else ++it;
             }
@@ -3350,7 +3485,7 @@ public:
                 di.ctxActions.push_back({t("dock.focus", "Mostrar / Focar"), [w0]() { focusOrRestoreWindow(w0.wfId, w0.minimized); }, false});
                 di.ctxActions.push_back({t("dock.minimize", "Minimizar"), [this, w0]() {
                     updateMinimizeTargets();
-                    captureThumbWorker(w0.wfId, w0.gx, w0.gy, w0.gw, w0.gh, w0.outputName);
+                    if (w0.activated) captureThumbWorker(w0.wfId, w0.gx, w0.gy, w0.gw, w0.gh, w0.outputName, false);
                     minimizeWindow(w0.wfId);
                 }, false});
                 di.ctxActions.push_back({t("dock.close", "Fechar"), [w0]() { closeWindow(w0.wfId); }, true});
@@ -3445,7 +3580,7 @@ public:
                 di.ctxActions.push_back({t("dock.focus", "Mostrar / Focar"), [w0]() { focusOrRestoreWindow(w0.wfId, w0.minimized); }, false});
                 di.ctxActions.push_back({t("dock.minimize", "Minimizar"), [this, w0]() {
                     updateMinimizeTargets();
-                    captureThumbWorker(w0.wfId, w0.gx, w0.gy, w0.gw, w0.gh, w0.outputName);
+                    if (w0.activated) captureThumbWorker(w0.wfId, w0.gx, w0.gy, w0.gw, w0.gh, w0.outputName, false);
                     minimizeWindow(w0.wfId);
                 }, false});
             } else {
@@ -3710,8 +3845,15 @@ public:
                             std::vector<WayfireClient> cls;
                             if (queryWayfireClients(act, cls)) {
                                 self->lastClients = std::move(cls);
+                                self->updateThumbVisibilityState(self->lastClients);
                                 self->updateFocusInPlace(act);
                                 self->queueMinimizeTargetUpdate();
+                                for (const auto& c : self->lastClients) {
+                                    if (!c.minimized && c.activated && !IGNORED_CLASSES.count(toLower(c.wclass))) {
+                                        self->scheduleThumbCapture(c);
+                                        break;
+                                    }
+                                }
                             }
                             return G_SOURCE_REMOVE;
                         }, this);
@@ -4032,7 +4174,7 @@ static void onActivate(GtkApplication* app, gpointer) {
         return G_SOURCE_REMOVE;
     }, dock);
 
-    g_timeout_add_seconds(4, +[](gpointer data) -> gboolean {
+    g_timeout_add(2500, +[](gpointer data) -> gboolean {
         static_cast<SnowLeopardDock*>(data)->syncDock(false);
         return G_SOURCE_CONTINUE;
     }, dock);
