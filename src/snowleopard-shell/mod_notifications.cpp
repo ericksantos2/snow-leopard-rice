@@ -20,6 +20,13 @@ namespace {
 
 using namespace sl;
 
+static std::string utf8Upper(const std::string& s) {
+    gchar* up = g_utf8_strup(s.c_str(), static_cast<gssize>(s.size()));
+    std::string out = up ? std::string(up) : s;
+    g_free(up);
+    return out;
+}
+
 static const char* NOTIF_IFACE_XML = R"XML(
 <node>
   <interface name="org.freedesktop.Notifications">
@@ -302,6 +309,11 @@ struct NcState {
     GtkLabel*   tileLbl       = nullptr;
     GtkButton*  tileBtn       = nullptr;
     GtkButton*  btnShot       = nullptr;
+    GtkWidget*  todayBox      = nullptr;
+    GtkWidget*  dateCard      = nullptr;
+    GtkWidget*  qcCard        = nullptr;
+    GtkWidget*  sysCard       = nullptr;
+    GtkWidget*  calCard       = nullptr;
     GtkLabel*   sysTitleLbl   = nullptr;
     GtkLabel*   cpuNameLbl    = nullptr;
     GtkLabel*   cpuValLbl     = nullptr;
@@ -318,6 +330,7 @@ struct NcState {
     GtkWidget*  calendar      = nullptr;
 #ifdef SNOWLEOPARD_WITH_WIDGETS
     GtkWidget*  extWidgetsBox = nullptr;
+    std::vector<std::pair<std::string, GtkWidget*>> extCards;
     uint64_t    extWidgetsGen = 0;
 #endif
     GtkLabel*   notifCountLbl = nullptr;
@@ -726,8 +739,7 @@ static void rebuildNotificationsList(NcState* st) {
         gtk_image_set_pixel_size(GTK_IMAGE(img), 14);
         gtk_box_append(GTK_BOX(hdr), img);
 
-        std::string appUp = item.appName.empty() ? "SISTEMA" : item.appName;
-        for (char& c : appUp) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        std::string appUp = utf8Upper(item.appName.empty() ? "SISTEMA" : item.appName);
         GtkWidget* appLbl = gtk_label_new(appUp.c_str());
         gtk_widget_add_css_class(appLbl, "hs-card-header-title");
         gtk_widget_set_halign(appLbl, GTK_ALIGN_START);
@@ -845,8 +857,7 @@ static void showBanner(NcState* st, const NotifItem& item) {
     } else {
         gtk_image_set_from_icon_name(st->bannerIcon, ico.c_str());
     }
-    std::string appUp = item.appName.empty() ? "SISTEMA" : item.appName;
-    for (char& c : appUp) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    std::string appUp = utf8Upper(item.appName.empty() ? "SISTEMA" : item.appName);
     st->banAppName = item.appName;
     st->banDesktopEntry = item.desktopEntry;
     gtk_label_set_text(st->bannerAppLbl, appUp.c_str());
@@ -996,15 +1007,99 @@ static void runExtWidgetStatusAsync(std::shared_ptr<ExtWidgetUi> ui) {
     }).detach();
 }
 
-static void refreshExternalWidgets(NcState* st) {
-    if (!st || !st->extWidgetsBox) return;
-    uint64_t myGen = ++st->extWidgetsGen;
-    while (GtkWidget* ch = gtk_widget_get_first_child(st->extWidgetsBox)) {
-        gtk_box_remove(GTK_BOX(st->extWidgetsBox), ch);
+#endif
+
+static void applyWidgetLayout(NcState* st) {
+    if (!st || !st->todayBox) return;
+    json cfg = loadSettingsJson();
+
+    std::vector<std::string> hidden;
+    if (cfg.contains("nc_widgets_hidden") && cfg["nc_widgets_hidden"].is_array()) {
+        for (const auto& h : cfg["nc_widgets_hidden"]) {
+            if (h.is_string()) hidden.push_back(h.get<std::string>());
+        }
     }
+    auto isHidden = [&](const std::string& id) {
+        return std::find(hidden.begin(), hidden.end(), id) != hidden.end();
+    };
+
+    if (st->qcCard)  gtk_widget_set_visible(st->qcCard,  !isHidden("quick_controls"));
+    if (st->sysCard) gtk_widget_set_visible(st->sysCard, !isHidden("system_monitor"));
+    if (st->calCard) gtk_widget_set_visible(st->calCard, !isHidden("calendar"));
+
+    // Mapa de id -> card widget
+    std::vector<std::pair<std::string, GtkWidget*>> allCards;
+    if (st->qcCard)  allCards.emplace_back("quick_controls", st->qcCard);
+    if (st->sysCard) allCards.emplace_back("system_monitor", st->sysCard);
+    if (st->calCard) allCards.emplace_back("calendar",       st->calCard);
+#ifdef SNOWLEOPARD_WITH_WIDGETS
+    for (const auto& p : st->extCards) {
+        allCards.push_back(p);
+    }
+#endif
+
+    std::vector<std::string> order;
+    if (cfg.contains("nc_widgets_order") && cfg["nc_widgets_order"].is_array()) {
+        for (const auto& o : cfg["nc_widgets_order"]) {
+            if (o.is_string()) order.push_back(o.get<std::string>());
+        }
+    }
+
+    auto findCard = [&](const std::string& id) -> GtkWidget* {
+        for (const auto& [cid, w] : allCards) {
+            if (cid == id) return w;
+        }
+        return nullptr;
+    };
+
+    GtkWidget* prev = st->dateCard;
+    std::vector<std::string> placed;
+    for (const auto& id : order) {
+        if (GtkWidget* w = findCard(id)) {
+            if (gtk_widget_get_parent(w) == st->todayBox) {
+                gtk_box_reorder_child_after(GTK_BOX(st->todayBox), w, prev);
+                prev = w;
+                placed.push_back(id);
+            }
+        }
+    }
+    for (const auto& [id, w] : allCards) {
+        if (std::find(placed.begin(), placed.end(), id) != placed.end()) continue;
+        if (gtk_widget_get_parent(w) == st->todayBox) {
+            gtk_box_reorder_child_after(GTK_BOX(st->todayBox), w, prev);
+            prev = w;
+        }
+    }
+}
+
+#ifdef SNOWLEOPARD_WITH_WIDGETS
+static void refreshExternalWidgets(NcState* st) {
+    if (!st || !st->todayBox) return;
+    uint64_t myGen = ++st->extWidgetsGen;
+    for (const auto& [_, oldCard] : st->extCards) {
+        if (oldCard && gtk_widget_get_parent(oldCard) == st->todayBox) {
+            gtk_box_remove(GTK_BOX(st->todayBox), oldCard);
+        }
+    }
+    st->extCards.clear();
+
+    json cfg = loadSettingsJson();
+    std::vector<std::string> hidden;
+    if (cfg.contains("nc_widgets_hidden") && cfg["nc_widgets_hidden"].is_array()) {
+        for (const auto& h : cfg["nc_widgets_hidden"]) {
+            if (h.is_string()) hidden.push_back(h.get<std::string>());
+        }
+    }
+    auto isHidden = [&](const std::string& id) {
+        return std::find(hidden.begin(), hidden.end(), id) != hidden.end();
+    };
+
     fs::path wdir = fs::path(homeDir()) / ".config/snowleopard/widgets";
     std::error_code ec;
-    if (!fs::is_directory(wdir, ec)) return;
+    if (!fs::is_directory(wdir, ec)) {
+        applyWidgetLayout(st);
+        return;
+    }
 
     std::vector<fs::path> entries;
     for (const auto& ent : fs::directory_iterator(wdir, ec)) {
@@ -1013,6 +1108,8 @@ static void refreshExternalWidgets(NcState* st) {
     std::sort(entries.begin(), entries.end());
 
     for (const auto& dir : entries) {
+        std::string wid = "ext:" + dir.filename().string();
+        if (isHidden(wid)) continue;
         fs::path mp = dir / "manifest.json";
         if (!fs::is_regular_file(mp, ec)) continue;
         std::ifstream in(mp);
@@ -1127,12 +1224,14 @@ static void refreshExternalWidgets(NcState* st) {
                 gtk_box_append(GTK_BOX(body), runB);
             }
 
-            gtk_box_append(GTK_BOX(st->extWidgetsBox), card);
+            gtk_box_append(GTK_BOX(st->todayBox), card);
+            st->extCards.emplace_back(wid, card);
             if (!statusCmd.empty()) {
                 runExtWidgetStatusAsync(ui);
             }
         } catch (...) {}
     }
+    applyWidgetLayout(st);
 }
 #endif
 
@@ -1147,6 +1246,8 @@ static void ncAnimateOpen(NcState* st) {
     refreshTodayWidgets(st);
 #ifdef SNOWLEOPARD_WITH_WIDGETS
     refreshExternalWidgets(st);
+#else
+    applyWidgetLayout(st);
 #endif
     rebuildNotificationsList(st);
     if (!gtk_widget_get_visible(GTK_WIDGET(st->ncWin))) {
@@ -1172,9 +1273,8 @@ static void ncToggle(NcState* st) {
 
 static void refreshLocaleLabels(NcState* st, bool recreateCalendar) {
     if (!st || !st->ncWin) return;
-    auto upper = [](std::string s) {
-        for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-        return s;
+    auto upper = [](const std::string& s) {
+        return utf8Upper(s);
     };
     gtk_button_set_label(GTK_BUTTON(st->btnToday), tr(st, "nc.today", "Hoje").c_str());
     gtk_button_set_label(GTK_BUTTON(st->btnNotifs), tr(st, "nc.notifs", "Notificações").c_str());
@@ -1199,6 +1299,8 @@ static void refreshLocaleLabels(NcState* st, bool recreateCalendar) {
     refreshTodayWidgets(st);
 #ifdef SNOWLEOPARD_WITH_WIDGETS
     refreshExternalWidgets(st);
+#else
+    applyWidgetLayout(st);
 #endif
     rebuildNotificationsList(st);
 }
@@ -1322,8 +1424,7 @@ static std::tuple<GtkWidget*, GtkWidget*, GtkLabel*> makeWidgetCard(const std::s
     gtk_image_set_pixel_size(GTK_IMAGE(img), 14);
     gtk_box_append(GTK_BOX(hdr), img);
 
-    std::string up = title;
-    for (char& c : up) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    std::string up = utf8Upper(title);
     GtkWidget* lbl = gtk_label_new(up.c_str());
     gtk_widget_add_css_class(lbl, "hs-card-header-title");
     gtk_widget_set_halign(lbl, GTK_ALIGN_START);
@@ -1433,6 +1534,8 @@ static void buildUi(NcState* st) {
     gtk_widget_set_halign(dLbl, GTK_ALIGN_START);
     gtk_box_append(GTK_BOX(dateCard), dLbl);
     gtk_box_append(GTK_BOX(todayBox), dateCard);
+    st->todayBox = todayBox;
+    st->dateCard = dateCard;
 
     // Quick Controls card
     auto [qcCard, qcBody, qcTitle] = makeWidgetCard("Controles Rápidos", "preferences-system-symbolic");
@@ -1527,6 +1630,7 @@ static void buildUi(NcState* st) {
     gtk_box_append(GTK_BOX(actRow), btnSpotW);
     gtk_box_append(GTK_BOX(qcBody), actRow);
     gtk_box_append(GTK_BOX(todayBox), qcCard);
+    st->qcCard = qcCard;
 
     // System Monitor card
     auto [sysCard, sysBody, sysTitle] = makeWidgetCard("Monitor do Sistema", "utilities-system-monitor-symbolic");
@@ -1552,6 +1656,7 @@ static void buildUi(NcState* st) {
     addMetricRow("Memória RAM", st->ramNameLbl, st->ramValLbl, st->ramBar);
     addMetricRow("Disco (Arch Linux)", st->diskNameLbl, st->diskValLbl, st->diskBar);
     gtk_box_append(GTK_BOX(todayBox), sysCard);
+    st->sysCard = sysCard;
 
     // Calendar card (with Today reset button!)
     auto [calCard, calBody, calTitle] = makeWidgetCard("Calendário", "x-office-calendar-symbolic");
@@ -1569,12 +1674,9 @@ static void buildUi(NcState* st) {
     st->calendar = gtk_calendar_new();
     gtk_box_append(GTK_BOX(calBody), st->calendar);
     gtk_box_append(GTK_BOX(todayBox), calCard);
+    st->calCard = calCard;
 
-#ifdef SNOWLEOPARD_WITH_WIDGETS
-    // Cada widget externo em ~/.config/snowleopard/widgets/ vira seu próprio card (snowleopard-shell-widgets)
-    st->extWidgetsBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_box_append(GTK_BOX(todayBox), st->extWidgetsBox);
-#endif
+    applyWidgetLayout(st);
 
     gtk_stack_add_named(st->stack, todayScroll, "today");
 

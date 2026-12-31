@@ -9,6 +9,7 @@ mod defaults;
 mod desktop;
 mod displays;
 mod sound;
+mod widgets;
 
 use gtk4::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -1136,6 +1137,7 @@ fn main() {
                     ("dock", tr_s(&loc, "nav.dock", "Dock & Ícones"), "user-desktop"),
                     ("desktop", tr_s(&loc, "nav.desktop", "Área de Trabalho"), "folder"),
                     ("wallpaper", tr_s(&loc, "nav.wallpaper", "Plano de Fundo"), "preferences-desktop-wallpaper"),
+                    ("widgets", tr_s(&loc, "nav.widgets", "Widgets"), "preferences-desktop-apps"),
                 ],
             ),
             (
@@ -3401,6 +3403,12 @@ fn main() {
         // =====================================================================
         let autostart_pane = autostart::build_autostart_page(&loc);
         stack.add_named(&wrap_scroll(&autostart_pane), Some("autostart"));
+
+        // =====================================================================
+        // PAGE: WIDGETS (Widgets da Central de Notificações)
+        // =====================================================================
+        let widgets_pane = widgets::build_widgets_page(&loc);
+        stack.add_named(&wrap_scroll(&widgets_pane), Some("widgets"));
 
         // =====================================================================
         // PAGE: ABOUT (Sobre)
