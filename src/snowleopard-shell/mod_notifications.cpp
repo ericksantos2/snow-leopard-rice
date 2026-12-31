@@ -1210,7 +1210,7 @@ static void applyNcTheme(NcState* st) {
     css << NC_BASE_CSS;
     if (dark) css << "\n" << NC_DARK_CSS;
     css << "\nwindow.nc-dismiss-window, box.nc-dismiss-bg { background: rgba(0, 0, 0, 0.004); }\n"
-        << "window.nc-window button.seg-btn.active, window.nc-window button.action-pill:hover, window.nc-window button.dnd-btn.active {\n"
+        << "window.nc-window button.seg-btn.active, window.nc-window button.action-pill:hover, window.nc-window button.action-pill.active, window.nc-window button.dnd-btn.active {\n"
         << "  background-image: linear-gradient(to bottom, " << pal.light << " 0%, " << pal.mid
         << " 48%, " << pal.base << " 52%, " << pal.dark << " 100%);\n"
         << "  border-color: " << pal.rgba45 << "; color: #ffffff;\n}\n"
