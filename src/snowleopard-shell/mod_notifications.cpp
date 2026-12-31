@@ -285,6 +285,23 @@ window.nc-window button.edit-widgets-btn {
     margin-top: 4px;
     margin-bottom: 6px;
 }
+window.nc-window scrollbar,
+window.nc-window scrollbar trough {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+window.nc-window scrollbar slider {
+    background: rgba(40, 48, 61, 0.26);
+    border-radius: 999px;
+    min-width: 6px;
+    min-height: 28px;
+    margin: 2px;
+}
+window.nc-window scrollbar slider:hover {
+    background: rgba(40, 48, 61, 0.46);
+    min-width: 7px;
+}
 window.nc-window progressbar trough {
     background: rgba(160, 172, 190, 0.38);
     border-radius: 99px;
@@ -416,6 +433,12 @@ window.nc-window button.search-result-btn {
 }
 window.nc-window button.search-result-btn:hover {
     background: rgba(66, 66, 66, 0.92);
+}
+window.nc-window scrollbar slider {
+    background: rgba(255, 255, 255, 0.22);
+}
+window.nc-window scrollbar slider:hover {
+    background: rgba(255, 255, 255, 0.38);
 }
 window.nc-window label.metric-label { color: #e4e4e4; }
 window.nc-window label.metric-val,

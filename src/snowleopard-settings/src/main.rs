@@ -516,6 +516,22 @@ scrolledwindow overshoot, scrolledwindow undershoot {
     background-image: none;
     box-shadow: none;
 }
+scrollbar, scrollbar trough {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+scrollbar slider {
+    background: rgba(40, 48, 61, 0.26);
+    border-radius: 999px;
+    min-width: 6px;
+    min-height: 28px;
+    margin: 2px;
+}
+scrollbar slider:hover {
+    background: rgba(40, 48, 61, 0.46);
+    min-width: 7px;
+}
 "#;
 
 const CSS_DARK: &str = r#"
@@ -729,6 +745,22 @@ scrolledwindow overshoot, scrolledwindow undershoot {
     background-image: none;
     box-shadow: none;
 }
+scrollbar, scrollbar trough {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+scrollbar slider {
+    background: rgba(40, 48, 61, 0.26);
+    border-radius: 999px;
+    min-width: 6px;
+    min-height: 28px;
+    margin: 2px;
+}
+scrollbar slider:hover {
+    background: rgba(40, 48, 61, 0.46);
+    min-width: 7px;
+}
 "#;
 
 #[derive(Clone)]
@@ -746,6 +778,7 @@ const BIND_SPECS: &[BindSpec] = &[
     BindSpec { loc_key: "kb.spotlight", fallback: "Busca Spotlight", section: "command", key: "binding_spotlight" },
     BindSpec { loc_key: "kb.launchpad", fallback: "Launchpad (Aplicativos)", section: "command", key: "binding_launchpad" },
     BindSpec { loc_key: "kb.notifications", fallback: "Central de Notificações", section: "command", key: "binding_notifications" },
+    BindSpec { loc_key: "kb.clipboard", fallback: "Área de Transferência", section: "command", key: "binding_clipboard" },
     BindSpec { loc_key: "kb.screenshot", fallback: "Capturar Tela (Menu)", section: "command", key: "binding_screenshot" },
     BindSpec { loc_key: "kb.screenshot_area", fallback: "Capturar Área", section: "command", key: "binding_screenshot_area" },
     BindSpec { loc_key: "kb.restart_waybar", fallback: "Reiniciar Painel Superior (Waybar)", section: "command", key: "binding_restart_waybar" },
@@ -930,6 +963,13 @@ fn thumb_path_for(path: &Path) -> Option<PathBuf> {
 
 fn apply_app_css(provider: &gtk4::CssProvider, dark: bool, accent: &str) {
     let base = if dark { CSS_DARK } else { CSS_LIGHT };
+    let sb_css = if dark {
+        "\nscrollbar, scrollbar trough { background: transparent; border: none; box-shadow: none; }\n\
+         scrollbar slider { background: rgba(255, 255, 255, 0.22); border-radius: 999px; min-width: 6px; min-height: 28px; margin: 2px; }\n\
+         scrollbar slider:hover { background: rgba(255, 255, 255, 0.38); min-width: 7px; }\n"
+    } else {
+        ""
+    };
     let h = accent.trim().trim_start_matches('#');
     let (r, g, b) = if h.len() == 6 {
         (
@@ -949,7 +989,8 @@ fn apply_app_css(provider: &gtk4::CssProvider, dark: bool, accent: &str) {
     let dark_a = format!("#{:02x}{:02x}{:02x}", mix(r, 0.0, 0.18), mix(g, 0.0, 0.18), mix(b, 0.0, 0.18));
 
     let override_css = format!(
-        "button.nav-btn:hover {{ background: rgba({r},{g},{b},0.14); border-color: rgba({r},{g},{b},0.28); }}
+        "{sb_css}
+         button.nav-btn:hover {{ background: rgba({r},{g},{b},0.14); border-color: rgba({r},{g},{b},0.28); }}
          button.nav-btn.active, button.aqua-btn {{
              background: linear-gradient(to bottom, {light} 0%, {mid} 48%, {acc} 52%, {dark_a} 100%);
              border: 1px solid rgba({r},{g},{b},0.65);
@@ -2003,6 +2044,20 @@ fn main() {
             sc.set_draw_value(false);
             sc.set_digits(0);
             sc.set_round_digits(0);
+            {
+                let ctrls = sc.observe_controllers();
+                let mut to_rm = Vec::new();
+                for i in 0..ctrls.n_items() {
+                    if let Some(obj) = ctrls.item(i) {
+                        if let Ok(c) = obj.downcast::<gtk4::EventControllerScroll>() {
+                            to_rm.push(c);
+                        }
+                    }
+                }
+                for c in to_rm {
+                    sc.remove_controller(&c);
+                }
+            }
 
             let dirty = Rc::new(Cell::new(false));
             let snapping = Rc::new(Cell::new(false));

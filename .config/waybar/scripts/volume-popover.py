@@ -216,6 +216,23 @@ button.device-row.active {
     font-weight: 700;
     color: #1f7fe9;
 }
+
+scrollbar, scrollbar trough {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+scrollbar slider {
+    background: rgba(40, 48, 61, 0.26);
+    border-radius: 999px;
+    min-width: 6px;
+    min-height: 28px;
+    margin: 2px;
+}
+scrollbar slider:hover {
+    background: rgba(40, 48, 61, 0.46);
+    min-width: 7px;
+}
 """
 
 CSS_DARK_OVERRIDES = """
@@ -265,6 +282,8 @@ button.device-row.active {
     border: 1px solid rgba(255, 255, 255, 0.10);
 }
 .mixer-mute-btn:hover { background: rgba(255, 255, 255, 0.16); }
+scrollbar slider { background: rgba(255, 255, 255, 0.22); }
+scrollbar slider:hover { background: rgba(255, 255, 255, 0.38); }
 """
 
 CSS_MIXER_EXTRA = """
@@ -520,6 +539,31 @@ def get_mixer_entries() -> list[dict]:
     return entries
 
 
+def disable_scale_scroll(scale: Gtk.Scale) -> None:
+    """Remove o controlador de scroll interno do GtkScale para o scroll ir ao container pai."""
+    ctrls = scale.observe_controllers()
+    to_remove = []
+    for i in range(ctrls.get_n_items()):
+        c = ctrls.get_item(i)
+        if isinstance(c, Gtk.EventControllerScroll):
+            to_remove.append(c)
+    for c in to_remove:
+        scale.remove_controller(c)
+
+
+def get_mic_status() -> tuple[int, bool]:
+    vol = 100
+    muted = False
+    raw_v = run_cmd(["pactl", "get-source-volume", "@DEFAULT_SOURCE@"])
+    m = re.search(r"(\d+)%", raw_v)
+    if m:
+        vol = max(0, min(100, int(m.group(1))))
+    raw_m = run_cmd(["pactl", "get-source-mute", "@DEFAULT_SOURCE@"]).lower()
+    if "yes" in raw_m:
+        muted = True
+    return vol, muted
+
+
 def load_sl_settings() -> dict:
     try:
         with open(
@@ -738,8 +782,37 @@ class AudioPopoverWindow(Gtk.ApplicationWindow):
         self.slider.set_draw_value(False)
         self.slider.set_hexpand(True)
         self.slider.add_css_class("aqua-slider")
+        disable_scale_scroll(self.slider)
         self.slider.connect("value-changed", self._on_slider_changed)
         self.card.append(self.slider)
+
+        # Microphone Volume Slider
+        mic_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        mic_hdr.set_valign(Gtk.Align.CENTER)
+        mic_hdr.set_margin_top(6)
+        mic_title = Gtk.Label(label="Microfone", xalign=0)
+        mic_title.add_css_class("section-title")
+        mic_title.set_hexpand(True)
+        mic_hdr.append(mic_title)
+
+        self.mic_pct_label = Gtk.Label(label="100%")
+        self.mic_pct_label.add_css_class("vol-percent")
+        mic_hdr.append(self.mic_pct_label)
+
+        self.mic_mute_btn = Gtk.Button(label="󰍬")
+        self.mic_mute_btn.add_css_class("mute-btn")
+        self.mic_mute_btn.connect("clicked", self._on_mic_mute_clicked)
+        mic_hdr.append(self.mic_mute_btn)
+        self.card.append(mic_hdr)
+
+        self.mic_adj = Gtk.Adjustment(value=100, lower=0, upper=100, step_increment=2, page_increment=5)
+        self.mic_slider = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=self.mic_adj)
+        self.mic_slider.set_draw_value(False)
+        self.mic_slider.set_hexpand(True)
+        self.mic_slider.add_css_class("aqua-slider")
+        disable_scale_scroll(self.mic_slider)
+        self.mic_slider.connect("value-changed", self._on_mic_slider_changed)
+        self.card.append(self.mic_slider)
 
         sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
         sep.add_css_class("glass-sep")
@@ -827,6 +900,17 @@ class AudioPopoverWindow(Gtk.ApplicationWindow):
                 else:
                     self.mute_btn.remove_css_class("muted")
                     self.slider.remove_css_class("muted")
+
+            mic_vol, mic_muted = get_mic_status()
+            self.mic_adj.set_value(mic_vol)
+            self.mic_pct_label.set_label("Mudo" if mic_muted else f"{mic_vol}%")
+            self.mic_mute_btn.set_label("󰍭" if mic_muted else "󰍬")
+            if mic_muted:
+                self.mic_mute_btn.add_css_class("muted")
+                self.mic_slider.add_css_class("muted")
+            else:
+                self.mic_mute_btn.remove_css_class("muted")
+                self.mic_slider.remove_css_class("muted")
 
             child = self.devices_box.get_first_child()
             while child is not None:
@@ -928,6 +1012,7 @@ class AudioPopoverWindow(Gtk.ApplicationWindow):
             sc.set_hexpand(True)
             sc.add_css_class("aqua-slider")
             sc.add_css_class("mixer-slider")
+            disable_scale_scroll(sc)
             if entry["mute"]:
                 sc.add_css_class("muted")
             item.append(sc)
@@ -1015,6 +1100,34 @@ class AudioPopoverWindow(Gtk.ApplicationWindow):
     def _on_mute_clicked(self, _btn: Gtk.Button) -> None:
         subprocess.run(
             ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "toggle"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        self.refresh()
+
+    def _on_mic_slider_changed(self, scale: Gtk.Scale) -> None:
+        if self._updating_ui:
+            return
+        val = int(round(scale.get_value()))
+        subprocess.Popen(
+            ["pactl", "set-source-mute", "@DEFAULT_SOURCE@", "0"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        subprocess.Popen(
+            ["pactl", "set-source-volume", "@DEFAULT_SOURCE@", f"{val}%"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self.mic_pct_label.set_label(f"{val}%")
+        self.mic_mute_btn.set_label("󰍬")
+        self.mic_mute_btn.remove_css_class("muted")
+        self.mic_slider.remove_css_class("muted")
+
+    def _on_mic_mute_clicked(self, _btn: Gtk.Button) -> None:
+        subprocess.run(
+            ["pactl", "set-source-mute", "@DEFAULT_SOURCE@", "toggle"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,

@@ -378,6 +378,12 @@ void sl_barmenu_reload();
 void sl_barmenu_close();
 void sl_barmenu_shutdown();
 
+void sl_clipboard_init(GtkApplication* app);
+void sl_clipboard_toggle();
+void sl_clipboard_close();
+void sl_clipboard_reload();
+void sl_clipboard_shutdown();
+
 void sl_audio_guard_start();
 void sl_audio_guard_stop();
 }

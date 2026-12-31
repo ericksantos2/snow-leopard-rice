@@ -172,6 +172,21 @@ fn clear_box(b: &gtk4::Box) {
     }
 }
 
+fn disable_scale_scroll(scale: &gtk4::Scale) {
+    let ctrls = scale.observe_controllers();
+    let mut to_rm = Vec::new();
+    for i in 0..ctrls.n_items() {
+        if let Some(obj) = ctrls.item(i) {
+            if let Ok(c) = obj.downcast::<gtk4::EventControllerScroll>() {
+                to_rm.push(c);
+            }
+        }
+    }
+    for c in to_rm {
+        scale.remove_controller(&c);
+    }
+}
+
 pub fn build_sound_pane(
     show_mixer_init: bool,
     on_toggle_mixer: Rc<dyn Fn(bool)>,
@@ -265,6 +280,7 @@ pub fn build_sound_pane(
     let out_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 100.0, 2.0);
     out_scale.set_draw_value(false);
     out_scale.set_hexpand(true);
+    disable_scale_scroll(&out_scale);
     out_card.append(&out_scale);
 
     let out_dev_lbl = gtk4::Label::new(Some("Dispositivos de saída"));
@@ -299,6 +315,7 @@ pub fn build_sound_pane(
     let in_scale = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 100.0, 2.0);
     in_scale.set_draw_value(false);
     in_scale.set_hexpand(true);
+    disable_scale_scroll(&in_scale);
     in_card.append(&in_scale);
 
     let in_dev_lbl = gtk4::Label::new(Some("Dispositivos de entrada"));
@@ -511,6 +528,7 @@ pub fn build_sound_pane(
                 let sc = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.0, 100.0, 2.0);
                 sc.set_draw_value(false);
                 sc.set_hexpand(true);
+                disable_scale_scroll(&sc);
                 sc.set_value(st.volume.min(100) as f64);
 
                 let idx_s2 = st.index.to_string();

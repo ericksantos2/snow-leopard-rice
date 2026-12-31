@@ -204,6 +204,22 @@ button.device-row.active {{
 .status-msg.err {{
     color: #ff7b72;
 }}
+scrollbar, scrollbar trough {{
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}}
+scrollbar slider {{
+    background: rgba(255, 255, 255, 0.22);
+    border-radius: 999px;
+    min-width: 6px;
+    min-height: 28px;
+    margin: 2px;
+}}
+scrollbar slider:hover {{
+    background: rgba(255, 255, 255, 0.38);
+    min-width: 7px;
+}}
 """
 
     card_bg = (
@@ -338,6 +354,22 @@ button.device-row.active {{
 }}
 .status-msg.err {{
     color: #d94646;
+}}
+scrollbar, scrollbar trough {{
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}}
+scrollbar slider {{
+    background: rgba(40, 48, 61, 0.26);
+    border-radius: 999px;
+    min-width: 6px;
+    min-height: 28px;
+    margin: 2px;
+}}
+scrollbar slider:hover {{
+    background: rgba(40, 48, 61, 0.46);
+    min-width: 7px;
 }}
 """
 
