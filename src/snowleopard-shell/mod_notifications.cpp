@@ -235,6 +235,56 @@ window.nc-window dropdown popover listview > row {
 window.nc-window dropdown popover listview > row:hover {
     background-color: rgba(0, 0, 0, 0.07);
 }
+window.nc-window box.hs-card.editing {
+    border: 1px dashed rgba(90, 108, 134, 0.65);
+}
+window.nc-window box.hs-card.drop-hover {
+    border: 2px solid #2080eb;
+}
+window.nc-window button.widget-hdr-btn {
+    background: rgba(255, 255, 255, 0.65);
+    border: 1px solid rgba(120, 134, 154, 0.35);
+    border-radius: 6px;
+    padding: 0 6px;
+    min-width: 22px;
+    min-height: 20px;
+    color: #2c3646;
+    font-size: 11px;
+    font-weight: 700;
+}
+window.nc-window button.widget-hdr-btn:hover {
+    background: rgba(255, 255, 255, 0.92);
+    color: #161b22;
+}
+window.nc-window box.widget-config-box {
+    border-top: 1px solid rgba(0, 0, 0, 0.10);
+    padding-top: 8px;
+    margin-top: 4px;
+}
+window.nc-window entry.widget-entry {
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid rgba(120, 134, 154, 0.42);
+    border-radius: 7px;
+    padding: 4px 8px;
+    min-height: 26px;
+    color: #1c2430;
+    font-size: 11.5px;
+}
+window.nc-window button.search-result-btn {
+    background: rgba(255, 255, 255, 0.58);
+    border: 1px solid rgba(120, 134, 154, 0.28);
+    border-radius: 6px;
+    padding: 4px 8px;
+    color: #1c2430;
+    font-size: 11.5px;
+}
+window.nc-window button.search-result-btn:hover {
+    background: rgba(255, 255, 255, 0.90);
+}
+window.nc-window button.edit-widgets-btn {
+    margin-top: 4px;
+    margin-bottom: 6px;
+}
 window.nc-window progressbar trough {
     background: rgba(160, 172, 190, 0.38);
     border-radius: 99px;
@@ -339,6 +389,34 @@ window.nc-window dropdown popover listview > row {
 window.nc-window dropdown popover listview > row:hover {
     background-color: rgba(255, 255, 255, 0.10);
 }
+window.nc-window box.hs-card.editing {
+    border: 1px dashed rgba(255, 255, 255, 0.30);
+}
+window.nc-window button.widget-hdr-btn {
+    background: rgba(54, 54, 54, 0.78);
+    border-color: rgba(255, 255, 255, 0.18);
+    color: #e8e8e8;
+}
+window.nc-window button.widget-hdr-btn:hover {
+    background: rgba(74, 74, 74, 0.92);
+    color: #ffffff;
+}
+window.nc-window box.widget-config-box {
+    border-top-color: rgba(255, 255, 255, 0.12);
+}
+window.nc-window entry.widget-entry {
+    background: rgba(20, 20, 20, 0.88);
+    border-color: rgba(255, 255, 255, 0.18);
+    color: #f0f0f0;
+}
+window.nc-window button.search-result-btn {
+    background: rgba(46, 46, 46, 0.78);
+    border-color: rgba(255, 255, 255, 0.14);
+    color: #f0f0f0;
+}
+window.nc-window button.search-result-btn:hover {
+    background: rgba(66, 66, 66, 0.92);
+}
 window.nc-window label.metric-label { color: #e4e4e4; }
 window.nc-window label.metric-val,
 window.nc-window label.empty-label { color: #a0a0a0; }
@@ -359,6 +437,10 @@ struct NotifItem {
     std::string body;
     std::string timeStr;
 };
+
+#ifdef SNOWLEOPARD_WITH_WIDGETS
+struct ExtWidgetUi;
+#endif
 
 struct NcState {
     static constexpr int SIDEBAR_W     = 356;
@@ -390,6 +472,10 @@ struct NcState {
     GtkWidget*  qcCard        = nullptr;
     GtkWidget*  sysCard       = nullptr;
     GtkWidget*  calCard       = nullptr;
+    GtkWidget*  editWidgetsWrap = nullptr;
+    GtkButton*  editWidgetsBtn  = nullptr;
+    bool        editMode      = false;
+    std::vector<GtkWidget*> builtinEditBtns;
     GtkLabel*   sysTitleLbl   = nullptr;
     GtkLabel*   cpuNameLbl    = nullptr;
     GtkLabel*   cpuValLbl     = nullptr;
@@ -407,6 +493,7 @@ struct NcState {
 #ifdef SNOWLEOPARD_WITH_WIDGETS
     GtkWidget*  extWidgetsBox = nullptr;
     std::vector<std::pair<std::string, GtkWidget*>> extCards;
+    std::vector<std::shared_ptr<ExtWidgetUi>> extUis;
     uint64_t    extWidgetsGen = 0;
 #endif
     GtkLabel*   notifCountLbl = nullptr;
@@ -987,8 +1074,11 @@ static void ncStartSlide(NcState* st, double target, double durMs, bool opening)
     }, st);
 }
 
+static void setEditMode(NcState* st, bool on);
+
 static void ncAnimateClose(NcState* st) {
     if (!st || !st->ncWin) return;
+    if (st->editMode) setEditMode(st, false);
     unlink((runtimeDir() + "/snowleopard-overlay-open").c_str());
     if (st->dismissWin) gtk_widget_set_visible(GTK_WIDGET(st->dismissWin), FALSE);
     if (!gtk_widget_get_visible(GTK_WIDGET(st->ncWin))) {
@@ -1004,14 +1094,20 @@ static std::tuple<GtkWidget*, GtkWidget*, GtkLabel*> makeWidgetCard(const std::s
 struct ExtWidgetUi {
     NcState*    st = nullptr;
     uint64_t    gen = 0;
+    std::string wid;
     std::string statusCmd;
     std::string selectExec;
     GtkWidget*  card = nullptr;
     GtkLabel*   statusLbl = nullptr;
     GtkWidget*  selectRow = nullptr;
     GtkDropDown* selectDd = nullptr;
+    GtkWidget*  configBtn = nullptr;
+    GtkWidget*  hideBtn = nullptr;
+    GtkWidget*  configBox = nullptr;
+    std::function<void()> loadConfigFn;
     std::vector<std::string> selectIds;
     bool        hideWhenDisconnected = false;
+    bool        lastConnected = true;
     std::vector<std::pair<std::string, GtkWidget*>> actionBtns;
 };
 
@@ -1082,8 +1178,10 @@ static void runExtWidgetStatusAsync(std::shared_ptr<ExtWidgetUi> ui) {
             auto* r = static_cast<ExtWidgetStatusResult*>(d);
             if (r->ui && r->ui->st && r->ui->st->extWidgetsGen == r->ui->gen) {
                 if (r->hasData) {
+                    r->ui->lastConnected = r->connected;
                     if (r->ui->hideWhenDisconnected && r->ui->card) {
-                        gtk_widget_set_visible(r->ui->card, r->connected);
+                        bool vis = r->connected || (r->ui->st && r->ui->st->editMode);
+                        gtk_widget_set_visible(r->ui->card, vis);
                     }
                     if (r->ui->statusLbl) {
                         gtk_label_set_text(r->ui->statusLbl, r->subtitle.c_str());
@@ -1117,6 +1215,212 @@ static void runExtWidgetStatusAsync(std::shared_ptr<ExtWidgetUi> ui) {
 }
 
 #endif
+
+static void writeWidgetSettingsPatch(
+    const std::vector<std::string>* newOrder,
+    const std::string* addHidden)
+{
+    json cfg = loadSettingsJson();
+    if (!cfg.is_object()) cfg = json::object();
+    if (newOrder) {
+        cfg["nc_widgets_order"] = *newOrder;
+    }
+    if (addHidden && !addHidden->empty()) {
+        std::vector<std::string> hidden;
+        if (cfg.contains("nc_widgets_hidden") && cfg["nc_widgets_hidden"].is_array()) {
+            for (const auto& h : cfg["nc_widgets_hidden"]) {
+                if (h.is_string()) hidden.push_back(h.get<std::string>());
+            }
+        }
+        if (std::find(hidden.begin(), hidden.end(), *addHidden) == hidden.end()) {
+            hidden.push_back(*addHidden);
+        }
+        cfg["nc_widgets_hidden"] = hidden;
+    }
+    fs::path p = fs::path(homeDir()) / ".config/snowleopard/settings.json";
+    std::error_code ec;
+    fs::create_directories(p.parent_path(), ec);
+    std::ofstream out(p);
+    if (out) out << cfg.dump(2) << "\n";
+}
+
+static void persistCurrentCardOrder(NcState* st) {
+    if (!st || !st->todayBox) return;
+    std::vector<std::string> order;
+    for (GtkWidget* ch = gtk_widget_get_first_child(st->todayBox); ch != nullptr; ch = gtk_widget_get_next_sibling(ch)) {
+        auto* idPtr = static_cast<std::string*>(g_object_get_data(G_OBJECT(ch), "sl-widget-id"));
+        if (idPtr && !idPtr->empty()) {
+            order.push_back(*idPtr);
+        }
+    }
+    if (!order.empty()) {
+        writeWidgetSettingsPatch(&order, nullptr);
+    }
+}
+
+static void setEditMode(NcState* st, bool on) {
+    if (!st) return;
+    st->editMode = on;
+    if (st->editWidgetsBtn) {
+        gtk_button_set_label(st->editWidgetsBtn, on ? "Concluir" : "Editar Widgets");
+        if (on) gtk_widget_add_css_class(GTK_WIDGET(st->editWidgetsBtn), "active");
+        else gtk_widget_remove_css_class(GTK_WIDGET(st->editWidgetsBtn), "active");
+    }
+    auto styleCard = [&](GtkWidget* card) {
+        if (!card) return;
+        if (on) gtk_widget_add_css_class(card, "editing");
+        else {
+            gtk_widget_remove_css_class(card, "editing");
+            gtk_widget_remove_css_class(card, "drop-hover");
+        }
+        if (GtkWidget* hdr = gtk_widget_get_first_child(card)) {
+            if (on) gtk_widget_set_cursor_from_name(hdr, "grab");
+            else if (!g_object_get_data(G_OBJECT(hdr), "sl-clickable-hdr"))
+                gtk_widget_set_cursor(hdr, nullptr);
+            else
+                gtk_widget_set_cursor_from_name(hdr, "pointer");
+        }
+    };
+    styleCard(st->qcCard);
+    styleCard(st->sysCard);
+    styleCard(st->calCard);
+    for (GtkWidget* b : st->builtinEditBtns) {
+        if (b) gtk_widget_set_visible(b, on);
+    }
+#ifdef SNOWLEOPARD_WITH_WIDGETS
+    for (const auto& ui : st->extUis) {
+        if (!ui) continue;
+        styleCard(ui->card);
+        if (ui->configBtn) gtk_widget_set_visible(ui->configBtn, on);
+        if (ui->hideBtn)   gtk_widget_set_visible(ui->hideBtn, on);
+        if (ui->hideWhenDisconnected && ui->card) {
+            gtk_widget_set_visible(ui->card, on || ui->lastConnected);
+        }
+        if (!on && ui->configBox) {
+            gtk_widget_set_visible(ui->configBox, FALSE);
+        }
+    }
+    if (!on) {
+        for (const auto& ui : st->extUis) {
+            if (ui && !ui->statusCmd.empty()) runExtWidgetStatusAsync(ui);
+        }
+    }
+#endif
+}
+
+static GtkWidget* attachCardDnD(NcState* st, GtkWidget* card, const std::string& wid) {
+    g_object_set_data_full(
+        G_OBJECT(card), "sl-widget-id",
+        new std::string(wid),
+        +[](gpointer d) { delete static_cast<std::string*>(d); });
+
+    struct DragCtx {
+        NcState* st;
+        GtkWidget* card;
+        std::string wid;
+    };
+
+    // Drag source (só inicia arrasto no modo de edição)
+    GtkDragSource* ds = gtk_drag_source_new();
+    gtk_drag_source_set_actions(ds, GDK_ACTION_MOVE);
+    auto* dctx = new DragCtx{st, card, wid};
+    g_signal_connect_data(
+        ds, "prepare",
+        G_CALLBACK(+[](GtkDragSource*, gdouble, gdouble, gpointer d) -> GdkContentProvider* {
+            auto* c = static_cast<DragCtx*>(d);
+            if (!c->st || !c->st->editMode) return nullptr;
+            return gdk_content_provider_new_typed(G_TYPE_STRING, c->wid.c_str());
+        }),
+        dctx,
+        +[](gpointer d, GClosure*) { delete static_cast<DragCtx*>(d); },
+        static_cast<GConnectFlags>(0));
+    g_signal_connect(
+        ds, "drag-begin",
+        G_CALLBACK(+[](GtkDragSource* src, GdkDrag*, gpointer d) {
+            GtkWidget* w = static_cast<GtkWidget*>(d);
+            GdkPaintable* paint = gtk_widget_paintable_new(w);
+            gtk_drag_source_set_icon(src, paint, 20, 20);
+            g_object_unref(paint);
+        }),
+        card);
+    gtk_widget_add_controller(card, GTK_EVENT_CONTROLLER(ds));
+
+    // Drop target (reordena antes/depois do card alvo e persiste)
+    GtkDropTarget* dt = gtk_drop_target_new(G_TYPE_STRING, GDK_ACTION_MOVE);
+    auto* tctx = new DragCtx{st, card, wid};
+    g_signal_connect(
+        dt, "enter",
+        G_CALLBACK(+[](GtkDropTarget*, gdouble, gdouble, gpointer d) -> GdkDragAction {
+            gtk_widget_add_css_class(static_cast<GtkWidget*>(d), "drop-hover");
+            return GDK_ACTION_MOVE;
+        }),
+        card);
+    g_signal_connect(
+        dt, "leave",
+        G_CALLBACK(+[](GtkDropTarget*, gpointer d) {
+            gtk_widget_remove_css_class(static_cast<GtkWidget*>(d), "drop-hover");
+        }),
+        card);
+    g_signal_connect_data(
+        dt, "drop",
+        G_CALLBACK(+[](GtkDropTarget*, const GValue* val, gdouble, gdouble y, gpointer d) -> gboolean {
+            auto* c = static_cast<DragCtx*>(d);
+            gtk_widget_remove_css_class(c->card, "drop-hover");
+            if (!c->st || !c->st->todayBox || !G_VALUE_HOLDS_STRING(val)) return FALSE;
+            const char* srcIdStr = g_value_get_string(val);
+            if (!srcIdStr || c->wid == srcIdStr) return FALSE;
+
+            GtkWidget* srcCard = nullptr;
+            for (GtkWidget* ch = gtk_widget_get_first_child(c->st->todayBox); ch != nullptr; ch = gtk_widget_get_next_sibling(ch)) {
+                auto* idPtr = static_cast<std::string*>(g_object_get_data(G_OBJECT(ch), "sl-widget-id"));
+                if (idPtr && *idPtr == srcIdStr) {
+                    srcCard = ch;
+                    break;
+                }
+            }
+            if (!srcCard || srcCard == c->card) return FALSE;
+
+            int h = gtk_widget_get_height(c->card);
+            bool insertBefore = (h > 0 && y < h * 0.5);
+            GtkWidget* afterWidget = insertBefore ? gtk_widget_get_prev_sibling(c->card) : c->card;
+            if (afterWidget == srcCard) afterWidget = gtk_widget_get_prev_sibling(srcCard);
+            gtk_box_reorder_child_after(GTK_BOX(c->st->todayBox), srcCard, afterWidget);
+            if (c->st->editWidgetsWrap) {
+                GtkWidget* last = gtk_widget_get_last_child(c->st->todayBox);
+                if (last && last != c->st->editWidgetsWrap) {
+                    gtk_box_reorder_child_after(GTK_BOX(c->st->todayBox), c->st->editWidgetsWrap, last);
+                }
+            }
+            persistCurrentCardOrder(c->st);
+            return TRUE;
+        }),
+        tctx,
+        +[](gpointer d, GClosure*) { delete static_cast<DragCtx*>(d); },
+        static_cast<GConnectFlags>(0));
+    gtk_widget_add_controller(card, GTK_EVENT_CONTROLLER(dt));
+
+    // Botão compacto de ocultar ("−") no cabeçalho do card (visível só no modo edição)
+    GtkWidget* hideBtn = nullptr;
+    if (GtkWidget* hdr = gtk_widget_get_first_child(card)) {
+        hideBtn = gtk_button_new_with_label("−");
+        gtk_widget_add_css_class(hideBtn, "widget-hdr-btn");
+        gtk_widget_set_tooltip_text(hideBtn, "Ocultar widget");
+        gtk_widget_set_visible(hideBtn, st && st->editMode);
+        auto* hctx = new DragCtx{st, card, wid};
+        g_signal_connect_data(
+            hideBtn, "clicked",
+            G_CALLBACK(+[](GtkButton*, gpointer d) {
+                auto* c = static_cast<DragCtx*>(d);
+                writeWidgetSettingsPatch(nullptr, &c->wid);
+                gtk_widget_set_visible(c->card, FALSE);
+            }),
+            hctx,
+            +[](gpointer d, GClosure*) { delete static_cast<DragCtx*>(d); },
+            static_cast<GConnectFlags>(0));
+        gtk_box_append(GTK_BOX(hdr), hideBtn);
+    }
+    return hideBtn;
+}
 
 static void applyWidgetLayout(NcState* st) {
     if (!st || !st->todayBox) return;
@@ -1179,6 +1483,9 @@ static void applyWidgetLayout(NcState* st) {
             prev = w;
         }
     }
+    if (st->editWidgetsWrap && gtk_widget_get_parent(st->editWidgetsWrap) == st->todayBox) {
+        gtk_box_reorder_child_after(GTK_BOX(st->todayBox), st->editWidgetsWrap, prev);
+    }
 }
 
 #ifdef SNOWLEOPARD_WITH_WIDGETS
@@ -1191,6 +1498,7 @@ static void refreshExternalWidgets(NcState* st) {
         }
     }
     st->extCards.clear();
+    st->extUis.clear();
 
     json cfg = loadSettingsJson();
     std::vector<std::string> hidden;
@@ -1239,22 +1547,25 @@ static void refreshExternalWidgets(NcState* st) {
 
             auto [card, body, titleLbl] = makeWidgetCard(name, icon.c_str());
 
-            // Cabeçalho clicável quando open_exec (ou exec v1) estiver definido
+            // Cabeçalho clicável quando open_exec (ou exec v1) estiver definido (ignorado no modo edição)
             if (!openExec.empty()) {
                 GtkWidget* hdr = gtk_widget_get_first_child(card);
                 if (hdr) {
-                    gtk_widget_set_cursor_from_name(hdr, "pointer");
+                    g_object_set_data(G_OBJECT(hdr), "sl-clickable-hdr", GINT_TO_POINTER(1));
+                    gtk_widget_set_cursor_from_name(hdr, st->editMode ? "grab" : "pointer");
                     gtk_widget_set_tooltip_text(hdr, ("Abrir " + name).c_str());
-                    auto* openCopy = new std::string(openExec);
+                    struct OpenHdrCtx { NcState* st; std::string cmd; };
+                    auto* openCopy = new OpenHdrCtx{st, openExec};
                     GtkGesture* click = gtk_gesture_click_new();
                     g_signal_connect_data(
                         click, "released",
                         G_CALLBACK(+[](GtkGestureClick*, gint, gdouble, gdouble, gpointer d) {
-                            auto* cmd = static_cast<std::string*>(d);
-                            spawnArgv({"/bin/sh", "-c", *cmd});
+                            auto* c = static_cast<OpenHdrCtx*>(d);
+                            if (c->st && c->st->editMode) return;
+                            spawnArgv({"/bin/sh", "-c", c->cmd});
                         }),
                         openCopy,
-                        +[](gpointer d, GClosure*) { delete static_cast<std::string*>(d); },
+                        +[](gpointer d, GClosure*) { delete static_cast<OpenHdrCtx*>(d); },
                         static_cast<GConnectFlags>(0));
                     gtk_widget_add_controller(hdr, GTK_EVENT_CONTROLLER(click));
                 }
@@ -1264,12 +1575,17 @@ static void refreshExternalWidgets(NcState* st) {
             auto ui = std::make_shared<ExtWidgetUi>();
             ui->st = st;
             ui->gen = myGen;
+            ui->wid = wid;
             ui->statusCmd = statusCmd;
             ui->card = card;
             ui->hideWhenDisconnected = mj.value("hide_when_disconnected", false);
-            if (ui->hideWhenDisconnected) {
+            if (ui->hideWhenDisconnected && !st->editMode) {
                 gtk_widget_set_visible(card, FALSE);
             }
+            if (st->editMode) {
+                gtk_widget_add_css_class(card, "editing");
+            }
+            ui->hideBtn = attachCardDnD(st, card, wid);
 
             GtkWidget* subLbl = gtk_label_new(desc.c_str());
             gtk_widget_add_css_class(subLbl, "notif-body");
@@ -1376,8 +1692,347 @@ static void refreshExternalWidgets(NcState* st) {
                 gtk_box_append(GTK_BOX(body), runB);
             }
 
+            // Editor inline configurável via manifest.json ("config_mode": "search_select" | "item_list")
+            std::string cfgMode = mj.value("config_mode", "");
+            if (cfgMode == "search_select" || cfgMode == "item_list") {
+                GtkWidget* cfgBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+                gtk_widget_add_css_class(cfgBox, "widget-config-box");
+                gtk_widget_set_visible(cfgBox, FALSE);
+                ui->configBox = cfgBox;
+
+                auto replaceToken = [](std::string s, const std::string& tok, const std::string& val) {
+                    size_t p = 0;
+                    while ((p = s.find(tok, p)) != std::string::npos) {
+                        s.replace(p, tok.size(), val);
+                        p += val.size();
+                    }
+                    return s;
+                };
+
+                if (cfgMode == "search_select") {
+                    std::string searchCmd  = mj.value("search_cmd", "");
+                    std::string saveCmd    = mj.value("save_cmd", "");
+                    std::string clearCmd   = mj.value("clear_cmd", "");
+                    std::string clearLabel = mj.value("clear_label", "Automático");
+                    std::string ph         = mj.value("search_placeholder", "Pesquisar...");
+
+                    GtkWidget* sRow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+                    GtkWidget* entry = gtk_entry_new();
+                    gtk_widget_add_css_class(entry, "widget-entry");
+                    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), ph.c_str());
+                    gtk_widget_set_hexpand(entry, TRUE);
+                    GtkWidget* searchBtn = gtk_button_new_with_label("Buscar");
+                    gtk_widget_add_css_class(searchBtn, "action-pill");
+                    gtk_box_append(GTK_BOX(sRow), entry);
+                    gtk_box_append(GTK_BOX(sRow), searchBtn);
+                    gtk_box_append(GTK_BOX(cfgBox), sRow);
+
+                    GtkWidget* resBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+                    gtk_box_append(GTK_BOX(cfgBox), resBox);
+
+                    auto doSearch = std::make_shared<std::function<void()>>(
+                        [ui, entry, resBox, searchCmd, saveCmd, replaceToken]() {
+                            const char* q = gtk_editable_get_text(GTK_EDITABLE(entry));
+                            std::string query = q ? std::string(q) : "";
+                            if (query.empty() || searchCmd.empty()) return;
+                            while (GtkWidget* ch = gtk_widget_get_first_child(resBox)) {
+                                gtk_box_remove(GTK_BOX(resBox), ch);
+                            }
+                            GtkWidget* ld = gtk_label_new("Buscando...");
+                            gtk_widget_add_css_class(ld, "notif-body");
+                            gtk_widget_set_halign(ld, GTK_ALIGN_START);
+                            gtk_box_append(GTK_BOX(resBox), ld);
+
+                            std::string cmd = replaceToken(searchCmd, "__QUERY__", shellQuote(query));
+                            struct SearchRes {
+                                std::shared_ptr<ExtWidgetUi> ui;
+                                GtkWidget* resBox;
+                                std::string saveCmd;
+                                std::vector<std::pair<std::string, std::string>> items;
+                            };
+                            std::thread([ui, resBox, cmd, saveCmd, replaceToken]() {
+                                std::string raw = captureShellOutput(cmd);
+                                auto* sr = new SearchRes{ui, resBox, saveCmd, {}};
+                                try {
+                                    json arr = json::parse(raw);
+                                    if (arr.is_array()) {
+                                        for (const auto& it : arr) {
+                                            if (!it.is_object()) continue;
+                                            std::string id = it.value("id", "");
+                                            std::string lbl = it.value("label", id);
+                                            if (!id.empty()) sr->items.emplace_back(id, lbl);
+                                        }
+                                    }
+                                } catch (...) {}
+                                g_idle_add(+[](gpointer d) -> gboolean {
+                                    auto* srp = static_cast<SearchRes*>(d);
+                                    if (srp->ui && srp->ui->st && srp->ui->st->extWidgetsGen == srp->ui->gen) {
+                                        while (GtkWidget* ch = gtk_widget_get_first_child(srp->resBox)) {
+                                            gtk_box_remove(GTK_BOX(srp->resBox), ch);
+                                        }
+                                        if (srp->items.empty()) {
+                                            GtkWidget* em = gtk_label_new("Nenhum resultado encontrado.");
+                                            gtk_widget_add_css_class(em, "notif-body");
+                                            gtk_widget_set_halign(em, GTK_ALIGN_START);
+                                            gtk_box_append(GTK_BOX(srp->resBox), em);
+                                        } else {
+                                            for (const auto& [id, lbl] : srp->items) {
+                                                GtkWidget* rb = gtk_button_new_with_label(lbl.c_str());
+                                                gtk_widget_add_css_class(rb, "search-result-btn");
+                                                if (GtkWidget* childLbl = gtk_button_get_child(GTK_BUTTON(rb))) {
+                                                    gtk_widget_set_halign(childLbl, GTK_ALIGN_START);
+                                                }
+                                                struct PickCtx {
+                                                    std::shared_ptr<ExtWidgetUi> ui;
+                                                    std::string cmd;
+                                                };
+                                                std::string fullCmd = srp->saveCmd;
+                                                size_t p = fullCmd.find("__VALUE__");
+                                                if (p != std::string::npos) fullCmd.replace(p, 9, shellQuote(id));
+                                                else fullCmd += " " + shellQuote(id);
+                                                auto* pctx = new PickCtx{srp->ui, fullCmd};
+                                                g_signal_connect_data(
+                                                    rb, "clicked",
+                                                    G_CALLBACK(+[](GtkButton*, gpointer pd) {
+                                                        auto* pc = static_cast<PickCtx*>(pd);
+                                                        if (pc->ui && pc->ui->configBox) {
+                                                            gtk_widget_set_visible(pc->ui->configBox, FALSE);
+                                                        }
+                                                        std::string c = pc->cmd;
+                                                        auto u = pc->ui;
+                                                        std::thread([c, u]() {
+                                                            captureShellOutput(c + " >/dev/null 2>&1");
+                                                            runExtWidgetStatusAsync(u);
+                                                        }).detach();
+                                                    }),
+                                                    pctx,
+                                                    +[](gpointer pd, GClosure*) { delete static_cast<PickCtx*>(pd); },
+                                                    static_cast<GConnectFlags>(0));
+                                                gtk_box_append(GTK_BOX(srp->resBox), rb);
+                                            }
+                                        }
+                                    }
+                                    delete srp;
+                                    return G_SOURCE_REMOVE;
+                                }, sr);
+                            }).detach();
+                        });
+
+                    auto* sHolder1 = new std::shared_ptr<std::function<void()>>(doSearch);
+                    g_signal_connect_data(
+                        searchBtn, "clicked",
+                        G_CALLBACK(+[](GtkButton*, gpointer d) { (**static_cast<std::shared_ptr<std::function<void()>>*>(d))(); }),
+                        sHolder1,
+                        +[](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<std::function<void()>>*>(d); },
+                        static_cast<GConnectFlags>(0));
+                    auto* sHolder2 = new std::shared_ptr<std::function<void()>>(doSearch);
+                    g_signal_connect_data(
+                        entry, "activate",
+                        G_CALLBACK(+[](GtkEntry*, gpointer d) { (**static_cast<std::shared_ptr<std::function<void()>>*>(d))(); }),
+                        sHolder2,
+                        +[](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<std::function<void()>>*>(d); },
+                        static_cast<GConnectFlags>(0));
+
+                    if (!clearCmd.empty()) {
+                        GtkWidget* clrB = gtk_button_new_with_label(clearLabel.c_str());
+                        gtk_widget_add_css_class(clrB, "action-pill");
+                        struct ClrCtx { std::shared_ptr<ExtWidgetUi> ui; std::string cmd; };
+                        auto* cctx = new ClrCtx{ui, clearCmd};
+                        g_signal_connect_data(
+                            clrB, "clicked",
+                            G_CALLBACK(+[](GtkButton*, gpointer d) {
+                                auto* cc = static_cast<ClrCtx*>(d);
+                                if (cc->ui && cc->ui->configBox) gtk_widget_set_visible(cc->ui->configBox, FALSE);
+                                std::string c = cc->cmd;
+                                auto u = cc->ui;
+                                std::thread([c, u]() {
+                                    captureShellOutput(c + " >/dev/null 2>&1");
+                                    runExtWidgetStatusAsync(u);
+                                }).detach();
+                            }),
+                            cctx,
+                            +[](gpointer d, GClosure*) { delete static_cast<ClrCtx*>(d); },
+                            static_cast<GConnectFlags>(0));
+                        gtk_box_append(GTK_BOX(cfgBox), clrB);
+                    }
+                } else if (cfgMode == "item_list") {
+                    std::string listCmd   = mj.value("list_cmd", "");
+                    std::string addCmd    = mj.value("add_cmd", "");
+                    std::string removeCmd = mj.value("remove_cmd", "");
+                    std::string namePh    = mj.value("name_placeholder", "Nome");
+                    std::string valPh     = mj.value("value_placeholder", "Link ou URI");
+
+                    GtkWidget* listBox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+                    gtk_box_append(GTK_BOX(cfgBox), listBox);
+
+                    auto reloadList = std::make_shared<std::function<void()>>();
+                    *reloadList = [ui, listBox, listCmd, removeCmd, reloadList, replaceToken]() {
+                        if (listCmd.empty()) return;
+                        struct ListRes {
+                            std::shared_ptr<ExtWidgetUi> ui;
+                            GtkWidget* listBox;
+                            std::string removeCmd;
+                            std::shared_ptr<std::function<void()>> reload;
+                            std::vector<std::pair<std::string, std::string>> items;
+                        };
+                        std::thread([ui, listBox, listCmd, removeCmd, reloadList]() {
+                            std::string raw = captureShellOutput(listCmd);
+                            auto* lr = new ListRes{ui, listBox, removeCmd, reloadList, {}};
+                            try {
+                                json arr = json::parse(raw);
+                                if (arr.is_array()) {
+                                    for (const auto& it : arr) {
+                                        if (!it.is_object()) continue;
+                                        std::string id = it.value("id", "");
+                                        std::string nm = it.value("name", id);
+                                        if (!id.empty()) lr->items.emplace_back(id, nm);
+                                    }
+                                }
+                            } catch (...) {}
+                            g_idle_add(+[](gpointer d) -> gboolean {
+                                auto* lrp = static_cast<ListRes*>(d);
+                                if (lrp->ui && lrp->ui->st && lrp->ui->st->extWidgetsGen == lrp->ui->gen) {
+                                    while (GtkWidget* ch = gtk_widget_get_first_child(lrp->listBox)) {
+                                        gtk_box_remove(GTK_BOX(lrp->listBox), ch);
+                                    }
+                                    if (lrp->items.empty()) {
+                                        GtkWidget* em = gtk_label_new("Nenhum item salvo.");
+                                        gtk_widget_add_css_class(em, "notif-body");
+                                        gtk_widget_set_halign(em, GTK_ALIGN_START);
+                                        gtk_box_append(GTK_BOX(lrp->listBox), em);
+                                    } else {
+                                        for (const auto& [id, nm] : lrp->items) {
+                                            GtkWidget* r = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+                                            GtkWidget* nl = gtk_label_new(nm.c_str());
+                                            gtk_widget_add_css_class(nl, "notif-summary");
+                                            gtk_widget_set_halign(nl, GTK_ALIGN_START);
+                                            gtk_widget_set_hexpand(nl, TRUE);
+                                            gtk_label_set_ellipsize(GTK_LABEL(nl), PANGO_ELLIPSIZE_END);
+                                            GtkWidget* delB = gtk_button_new_with_label("×");
+                                            gtk_widget_add_css_class(delB, "card-close-btn");
+                                            struct RmCtx {
+                                                std::shared_ptr<ExtWidgetUi> ui;
+                                                std::string cmd;
+                                                std::shared_ptr<std::function<void()>> reload;
+                                            };
+                                            std::string fullCmd = lrp->removeCmd;
+                                            size_t p = fullCmd.find("__ID__");
+                                            if (p != std::string::npos) fullCmd.replace(p, 6, shellQuote(id));
+                                            else fullCmd += " " + shellQuote(id);
+                                            auto* rctx = new RmCtx{lrp->ui, fullCmd, lrp->reload};
+                                            g_signal_connect_data(
+                                                delB, "clicked",
+                                                G_CALLBACK(+[](GtkButton*, gpointer rd) {
+                                                    auto* rc = static_cast<RmCtx*>(rd);
+                                                    std::string c = rc->cmd;
+                                                    auto u = rc->ui;
+                                                    auto rl = rc->reload;
+                                                    std::thread([c, u, rl]() {
+                                                        captureShellOutput(c + " >/dev/null 2>&1");
+                                                        runExtWidgetStatusAsync(u);
+                                                        if (rl && *rl) (*rl)();
+                                                    }).detach();
+                                                }),
+                                                rctx,
+                                                +[](gpointer rd, GClosure*) { delete static_cast<RmCtx*>(rd); },
+                                                static_cast<GConnectFlags>(0));
+                                            gtk_box_append(GTK_BOX(r), nl);
+                                            gtk_box_append(GTK_BOX(r), delB);
+                                            gtk_box_append(GTK_BOX(lrp->listBox), r);
+                                        }
+                                    }
+                                }
+                                delete lrp;
+                                return G_SOURCE_REMOVE;
+                            }, lr);
+                        }).detach();
+                    };
+                    ui->loadConfigFn = [reloadList]() { if (reloadList && *reloadList) (*reloadList)(); };
+
+                    GtkWidget* nameEntry = gtk_entry_new();
+                    gtk_widget_add_css_class(nameEntry, "widget-entry");
+                    gtk_entry_set_placeholder_text(GTK_ENTRY(nameEntry), namePh.c_str());
+                    GtkWidget* valEntry = gtk_entry_new();
+                    gtk_widget_add_css_class(valEntry, "widget-entry");
+                    gtk_entry_set_placeholder_text(GTK_ENTRY(valEntry), valPh.c_str());
+                    GtkWidget* addBtn = gtk_button_new_with_label("Adicionar");
+                    gtk_widget_add_css_class(addBtn, "action-pill");
+
+                    struct AddCtx {
+                        std::shared_ptr<ExtWidgetUi> ui;
+                        GtkWidget* nameEntry;
+                        GtkWidget* valEntry;
+                        std::string addCmd;
+                        std::shared_ptr<std::function<void()>> reload;
+                    };
+                    auto* actx = new AddCtx{ui, nameEntry, valEntry, addCmd, reloadList};
+                    g_signal_connect_data(
+                        addBtn, "clicked",
+                        G_CALLBACK(+[](GtkButton*, gpointer d) {
+                            auto* ac = static_cast<AddCtx*>(d);
+                            const char* n = gtk_editable_get_text(GTK_EDITABLE(ac->nameEntry));
+                            const char* v = gtk_editable_get_text(GTK_EDITABLE(ac->valEntry));
+                            std::string ns = n ? std::string(n) : "";
+                            std::string vs = v ? std::string(v) : "";
+                            if (ns.empty() || vs.empty() || ac->addCmd.empty()) return;
+                            std::string cmd = ac->addCmd;
+                            size_t p1 = cmd.find("__NAME__");
+                            if (p1 != std::string::npos) cmd.replace(p1, 8, shellQuote(ns));
+                            size_t p2 = cmd.find("__VALUE__");
+                            if (p2 != std::string::npos) cmd.replace(p2, 9, shellQuote(vs));
+                            gtk_editable_set_text(GTK_EDITABLE(ac->nameEntry), "");
+                            gtk_editable_set_text(GTK_EDITABLE(ac->valEntry), "");
+                            auto u = ac->ui;
+                            auto rl = ac->reload;
+                            std::thread([cmd, u, rl]() {
+                                captureShellOutput(cmd + " >/dev/null 2>&1");
+                                runExtWidgetStatusAsync(u);
+                                if (rl && *rl) (*rl)();
+                            }).detach();
+                        }),
+                        actx,
+                        +[](gpointer d, GClosure*) { delete static_cast<AddCtx*>(d); },
+                        static_cast<GConnectFlags>(0));
+
+                    gtk_box_append(GTK_BOX(cfgBox), nameEntry);
+                    gtk_box_append(GTK_BOX(cfgBox), valEntry);
+                    gtk_box_append(GTK_BOX(cfgBox), addBtn);
+                }
+
+                gtk_box_append(GTK_BOX(body), cfgBox);
+
+                // Botão "⚙" no cabeçalho do card (visível no modo edição)
+                if (GtkWidget* hdr = gtk_widget_get_first_child(card)) {
+                    GtkWidget* cfgBtn = gtk_button_new_with_label("⚙");
+                    gtk_widget_add_css_class(cfgBtn, "widget-hdr-btn");
+                    gtk_widget_set_tooltip_text(cfgBtn, "Configurar widget");
+                    gtk_widget_set_visible(cfgBtn, st->editMode);
+                    auto* uHolder = new std::shared_ptr<ExtWidgetUi>(ui);
+                    g_signal_connect_data(
+                        cfgBtn, "clicked",
+                        G_CALLBACK(+[](GtkButton*, gpointer d) {
+                            auto u = *static_cast<std::shared_ptr<ExtWidgetUi>*>(d);
+                            if (!u || !u->configBox) return;
+                            bool show = !gtk_widget_get_visible(u->configBox);
+                            gtk_widget_set_visible(u->configBox, show);
+                            if (show && u->loadConfigFn) u->loadConfigFn();
+                        }),
+                        uHolder,
+                        +[](gpointer d, GClosure*) { delete static_cast<std::shared_ptr<ExtWidgetUi>*>(d); },
+                        static_cast<GConnectFlags>(0));
+                    // Insere ⚙ antes do botão −
+                    if (ui->hideBtn && gtk_widget_get_parent(ui->hideBtn) == hdr) {
+                        gtk_box_insert_child_after(GTK_BOX(hdr), cfgBtn, gtk_widget_get_prev_sibling(ui->hideBtn));
+                    } else {
+                        gtk_box_append(GTK_BOX(hdr), cfgBtn);
+                    }
+                    ui->configBtn = cfgBtn;
+                }
+            }
+
             gtk_box_append(GTK_BOX(st->todayBox), card);
             st->extCards.emplace_back(wid, card);
+            st->extUis.push_back(ui);
             if (!statusCmd.empty()) {
                 runExtWidgetStatusAsync(ui);
             }
@@ -1484,6 +2139,8 @@ static void applyNcTheme(NcState* st) {
         << "  border-color: " << pal.rgba45 << "; color: #ffffff;\n}\n"
         << "window.nc-window progressbar progress {\n"
         << "  background-image: linear-gradient(to right, " << pal.base << " 0%, " << pal.light << " 100%);\n}\n"
+        << "window.nc-window box.hs-card.drop-hover {\n"
+        << "  border: 2px solid " << pal.base << ";\n}\n"
         << "window.nc-window dropdown popover listview > row:selected {\n"
         << "  background-color: " << pal.base << "; color: #ffffff;\n}\n"
         << "window.nc-window calendar:selected, window.nc-window calendar grid label.day-number:selected {\n"
@@ -1619,7 +2276,12 @@ static void buildUi(NcState* st) {
     GtkEventController* keyCtrl = gtk_event_controller_key_new();
     g_signal_connect(keyCtrl, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint kv, guint, GdkModifierType, gpointer d) -> gboolean {
         if (kv == GDK_KEY_Escape) {
-            ncAnimateClose(static_cast<NcState*>(d));
+            auto* s = static_cast<NcState*>(d);
+            if (s->editMode) {
+                setEditMode(s, false);
+            } else {
+                ncAnimateClose(s);
+            }
             return TRUE;
         }
         return FALSE;
@@ -1785,6 +2447,7 @@ static void buildUi(NcState* st) {
     gtk_box_append(GTK_BOX(qcBody), actRow);
     gtk_box_append(GTK_BOX(todayBox), qcCard);
     st->qcCard = qcCard;
+    if (GtkWidget* hb = attachCardDnD(st, qcCard, "quick_controls")) st->builtinEditBtns.push_back(hb);
 
     // System Monitor card
     auto [sysCard, sysBody, sysTitle] = makeWidgetCard("Monitor do Sistema", "utilities-system-monitor-symbolic");
@@ -1811,6 +2474,7 @@ static void buildUi(NcState* st) {
     addMetricRow("Disco (Arch Linux)", st->diskNameLbl, st->diskValLbl, st->diskBar);
     gtk_box_append(GTK_BOX(todayBox), sysCard);
     st->sysCard = sysCard;
+    if (GtkWidget* hb = attachCardDnD(st, sysCard, "system_monitor")) st->builtinEditBtns.push_back(hb);
 
     // Calendar card (with Today reset button!)
     auto [calCard, calBody, calTitle] = makeWidgetCard("Calendário", "x-office-calendar-symbolic");
@@ -1829,6 +2493,22 @@ static void buildUi(NcState* st) {
     gtk_box_append(GTK_BOX(calBody), st->calendar);
     gtk_box_append(GTK_BOX(todayBox), calCard);
     st->calCard = calCard;
+    if (GtkWidget* hb = attachCardDnD(st, calCard, "calendar")) st->builtinEditBtns.push_back(hb);
+
+    // Botão estilo macOS "Editar Widgets" no rodapé da aba Hoje
+    GtkWidget* editWrap = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_halign(editWrap, GTK_ALIGN_CENTER);
+    GtkWidget* editBtnW = gtk_button_new_with_label("Editar Widgets");
+    st->editWidgetsBtn = GTK_BUTTON(editBtnW);
+    st->editWidgetsWrap = editWrap;
+    gtk_widget_add_css_class(editBtnW, "action-pill");
+    gtk_widget_add_css_class(editBtnW, "edit-widgets-btn");
+    g_signal_connect(editBtnW, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+        auto* s = static_cast<NcState*>(d);
+        setEditMode(s, !s->editMode);
+    }), st);
+    gtk_box_append(GTK_BOX(editWrap), editBtnW);
+    gtk_box_append(GTK_BOX(todayBox), editWrap);
 
     applyWidgetLayout(st);
 
