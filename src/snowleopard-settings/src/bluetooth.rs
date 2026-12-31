@@ -175,7 +175,9 @@ fn fetch_bt_state() -> BtState {
 
 pub fn build_bluetooth_pane(
     show_menubar_init: bool,
+    only_when_available_init: bool,
     on_toggle_menubar: Rc<dyn Fn(bool)>,
+    on_toggle_only_when_available: Rc<dyn Fn(bool)>,
 ) -> (gtk4::Box, Rc<dyn Fn()>) {
     let pane = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
     pane.add_css_class("content-pane");
@@ -216,9 +218,10 @@ pub fn build_bluetooth_pane(
     pane.append(&power_card);
 
     // ---- Card 2: Ícone na Barra Superior ----
-    let bar_card = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+    let bar_card = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
     bar_card.add_css_class("pref-card");
 
+    let bar_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
     let bar_txt = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
     bar_txt.set_hexpand(true);
     let bar_lbl = gtk4::Label::new(Some("Mostrar ícone na barra superior"));
@@ -232,17 +235,51 @@ pub fn build_bluetooth_pane(
     bar_desc.set_wrap(true);
     bar_txt.append(&bar_lbl);
     bar_txt.append(&bar_desc);
-    bar_card.append(&bar_txt);
+    bar_row.append(&bar_txt);
 
     let bar_sw = gtk4::Switch::new();
     bar_sw.set_active(show_menubar_init);
     bar_sw.set_valign(gtk4::Align::Center);
-    bar_sw.connect_state_set(move |_, active| {
-        on_toggle_menubar(active);
+    bar_row.append(&bar_sw);
+    bar_card.append(&bar_row);
+
+    let avail_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+    let avail_txt = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+    avail_txt.set_hexpand(true);
+    let avail_lbl = gtk4::Label::new(Some("Mostrar somente quando disponível"));
+    avail_lbl.add_css_class("card-label");
+    avail_lbl.set_halign(gtk4::Align::Start);
+    let avail_desc = gtk4::Label::new(Some(
+        "Oculta o ícone da barra superior quando nenhum adaptador Bluetooth estiver conectado.",
+    ));
+    avail_desc.add_css_class("card-desc");
+    avail_desc.set_halign(gtk4::Align::Start);
+    avail_desc.set_wrap(true);
+    avail_txt.append(&avail_lbl);
+    avail_txt.append(&avail_desc);
+    avail_row.append(&avail_txt);
+
+    let avail_sw = gtk4::Switch::new();
+    avail_sw.set_active(only_when_available_init);
+    avail_sw.set_sensitive(show_menubar_init);
+    avail_sw.set_valign(gtk4::Align::Center);
+    avail_sw.connect_state_set(move |_, active| {
+        on_toggle_only_when_available(active);
         signal_waybar_bluetooth();
         glib::Propagation::Proceed
     });
-    bar_card.append(&bar_sw);
+    avail_row.append(&avail_sw);
+    bar_card.append(&avail_row);
+
+    {
+        let avail_sw_c = avail_sw.clone();
+        bar_sw.connect_state_set(move |_, active| {
+            avail_sw_c.set_sensitive(active);
+            on_toggle_menubar(active);
+            signal_waybar_bluetooth();
+            glib::Propagation::Proceed
+        });
+    }
     pane.append(&bar_card);
 
     // ---- Card 3: Dispositivos Próximos e Pareados ----

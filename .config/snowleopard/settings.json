@@ -18,6 +18,7 @@
   "icon_theme": "WhiteSur",
   "show_volume_mixer": true,
   "show_bluetooth_menubar": true,
+  "bluetooth_menubar_only_when_available": false,
   "blur_mode": "static",
   "blur_quality": "light",
   "dock_render_mode": "mipmap",

@@ -35,12 +35,25 @@ def main() -> None:
         print(json.dumps({"text": "", "class": "hidden"}, ensure_ascii=False))
         return
 
+    only_when_available = bool(cfg.get("bluetooth_menubar_only_when_available", False))
+
     if not shutil.which("bluetoothctl"):
-        print(json.dumps({"text": "󰂲", "class": "off"}, ensure_ascii=False))
+        if only_when_available:
+            print(json.dumps({"text": "", "class": "hidden"}, ensure_ascii=False))
+        else:
+            print(json.dumps({"text": "󰂲", "class": "off"}, ensure_ascii=False))
         return
 
     show_out = run_cmd(["bluetoothctl", "show"])
-    if not show_out or "No default controller" in show_out or "Powered: yes" not in show_out:
+    has_controller = bool(show_out) and "No default controller" not in show_out
+    if not has_controller:
+        if only_when_available:
+            print(json.dumps({"text": "", "class": "hidden"}, ensure_ascii=False))
+        else:
+            print(json.dumps({"text": "󰂲", "class": "off"}, ensure_ascii=False))
+        return
+
+    if "Powered: yes" not in show_out:
         print(json.dumps({"text": "󰂲", "class": "off"}, ensure_ascii=False))
         return
 

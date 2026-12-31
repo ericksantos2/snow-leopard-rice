@@ -68,6 +68,8 @@ struct Settings {
     show_volume_mixer: bool,
     #[serde(default = "default_true")]
     show_bluetooth_menubar: bool,
+    #[serde(default)]
+    bluetooth_menubar_only_when_available: bool,
     #[serde(default = "default_blur_mode")]
     blur_mode: String,
     #[serde(default = "default_blur_quality")]
@@ -213,6 +215,7 @@ impl Default for Settings {
             icon_theme: default_icon_theme(),
             show_volume_mixer: true,
             show_bluetooth_menubar: true,
+            bluetooth_menubar_only_when_available: false,
             blur_mode: default_blur_mode(),
             blur_quality: default_blur_quality(),
             dock_render_mode: default_dock_render_mode(),
@@ -2968,12 +2971,19 @@ fn main() {
         stack.add_named(&wrap_scroll(&sound_pane), Some("sound"));
 
         let init_show_bt = settings.borrow().show_bluetooth_menubar;
+        let init_bt_only_avail = settings.borrow().bluetooth_menubar_only_when_available;
         let st_bt = settings.clone();
+        let st_bt_avail = settings.clone();
         let (bt_pane, bt_refresh) = bluetooth::build_bluetooth_pane(
             init_show_bt,
+            init_bt_only_avail,
             Rc::new(move |enabled: bool| {
                 st_bt.borrow_mut().show_bluetooth_menubar = enabled;
                 save_settings(&st_bt.borrow());
+            }),
+            Rc::new(move |enabled: bool| {
+                st_bt_avail.borrow_mut().bluetooth_menubar_only_when_available = enabled;
+                save_settings(&st_bt_avail.borrow());
             }),
         );
         *bluetooth_refresh_slot.borrow_mut() = Some(bt_refresh);
