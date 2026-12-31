@@ -193,6 +193,13 @@ window.nc-window button.action-pill {
     font-size: 11.5px;
     font-weight: 600;
 }
+window.nc-window button.action-pill:disabled {
+    background-image: none;
+    background-color: rgba(210, 216, 224, 0.42);
+    border-color: rgba(120, 134, 154, 0.22);
+    color: rgba(40, 48, 61, 0.42);
+    opacity: 0.65;
+}
 window.nc-window progressbar trough {
     background: rgba(160, 172, 190, 0.38);
     border-radius: 99px;
@@ -262,6 +269,13 @@ window.nc-window button.action-pill {
     background-image: linear-gradient(to bottom, rgba(66, 66, 66, 0.88), rgba(48, 48, 48, 0.88));
     border-color: rgba(255, 255, 255, 0.16);
     color: #f0f0f0;
+}
+window.nc-window button.action-pill:disabled {
+    background-image: none;
+    background-color: rgba(38, 38, 38, 0.45);
+    border-color: rgba(255, 255, 255, 0.08);
+    color: rgba(240, 240, 240, 0.35);
+    opacity: 0.60;
 }
 window.nc-window label.metric-label { color: #e4e4e4; }
 window.nc-window label.metric-val,
@@ -1333,7 +1347,7 @@ static void applyNcTheme(NcState* st) {
     css << NC_BASE_CSS;
     if (dark) css << "\n" << NC_DARK_CSS;
     css << "\nwindow.nc-dismiss-window, box.nc-dismiss-bg { background: rgba(0, 0, 0, 0.004); }\n"
-        << "window.nc-window button.seg-btn.active, window.nc-window button.action-pill:hover, window.nc-window button.action-pill.active, window.nc-window button.dnd-btn.active {\n"
+        << "window.nc-window button.seg-btn.active, window.nc-window button.action-pill:hover:not(:disabled), window.nc-window button.action-pill.active, window.nc-window button.dnd-btn.active {\n"
         << "  background-image: linear-gradient(to bottom, " << pal.light << " 0%, " << pal.mid
         << " 48%, " << pal.base << " 52%, " << pal.dark << " 100%);\n"
         << "  border-color: " << pal.rgba45 << "; color: #ffffff;\n}\n"
