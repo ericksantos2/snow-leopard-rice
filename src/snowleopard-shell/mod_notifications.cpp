@@ -1117,6 +1117,7 @@ struct ExtWidgetStatusResult {
     bool connected = true;
     bool hasSelect = false;
     std::string subtitle;
+    std::string selectedId;
     std::set<std::string> activeActions;
     std::set<std::string> disabledActions;
     std::vector<std::pair<std::string, std::string>> selectItems;
@@ -1151,6 +1152,9 @@ static void runExtWidgetStatusAsync(std::shared_ptr<ExtWidgetUi> ui) {
                     }
                     if (sj.contains("subtitle") && sj["subtitle"].is_string()) {
                         res->subtitle = sj["subtitle"].get<std::string>();
+                    }
+                    if (sj.contains("selected_id") && sj["selected_id"].is_string()) {
+                        res->selectedId = sj["selected_id"].get<std::string>();
                     }
                     if (sj.contains("active_actions") && sj["active_actions"].is_array()) {
                         for (const auto& a : sj["active_actions"]) {
@@ -1188,14 +1192,27 @@ static void runExtWidgetStatusAsync(std::shared_ptr<ExtWidgetUi> ui) {
                         gtk_widget_set_visible(GTK_WIDGET(r->ui->statusLbl), !r->subtitle.empty());
                     }
                     if (r->hasSelect && r->ui->selectRow && r->ui->selectDd) {
+                        std::string keepId = r->selectedId;
+                        if (keepId.empty() && !r->ui->selectIds.empty()) {
+                            guint curIdx = gtk_drop_down_get_selected(r->ui->selectDd);
+                            if (curIdx < r->ui->selectIds.size()) keepId = r->ui->selectIds[curIdx];
+                        }
                         r->ui->selectIds.clear();
                         GtkStringList* sl = gtk_string_list_new(nullptr);
-                        for (const auto& [id, label] : r->selectItems) {
+                        guint targetIdx = 0;
+                        for (size_t i = 0; i < r->selectItems.size(); ++i) {
+                            const auto& [id, label] = r->selectItems[i];
                             r->ui->selectIds.push_back(id);
                             gtk_string_list_append(sl, label.c_str());
+                            if (!keepId.empty() && id == keepId) {
+                                targetIdx = static_cast<guint>(i);
+                            }
                         }
                         gtk_drop_down_set_model(r->ui->selectDd, G_LIST_MODEL(sl));
                         g_object_unref(sl);
+                        if (!r->ui->selectIds.empty()) {
+                            gtk_drop_down_set_selected(r->ui->selectDd, targetIdx);
+                        }
                         gtk_widget_set_visible(r->ui->selectRow, !r->ui->selectIds.empty());
                     }
                     for (const auto& [id, btn] : r->ui->actionBtns) {
