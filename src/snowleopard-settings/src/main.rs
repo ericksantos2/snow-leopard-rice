@@ -1140,12 +1140,18 @@ fn main() {
                 ],
             ),
             (
+                tr_s(&loc, "nav.cat.apps", "Aplicativos"),
+                false,
+                vec![
+                    ("defaults", tr_s(&loc, "nav.defaults", "Aplicativos Padrão"), "applications-system"),
+                    ("autostart", tr_s(&loc, "nav.autostart", "Início de Sessão"), "system-run"),
+                ],
+            ),
+            (
                 tr_s(&loc, "nav.cat.system", "Sistema"),
                 false,
                 vec![
                     ("keybinds", tr_s(&loc, "nav.keybinds", "Atalhos do Sistema"), "preferences-desktop-keyboard"),
-                    ("defaults", tr_s(&loc, "nav.defaults", "Aplicativos Padrão"), "applications-system"),
-                    ("autostart", tr_s(&loc, "nav.autostart", "Início de Sessão"), "system-run"),
                     ("advanced", tr_s(&loc, "nav.advanced", "Avançado"), "preferences-system"),
                     ("about", tr_s(&loc, "nav.about", "Sobre"), "help-about"),
                 ],
