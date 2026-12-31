@@ -22,6 +22,7 @@
     ],
     "modules-right": [
         "tray",
+        "custom/bluetooth",
         "wireplumber",
         "clock",
         "custom/search",
@@ -108,6 +109,15 @@
         "icon-size": 16,
         "spacing": 15,
         "tooltip": false
+    },
+    "custom/bluetooth": {
+        "exec": "__HOME__/.config/waybar/scripts/bluetooth-status.py",
+        "return-type": "json",
+        "interval": 3,
+        "signal": 9,
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.config/waybar/scripts/bluetooth-popover.py"
     },
     "wireplumber": {
         "format": "{icon}",

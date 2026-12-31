@@ -246,5 +246,21 @@
   "about.issues": "Report Bug",
   "about.copy_info": "Copy Info",
   "about.copied": "✓ System info copied to clipboard!",
-  "about.credits": "MIT License • Custom Wayfire v0.11.0 plugins (MIT) • WhiteSur icons & macOS cursors (GPL-3.0)."
+  "about.credits": "MIT License • Custom Wayfire v0.11.0 plugins (MIT) • WhiteSur icons & macOS cursors (GPL-3.0).",
+  "nav.bluetooth": "Bluetooth",
+  "bt.title": "Bluetooth",
+  "bt.devices_header": "DEVICES",
+  "bt.scan": "Scan",
+  "bt.scanning": "Scanning...",
+  "bt.open_settings": "Bluetooth Settings...",
+  "bt.no_adapter": "No Bluetooth adapter found.",
+  "bt.off_msg": "Bluetooth is turned off.",
+  "bt.searching_msg": "Searching for nearby devices...",
+  "bt.empty_msg": "No devices found. Click Scan.",
+  "bt.connected": "Connected",
+  "bt.paired": "Paired",
+  "bt.available": "Available",
+  "bt.connecting": "Connecting to",
+  "bt.disconnecting": "Disconnecting",
+  "bt.action_failed": "Connection failed."
 }

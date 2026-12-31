@@ -234,5 +234,21 @@
   "about.issues": "Reportar Bug",
   "about.copy_info": "Copiar Info",
   "about.copied": "✓ Informações copiadas para a área de transferência!",
-  "about.credits": "Licença MIT • Plugins customizados derivados do Wayfire v0.11.0 (MIT) • Ícones WhiteSur e cursores macOS (GPL-3.0)."
+  "about.credits": "Licença MIT • Plugins customizados derivados do Wayfire v0.11.0 (MIT) • Ícones WhiteSur e cursores macOS (GPL-3.0).",
+  "nav.bluetooth": "Bluetooth",
+  "bt.title": "Bluetooth",
+  "bt.devices_header": "DISPOSITIVOS",
+  "bt.scan": "Buscar",
+  "bt.scanning": "Buscando...",
+  "bt.open_settings": "Ajustes de Bluetooth...",
+  "bt.no_adapter": "Nenhum adaptador Bluetooth encontrado.",
+  "bt.off_msg": "Bluetooth desativado.",
+  "bt.searching_msg": "Procurando dispositivos próximos...",
+  "bt.empty_msg": "Nenhum dispositivo encontrado. Clique em Buscar.",
+  "bt.connected": "Conectado",
+  "bt.paired": "Pareado",
+  "bt.available": "Disponível",
+  "bt.connecting": "Conectando a",
+  "bt.disconnecting": "Desconectando",
+  "bt.action_failed": "Falha na conexão."
 }

@@ -144,6 +144,7 @@ widget:hover #custom-ws4,
     padding: 0 3px;
 }
 
+#custom-bluetooth,
 #wireplumber,
 #clock,
 #custom-search,
@@ -155,6 +156,9 @@ widget:hover #custom-ws4,
     transition: background 120ms ease;
 }
 
+widget:hover #custom-bluetooth,
+#custom-bluetooth:hover,
+#custom-bluetooth.sl-hover,
 widget:hover #wireplumber,
 #wireplumber:hover,
 #wireplumber.sl-hover,
@@ -169,6 +173,27 @@ widget:hover #custom-notifications,
 #custom-notifications.sl-hover {
     background: rgba(255, 255, 255, 0.56);
     box-shadow: inset 0 0 0 1px rgba(30, 40, 55, 0.10);
+}
+
+#custom-bluetooth {
+    font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
+    font-size: 17px;
+    padding: 0 9px;
+}
+
+#custom-bluetooth.off {
+    color: #6a7280;
+}
+
+#custom-bluetooth.hidden,
+widget:hover #custom-bluetooth.hidden,
+#custom-bluetooth.hidden:hover,
+#custom-bluetooth.hidden.sl-hover {
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+    background: transparent;
+    box-shadow: none;
 }
 
 #wireplumber {

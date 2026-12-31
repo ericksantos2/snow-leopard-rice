@@ -17,6 +17,7 @@
   "wallpaper_folders": [],
   "icon_theme": "WhiteSur",
   "show_volume_mixer": true,
+  "show_bluetooth_menubar": true,
   "blur_mode": "static",
   "blur_quality": "light",
   "dock_render_mode": "mipmap",

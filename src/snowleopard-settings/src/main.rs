@@ -3,6 +3,7 @@ use gtk4::gdk_pixbuf::Pixbuf;
 use gtk4::gio;
 use gtk4::glib;
 mod about;
+mod bluetooth;
 mod defaults;
 mod desktop;
 mod displays;
@@ -65,6 +66,8 @@ struct Settings {
     icon_theme: String,
     #[serde(default = "default_true")]
     show_volume_mixer: bool,
+    #[serde(default = "default_true")]
+    show_bluetooth_menubar: bool,
     #[serde(default = "default_blur_mode")]
     blur_mode: String,
     #[serde(default = "default_blur_quality")]
@@ -209,6 +212,7 @@ impl Default for Settings {
             wallpaper_slideshow_list: Vec::new(),
             icon_theme: default_icon_theme(),
             show_volume_mixer: true,
+            show_bluetooth_menubar: true,
             blur_mode: default_blur_mode(),
             blur_quality: default_blur_quality(),
             dock_render_mode: default_dock_render_mode(),
@@ -1128,6 +1132,7 @@ fn main() {
                 vec![
                     ("displays", tr_s(&loc, "nav.displays", "Telas"), "preferences-desktop-display"),
                     ("sound", tr_s(&loc, "nav.sound", "Som"), "audio-volume-high"),
+                    ("bluetooth", tr_s(&loc, "nav.bluetooth", "Bluetooth"), "bluetooth-active"),
                 ],
             ),
             (
@@ -1146,6 +1151,7 @@ fn main() {
         let tab_revealers: Rc<RefCell<Vec<(String, gtk4::Revealer, gtk4::Label)>>> =
             Rc::new(RefCell::new(Vec::new()));
         let sound_refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+        let bluetooth_refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let displays_refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
 
         let switch_tab: Rc<dyn Fn(&str)> = {
@@ -1153,6 +1159,7 @@ fn main() {
             let nav_c = nav_buttons.clone();
             let rev_c = tab_revealers.clone();
             let sref_c = sound_refresh_slot.clone();
+            let bref_c = bluetooth_refresh_slot.clone();
             let dref_c = displays_refresh_slot.clone();
             Rc::new(move |tab_id: &str| {
                 stack_c.set_visible_child_name(tab_id);
@@ -1171,6 +1178,10 @@ fn main() {
                 }
                 if tab_id == "sound" {
                     if let Some(rf) = sref_c.borrow().as_ref() {
+                        rf();
+                    }
+                } else if tab_id == "bluetooth" {
+                    if let Some(rf) = bref_c.borrow().as_ref() {
                         rf();
                     }
                 } else if tab_id == "displays" {
@@ -2955,6 +2966,18 @@ fn main() {
         );
         *sound_refresh_slot.borrow_mut() = Some(sound_refresh);
         stack.add_named(&wrap_scroll(&sound_pane), Some("sound"));
+
+        let init_show_bt = settings.borrow().show_bluetooth_menubar;
+        let st_bt = settings.clone();
+        let (bt_pane, bt_refresh) = bluetooth::build_bluetooth_pane(
+            init_show_bt,
+            Rc::new(move |enabled: bool| {
+                st_bt.borrow_mut().show_bluetooth_menubar = enabled;
+                save_settings(&st_bt.borrow());
+            }),
+        );
+        *bluetooth_refresh_slot.borrow_mut() = Some(bt_refresh);
+        stack.add_named(&wrap_scroll(&bt_pane), Some("bluetooth"));
 
         stack.add_named(&kb_pane, Some("keybinds"));
 
