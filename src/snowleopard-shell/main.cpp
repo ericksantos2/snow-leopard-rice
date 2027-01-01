@@ -293,6 +293,25 @@ static int tryFastClientDispatch(int argc, char** argv) {
         if (std::strcmp(argv[i], "--toggle-mission-control") == 0) {
             return sendDgram(rt + "/snowleopard-mc.sock", "toggle") ? 0 : 1;
         }
+        if (std::strcmp(argv[i], "--minimize-all") == 0) {
+            json views = wfIpcCall("window-rules/list-views");
+            if (views.is_array()) {
+                for (const auto& v : views) {
+                    if (!v.is_object()) continue;
+                    if (!v.value("mapped", false)) continue;
+                    if (v.value("minimized", false)) continue;
+                    if (v.value("type", std::string("")) != "toplevel") continue;
+                    if (v.value("layer", std::string("workspace")) != "workspace") continue;
+                    std::string appId = v.value("app-id", std::string(""));
+                    if (appId.rfind("snowleopard-", 0) == 0 || appId.rfind("com.snowleopard.", 0) == 0) continue;
+                    int64_t id = v.value("id", static_cast<int64_t>(-1));
+                    if (id >= 0) {
+                        wfIpcCall("wm-actions/set-minimized", {{"view_id", id}, {"state", true}});
+                    }
+                }
+            }
+            return 0;
+        }
         if (std::strcmp(argv[i], "--quit") == 0) {
             return sendDgram(shellSockPath(), "quit") ? 0 : 0;
         }

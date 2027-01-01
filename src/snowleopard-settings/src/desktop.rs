@@ -201,13 +201,20 @@ where
     let sw_snap = gtk4::Switch::new();
     sw_snap.set_active(*snap_rc.borrow());
     sw_snap.set_valign(gtk4::Align::Center);
+    let r_snap = {
+        let sw_r = sw_snap.clone();
+        crate::make_reset_btn(*snap_rc.borrow(), move || sw_r.set_active(true))
+    };
+    snap_row.append(&r_snap);
     snap_row.append(&sw_snap);
     grid_card.append(&snap_row);
     {
         let snap_c = snap_rc.clone();
         let emit_c = emit.clone();
+        let rb = r_snap.clone();
         sw_snap.connect_state_set(move |_, active| {
             *snap_c.borrow_mut() = active;
+            rb.set_visible(!active);
             emit_c();
             if active {
                 send_desktop_cmd("cleanup");
@@ -312,13 +319,20 @@ where
     let sw_trash = gtk4::Switch::new();
     sw_trash.set_active(*trash_rc.borrow());
     sw_trash.set_valign(gtk4::Align::Center);
+    let r_trash = {
+        let sw_r = sw_trash.clone();
+        crate::make_reset_btn(*trash_rc.borrow(), move || sw_r.set_active(true))
+    };
+    tr_row.append(&r_trash);
     tr_row.append(&sw_trash);
     sp_card.append(&tr_row);
     {
         let trash_c = trash_rc.clone();
         let emit_c = emit.clone();
+        let rb = r_trash.clone();
         sw_trash.connect_state_set(move |_, active| {
             *trash_c.borrow_mut() = active;
+            rb.set_visible(!active);
             emit_c();
             gtk4::glib::Propagation::Proceed
         });
@@ -346,13 +360,20 @@ where
     let sw_drives = gtk4::Switch::new();
     sw_drives.set_active(*drives_rc.borrow());
     sw_drives.set_valign(gtk4::Align::Center);
+    let r_drives = {
+        let sw_r = sw_drives.clone();
+        crate::make_reset_btn(*drives_rc.borrow(), move || sw_r.set_active(true))
+    };
+    dr_row.append(&r_drives);
     dr_row.append(&sw_drives);
     sp_card.append(&dr_row);
     {
         let drives_c = drives_rc.clone();
         let emit_c = emit.clone();
+        let rb = r_drives.clone();
         sw_drives.connect_state_set(move |_, active| {
             *drives_c.borrow_mut() = active;
+            rb.set_visible(!active);
             emit_c();
             gtk4::glib::Propagation::Proceed
         });

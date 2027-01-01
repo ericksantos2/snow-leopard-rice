@@ -248,10 +248,19 @@ pub fn build_sound_pane(
     let mix_sw = gtk4::Switch::new();
     mix_sw.set_active(show_mixer_init);
     mix_sw.set_valign(gtk4::Align::Center);
-    mix_sw.connect_state_set(move |_, active| {
-        on_toggle_mixer(active);
-        gtk4::glib::Propagation::Proceed
-    });
+    let r_mix = {
+        let sw_r = mix_sw.clone();
+        crate::make_reset_btn(show_mixer_init, move || sw_r.set_active(true))
+    };
+    {
+        let rb = r_mix.clone();
+        mix_sw.connect_state_set(move |_, active| {
+            rb.set_visible(!active);
+            on_toggle_mixer(active);
+            gtk4::glib::Propagation::Proceed
+        });
+    }
+    mix_card.append(&r_mix);
     mix_card.append(&mix_sw);
     pane.append(&mix_card);
 

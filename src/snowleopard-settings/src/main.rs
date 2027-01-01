@@ -1027,6 +1027,20 @@ fn apply_app_css(provider: &gtk4::CssProvider, dark: bool, accent: &str) {
          button.swatch-btn {{ min-width: 24px; min-height: 24px; border-radius: 99px; border: 2px solid rgba(255,255,255,0.45); padding: 0; }}
          button.swatch-btn:hover {{ border-color: #ffffff; }}
          button.swatch-btn.selected {{ border: 2.5px solid #ffffff; box-shadow: 0 0 0 2px {acc}; }}
+         button.reset-btn {{
+             min-width: 24px;
+             min-height: 24px;
+             padding: 2px;
+             border-radius: 6px;
+             background: transparent;
+             border: 1px solid transparent;
+             opacity: 0.72;
+         }}
+         button.reset-btn:hover {{
+             opacity: 1.0;
+             background: rgba({r},{g},{b},0.16);
+             border-color: rgba({r},{g},{b},0.35);
+         }}
          switch:checked {{ background: {acc}; }}
          scale highlight {{ background: {acc}; }}
          scale slider:hover {{ border-color: {acc}; }}
@@ -1037,6 +1051,20 @@ fn apply_app_css(provider: &gtk4::CssProvider, dark: bool, accent: &str) {
         gtk_settings.set_gtk_application_prefer_dark_theme(dark);
         gtk_settings.set_gtk_hint_font_metrics(true);
     }
+}
+
+pub(crate) fn make_reset_btn(is_default: bool, on_reset: impl Fn() + 'static) -> gtk4::Button {
+    let btn = gtk4::Button::from_icon_name("edit-undo-symbolic");
+    btn.add_css_class("reset-btn");
+    btn.set_has_frame(false);
+    btn.set_valign(gtk4::Align::Center);
+    btn.set_tooltip_text(Some("Redefinir para o padrão"));
+    btn.set_visible(!is_default);
+    btn.connect_clicked(move |b| {
+        on_reset();
+        b.set_visible(false);
+    });
+    btn
 }
 
 fn wrap_scroll(child: &impl IsA<gtk4::Widget>) -> gtk4::ScrolledWindow {
@@ -1887,13 +1915,20 @@ fn main() {
         let sw_icons = gtk4::Switch::new();
         sw_icons.set_active(settings.borrow().macos_icons);
         sw_icons.set_valign(gtk4::Align::Center);
+        let r_icons = {
+            let sw_r = sw_icons.clone();
+            make_reset_btn(settings.borrow().macos_icons == true, move || sw_r.set_active(true))
+        };
+        icon_card.append(&r_icons);
         icon_card.append(&sw_icons);
         dock_pane.append(&icon_card);
 
         {
             let st = settings.clone();
+            let rb = r_icons.clone();
             sw_icons.connect_state_set(move |_, active| {
                 st.borrow_mut().macos_icons = active;
+                rb.set_visible(!active);
                 save_settings(&st.borrow());
                 run_apply_theme(&[]);
                 glib::Propagation::Proceed
@@ -1923,13 +1958,20 @@ fn main() {
         let sw_hover = gtk4::Switch::new();
         sw_hover.set_active(settings.borrow().dock_hover_effect);
         sw_hover.set_valign(gtk4::Align::Center);
+        let r_hover = {
+            let sw_r = sw_hover.clone();
+            make_reset_btn(settings.borrow().dock_hover_effect == true, move || sw_r.set_active(true))
+        };
+        hov_card.append(&r_hover);
         hov_card.append(&sw_hover);
         dock_pane.append(&hov_card);
 
         {
             let st = settings.clone();
+            let rb = r_hover.clone();
             sw_hover.connect_state_set(move |_, active| {
                 st.borrow_mut().dock_hover_effect = active;
+                rb.set_visible(!active);
                 save_settings(&st.borrow());
                 run_apply_theme(&[]);
                 glib::Propagation::Proceed
@@ -2019,15 +2061,22 @@ fn main() {
         let sw_autohide = gtk4::Switch::new();
         sw_autohide.set_active(settings.borrow().dock_autohide);
         sw_autohide.set_valign(gtk4::Align::Center);
+        let r_autohide = {
+            let sw_r = sw_autohide.clone();
+            make_reset_btn(settings.borrow().dock_autohide == false, move || sw_r.set_active(false))
+        };
         {
             let st = settings.clone();
+            let rb = r_autohide.clone();
             sw_autohide.connect_state_set(move |_, active| {
                 st.borrow_mut().dock_autohide = active;
+                rb.set_visible(active);
                 save_settings(&st.borrow());
                 run_apply_theme(&[]);
                 glib::Propagation::Proceed
             });
         }
+        ah_top.append(&r_autohide);
         ah_top.append(&sw_autohide);
         ah_card.append(&ah_top);
 
@@ -2038,6 +2087,7 @@ fn main() {
                               max: f64,
                               step: f64,
                               init: f64,
+                              default_val: f64,
                               on_commit: Rc<dyn Fn(i32)>| {
             let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
             let lbl = gtk4::Label::new(Some(label));
@@ -2076,11 +2126,24 @@ fn main() {
             let snapping = Rc::new(Cell::new(false));
             let debounce_id: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
 
+            let reset_btn = {
+                let sc_r = sc.clone();
+                let v_r = val_lbl.clone();
+                let cb_r = on_commit.clone();
+                make_reset_btn((init - default_val).abs() < 0.001, move || {
+                    sc_r.set_value(default_val);
+                    let di = default_val.round() as i32;
+                    v_r.set_text(&format!("{di}"));
+                    cb_r(di);
+                })
+            };
+
             {
                 let v_c = val_lbl.clone();
                 let sn_c = snapping.clone();
                 let db_c = debounce_id.clone();
                 let cb_c = on_commit.clone();
+                let rb_c = reset_btn.clone();
                 sc.connect_value_changed(move |s| {
                     if sn_c.get() {
                         return;
@@ -2094,6 +2157,7 @@ fn main() {
                     }
                     let v_int = snapped as i32;
                     v_c.set_text(&format!("{v_int}"));
+                    rb_c.set_visible((snapped - default_val).abs() >= 0.001);
                     if let Some(old) = db_c.borrow_mut().take() {
                         old.remove();
                     }
@@ -2110,6 +2174,7 @@ fn main() {
             row.append(&lbl);
             row.append(&sc);
             row.append(&val_lbl);
+            row.append(&reset_btn);
             parent.append(&row);
         };
 
@@ -2122,6 +2187,7 @@ fn main() {
                 800.0,
                 20.0,
                 settings.borrow().dock_autohide_delay_ms as f64,
+                default_delay() as f64,
                 Rc::new(move |v| {
                     st.borrow_mut().dock_autohide_delay_ms = v;
                     save_settings(&st.borrow());
@@ -2138,6 +2204,7 @@ fn main() {
                 24.0,
                 1.0,
                 settings.borrow().dock_gap_classic as f64,
+                default_gap() as f64,
                 Rc::new(move |v| {
                     st.borrow_mut().dock_gap_classic = v;
                     save_settings(&st.borrow());
@@ -2172,15 +2239,22 @@ fn main() {
         let sw_sp = gtk4::Switch::new();
         sw_sp.set_active(settings.borrow().dock_search_pill);
         sw_sp.set_valign(gtk4::Align::Center);
+        let r_sp = {
+            let sw_r = sw_sp.clone();
+            make_reset_btn(!settings.borrow().dock_search_pill, move || sw_r.set_active(false))
+        };
         {
             let st = settings.clone();
+            let rb = r_sp.clone();
             sw_sp.connect_state_set(move |_, active| {
                 st.borrow_mut().dock_search_pill = active;
+                rb.set_visible(active);
                 save_settings(&st.borrow());
                 run_apply_theme(&[]);
                 glib::Propagation::Proceed
             });
         }
+        sp_row.append(&r_sp);
         sp_row.append(&sw_sp);
         extra_dock_card.append(&sp_row);
 
@@ -2230,18 +2304,25 @@ fn main() {
             dd_dm.set_selected(pos as u32);
         }
         dd_dm.set_valign(gtk4::Align::Center);
+        let r_dm = {
+            let dd_r = dd_dm.clone();
+            make_reset_btn(cur_dm == default_dock_monitor(), move || dd_r.set_selected(0))
+        };
         {
             let st = settings.clone();
             let keys = dm_keys.clone();
+            let rb = r_dm.clone();
             dd_dm.connect_selected_notify(move |dd| {
                 let idx = dd.selected() as usize;
                 if let Some(k) = keys.get(idx) {
                     st.borrow_mut().dock_monitor = k.clone();
+                    rb.set_visible(k != &default_dock_monitor());
                     save_settings(&st.borrow());
                     run_apply_theme(&[]);
                 }
             });
         }
+        dm_row.append(&r_dm);
         dm_row.append(&dd_dm);
         extra_dock_card.append(&dm_row);
 
@@ -2255,6 +2336,7 @@ fn main() {
                 8.0,
                 1.0,
                 settings.borrow().always_on_top_border_size as f64,
+                default_ontop_border() as f64,
                 Rc::new(move |v| {
                     st.borrow_mut().always_on_top_border_size = v;
                     save_settings(&st.borrow());
@@ -2338,7 +2420,12 @@ fn main() {
             _ => 0,
         };
         eng_dd.set_selected(cur_eng_idx);
+        let r_eng = {
+            let dd_r = eng_dd.clone();
+            make_reset_btn(cur_eng_idx == 0, move || dd_r.set_selected(0))
+        };
         eng_row.append(&eng_col);
+        eng_row.append(&r_eng);
         eng_row.append(&eng_dd);
         eng_card.append(&eng_row);
 
@@ -2358,6 +2445,7 @@ fn main() {
         {
             let st_e = settings.clone();
             let mw = mpv_warn.clone();
+            let rb = r_eng.clone();
             eng_dd.connect_selected_notify(move |dd| {
                 let idx = dd.selected();
                 let key = match idx {
@@ -2366,6 +2454,7 @@ fn main() {
                     _ => "retina",
                 };
                 st_e.borrow_mut().wallpaper_engine = key.to_string();
+                rb.set_visible(idx != 0);
                 save_settings(&st_e.borrow());
                 mw.set_visible(!has_mpvpaper && idx > 0);
                 run_apply_theme(&["--wallpaper-only", "--wallpaper-reload"]);
@@ -3372,12 +3461,19 @@ fn main() {
         let sw_dr = gtk4::Switch::new();
         sw_dr.set_active(settings.borrow().dynamic_repaint_delay);
         sw_dr.set_valign(gtk4::Align::Center);
+        let r_dr = {
+            let sw_r = sw_dr.clone();
+            make_reset_btn(settings.borrow().dynamic_repaint_delay, move || sw_r.set_active(true))
+        };
+        dr_card.append(&r_dr);
         dr_card.append(&sw_dr);
         adv_pane.append(&dr_card);
         {
             let st_c = settings.clone();
+            let rb = r_dr.clone();
             sw_dr.connect_state_set(move |_, active| {
                 st_c.borrow_mut().dynamic_repaint_delay = active;
+                rb.set_visible(!active);
                 save_settings(&st_c.borrow());
                 run_apply_theme(&[]);
                 glib::Propagation::Proceed

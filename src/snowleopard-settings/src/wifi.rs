@@ -259,13 +259,23 @@ pub fn build_wifi_page(loc: &HashMap<String, String>) -> gtk4::Box {
     bar_lbl.set_hexpand(true);
     bar_lbl.set_halign(gtk4::Align::Start);
     let bar_sw = gtk4::Switch::new();
-    bar_sw.set_active(read_show_wifi_menubar());
+    let show_wifi_init = read_show_wifi_menubar();
+    bar_sw.set_active(show_wifi_init);
     bar_sw.set_valign(gtk4::Align::Center);
-    bar_sw.connect_state_set(|_, active| {
-        write_show_wifi_menubar(active);
-        gtk4::glib::Propagation::Proceed
-    });
+    let r_bar = {
+        let sw_r = bar_sw.clone();
+        crate::make_reset_btn(show_wifi_init, move || sw_r.set_active(true))
+    };
+    {
+        let rb = r_bar.clone();
+        bar_sw.connect_state_set(move |_, active| {
+            rb.set_visible(!active);
+            write_show_wifi_menubar(active);
+            gtk4::glib::Propagation::Proceed
+        });
+    }
     bar_row.append(&bar_lbl);
+    bar_row.append(&r_bar);
     bar_row.append(&bar_sw);
     ctrl_card.append(&bar_row);
     pane.append(&ctrl_card);

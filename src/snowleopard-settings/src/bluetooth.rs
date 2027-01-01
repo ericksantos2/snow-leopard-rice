@@ -240,6 +240,11 @@ pub fn build_bluetooth_pane(
     let bar_sw = gtk4::Switch::new();
     bar_sw.set_active(show_menubar_init);
     bar_sw.set_valign(gtk4::Align::Center);
+    let r_bar = {
+        let sw_r = bar_sw.clone();
+        crate::make_reset_btn(show_menubar_init, move || sw_r.set_active(true))
+    };
+    bar_row.append(&r_bar);
     bar_row.append(&bar_sw);
     bar_card.append(&bar_row);
 
@@ -263,17 +268,28 @@ pub fn build_bluetooth_pane(
     avail_sw.set_active(only_when_available_init);
     avail_sw.set_sensitive(show_menubar_init);
     avail_sw.set_valign(gtk4::Align::Center);
-    avail_sw.connect_state_set(move |_, active| {
-        on_toggle_only_when_available(active);
-        signal_waybar_bluetooth();
-        glib::Propagation::Proceed
-    });
+    let r_avail = {
+        let sw_r = avail_sw.clone();
+        crate::make_reset_btn(!only_when_available_init, move || sw_r.set_active(false))
+    };
+    {
+        let rb = r_avail.clone();
+        avail_sw.connect_state_set(move |_, active| {
+            rb.set_visible(active);
+            on_toggle_only_when_available(active);
+            signal_waybar_bluetooth();
+            glib::Propagation::Proceed
+        });
+    }
+    avail_row.append(&r_avail);
     avail_row.append(&avail_sw);
     bar_card.append(&avail_row);
 
     {
         let avail_sw_c = avail_sw.clone();
+        let rb = r_bar.clone();
         bar_sw.connect_state_set(move |_, active| {
+            rb.set_visible(!active);
             avail_sw_c.set_sensitive(active);
             on_toggle_menubar(active);
             signal_waybar_bluetooth();
