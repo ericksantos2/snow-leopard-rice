@@ -1053,6 +1053,29 @@ def merge_add_missing(local, template):
     return local
 
 merged = merge_add_missing(prev, new)
+
+# Migra comandos legados de popovers/status em Python para os módulos C++ integrados ao snowleopard-shell
+home_str = str(Path.home())
+legacy_replacements = {
+    ".config/waybar/scripts/wifi-status.py": f"{home_str}/.local/bin/snowleopard-wifi status",
+    ".config/waybar/scripts/wifi-popover.py": f"{home_str}/.local/bin/snowleopard-wifi --toggle",
+    ".config/waybar/scripts/bluetooth-status.py": f"{home_str}/.local/bin/snowleopard-bluetooth status",
+    ".config/waybar/scripts/bluetooth-popover.py": f"{home_str}/.local/bin/snowleopard-bluetooth --toggle",
+    ".config/waybar/scripts/calendar-popover.py": f"{home_str}/.local/bin/snowleopard-calendar --toggle",
+    ".config/waybar/scripts/volume-popover.py": f"{home_str}/.local/bin/snowleopard-volume --toggle",
+}
+for mod_val in merged.values():
+    if not isinstance(mod_val, dict):
+        continue
+    for field in ("exec", "on-click"):
+        val = mod_val.get(field)
+        if not isinstance(val, str):
+            continue
+        for suffix, target_cmd in legacy_replacements.items():
+            if val.endswith(suffix):
+                mod_val[field] = target_cmd
+                break
+
 # Garante que módulos novos da barra (ex.: custom/wifi, custom/bluetooth, custom/battery, pulseaudio)
 # sejam inseridos em modules-right durante atualizações sem perder a ordem customizada.
 if isinstance(merged.get("modules-right"), list) and isinstance(new.get("modules-right"), list):
