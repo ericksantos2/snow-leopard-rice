@@ -3,6 +3,7 @@
 
 #include "popover_style.hpp"
 
+#include <functional>
 #include <pango/pango.h>
 #include <regex>
 #include <set>
@@ -375,6 +376,104 @@ static void applyAppAudioAsync(const std::string& key, const std::string& name, 
     }).detach();
 }
 
+// Desacopla a UI do slider das chamadas pactl:
+// - UI atualiza na hora (60–144 FPS sem travar)
+// - Durante o arraste, aplica o volume a cada 500 ms (2 FPS) para feedback auditivo
+// - Ao soltar o slider (mouse/toque/teclado), cancela o timer e aplica imediatamente
+struct SliderThrottle {
+    int  pendingVal     = -1;
+    int  lastAppliedVal = -1;
+    bool dirty          = false;
+    bool dragging       = false;
+    guint timerId       = 0;
+    std::function<void(int)> applyFn;
+
+    ~SliderThrottle() { cancel(); }
+
+    void cancel() {
+        if (timerId) {
+            g_source_remove(timerId);
+            timerId = 0;
+        }
+    }
+
+    void sync(int val) {
+        cancel();
+        pendingVal = val;
+        lastAppliedVal = val;
+        dirty = false;
+        dragging = false;
+    }
+
+    void flush() {
+        cancel();
+        if (dirty && pendingVal != lastAppliedVal && applyFn) {
+            lastAppliedVal = pendingVal;
+            dirty = false;
+            applyFn(pendingVal);
+        } else {
+            dirty = false;
+        }
+    }
+
+    void onValueChanged(int val) {
+        pendingVal = val;
+        if (val == lastAppliedVal) {
+            dirty = false;
+            return;
+        }
+        dirty = true;
+        if (!timerId) {
+            timerId = g_timeout_add(500, +[](gpointer d) -> gboolean {
+                auto* t = static_cast<SliderThrottle*>(d);
+                if (t->dirty && t->pendingVal != t->lastAppliedVal && t->applyFn) {
+                    t->lastAppliedVal = t->pendingVal;
+                    t->dirty = false;
+                    t->applyFn(t->pendingVal);
+                } else {
+                    t->dirty = false;
+                }
+                if (!t->dragging && !t->dirty) {
+                    t->timerId = 0;
+                    return G_SOURCE_REMOVE;
+                }
+                return G_SOURCE_CONTINUE;
+            }, this);
+        }
+    }
+
+    void attachToScale(GtkWidget* scale) {
+        GtkEventController* legacy = gtk_event_controller_legacy_new();
+        gtk_event_controller_set_propagation_phase(legacy, GTK_PHASE_CAPTURE);
+        g_signal_connect(legacy, "event", G_CALLBACK(+[](GtkEventControllerLegacy*, GdkEvent* ev, gpointer d) -> gboolean {
+            auto* t = static_cast<SliderThrottle*>(d);
+            GdkEventType et = gdk_event_get_event_type(ev);
+            if (et == GDK_BUTTON_PRESS || et == GDK_TOUCH_BEGIN) {
+                t->dragging = true;
+            } else if (et == GDK_BUTTON_RELEASE || et == GDK_TOUCH_END || et == GDK_TOUCH_CANCEL) {
+                t->dragging = false;
+                t->flush();
+            }
+            return FALSE;
+        }), this);
+        gtk_widget_add_controller(scale, legacy);
+
+        GtkEventController* key = gtk_event_controller_key_new();
+        gtk_event_controller_set_propagation_phase(key, GTK_PHASE_CAPTURE);
+        g_signal_connect(key, "key-pressed", G_CALLBACK(+[](GtkEventControllerKey*, guint, guint, GdkModifierType, gpointer d) -> gboolean {
+            static_cast<SliderThrottle*>(d)->dragging = true;
+            return FALSE;
+        }), this);
+        g_signal_connect(key, "key-released", G_CALLBACK(+[](GtkEventControllerKey*, guint, guint, GdkModifierType, gpointer d) -> gboolean {
+            auto* t = static_cast<SliderThrottle*>(d);
+            t->dragging = false;
+            t->flush();
+            return FALSE;
+        }), this);
+        gtk_widget_add_controller(scale, key);
+    }
+};
+
 struct VolumePopoverState {
     GtkApplication* app         = nullptr;
     GtkWindow*      win         = nullptr;
@@ -398,7 +497,12 @@ struct VolumePopoverState {
 
     bool isOpen     = false;
     bool updatingUi = false;
+    bool outMuted   = false;
+    bool micMuted   = false;
     int  sockFd     = -1;
+
+    SliderThrottle outThrottle;
+    SliderThrottle micThrottle;
 };
 
 static VolumePopoverState* g_vol = nullptr;
@@ -544,6 +648,7 @@ struct AppMixerRowState {
     GtkWidget*  pctLbl = nullptr;
     GtkWidget*  mbtn   = nullptr;
     GtkWidget*  scale  = nullptr;
+    SliderThrottle throttle;
 };
 
 static void refreshVolumePopover(VolumePopoverState* st) {
@@ -558,6 +663,8 @@ static void refreshVolumePopover(VolumePopoverState* st) {
     if (!active && !sinks.empty()) active = &sinks[0];
 
     if (active) {
+        st->outMuted = active->mute;
+        st->outThrottle.sync(active->volume);
         gtk_adjustment_set_value(st->adj, active->volume);
         std::string ptxt = active->mute ? "Mudo" : (std::to_string(active->volume) + "%");
         gtk_label_set_label(GTK_LABEL(st->pctLbl), ptxt.c_str());
@@ -572,6 +679,8 @@ static void refreshVolumePopover(VolumePopoverState* st) {
     }
 
     auto [micVol, micMuted] = getMicStatus();
+    st->micMuted = micMuted;
+    st->micThrottle.sync(micVol);
     gtk_adjustment_set_value(st->micAdj, micVol);
     std::string mptxt = micMuted ? "Mudo" : (std::to_string(micVol) + "%");
     gtk_label_set_label(GTK_LABEL(st->micPctLbl), mptxt.c_str());
@@ -701,7 +810,19 @@ static void refreshVolumePopover(VolumePopoverState* st) {
                 if (entry.mute) gtk_widget_add_css_class(sc, "muted");
                 gtk_box_append(GTK_BOX(item), sc);
 
-                auto* rowSt = new AppMixerRowState{entry.key, entry.name, entry.volume, entry.mute, pctLbl, mbtn, sc};
+                auto* rowSt = new AppMixerRowState();
+                rowSt->key    = entry.key;
+                rowSt->name   = entry.name;
+                rowSt->vol    = entry.volume;
+                rowSt->mute   = entry.mute;
+                rowSt->pctLbl = pctLbl;
+                rowSt->mbtn   = mbtn;
+                rowSt->scale  = sc;
+                rowSt->throttle.sync(entry.volume);
+                rowSt->throttle.applyFn = [rowSt](int v) {
+                    applyAppAudioAsync(rowSt->key, rowSt->name, v, rowSt->mute);
+                };
+                rowSt->throttle.attachToScale(sc);
                 g_object_set_data_full(G_OBJECT(item), "sl-app-row", rowSt, +[](gpointer d) {
                     delete static_cast<AppMixerRowState*>(d);
                 });
@@ -710,6 +831,7 @@ static void refreshVolumePopover(VolumePopoverState* st) {
                     if (!g_vol || g_vol->updatingUi) return;
                     auto* rs = static_cast<AppMixerRowState*>(d);
                     int v = static_cast<int>(std::lround(gtk_range_get_value(r)));
+                    if (rs->mute) rs->throttle.lastAppliedVal = -1;
                     rs->vol = v;
                     rs->mute = false;
                     std::string p = std::to_string(v) + "%";
@@ -717,7 +839,7 @@ static void refreshVolumePopover(VolumePopoverState* st) {
                     gtk_button_set_label(GTK_BUTTON(rs->mbtn), speakerIcon(v, false).c_str());
                     gtk_widget_remove_css_class(rs->mbtn, "muted");
                     gtk_widget_remove_css_class(rs->scale, "muted");
-                    applyAppAudioAsync(rs->key, rs->name, rs->vol, rs->mute);
+                    rs->throttle.onValueChanged(v);
                 }), rowSt);
 
                 g_signal_connect(mbtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
@@ -733,6 +855,7 @@ static void refreshVolumePopover(VolumePopoverState* st) {
                         gtk_widget_remove_css_class(rs->mbtn, "muted");
                         gtk_widget_remove_css_class(rs->scale, "muted");
                     }
+                    rs->throttle.sync(rs->vol);
                     applyAppAudioAsync(rs->key, rs->name, rs->vol, rs->mute);
                 }), rowSt);
 
@@ -746,6 +869,18 @@ static void refreshVolumePopover(VolumePopoverState* st) {
 
 static void closeVolumePopover(VolumePopoverState* st) {
     if (!st || !st->isOpen) return;
+    st->outThrottle.dragging = false;
+    st->outThrottle.flush();
+    st->micThrottle.dragging = false;
+    st->micThrottle.flush();
+    if (st->mixerBox) {
+        for (GtkWidget* ch = gtk_widget_get_first_child(st->mixerBox); ch; ch = gtk_widget_get_next_sibling(ch)) {
+            if (auto* rs = static_cast<AppMixerRowState*>(g_object_get_data(G_OBJECT(ch), "sl-app-row"))) {
+                rs->throttle.dragging = false;
+                rs->throttle.flush();
+            }
+        }
+    }
     st->isOpen = false;
     if (st->win) gtk_widget_set_visible(GTK_WIDGET(st->win), FALSE);
     unlink((runtimeDir() + "/snowleopard-overlay-open").c_str());
@@ -830,17 +965,25 @@ extern "C" void sl_volume_init(GtkApplication* app) {
     gtk_widget_set_hexpand(st->slider, TRUE);
     gtk_widget_add_css_class(st->slider, "sl-vol-slider");
     disableScaleScroll(st->slider);
+    st->outThrottle.applyFn = [st](int val) {
+        if (st->outMuted) {
+            st->outMuted = false;
+            spawnArgv({"pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"});
+        }
+        spawnArgv({"pactl", "set-sink-volume", "@DEFAULT_SINK@", std::to_string(val) + "%"});
+    };
+    st->outThrottle.attachToScale(st->slider);
     g_signal_connect(st->slider, "value-changed", G_CALLBACK(+[](GtkRange* r, gpointer d) {
         auto* s = static_cast<VolumePopoverState*>(d);
         if (!s || s->updatingUi) return;
         int val = static_cast<int>(std::lround(gtk_range_get_value(r)));
-        spawnArgv({"pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"});
-        spawnArgv({"pactl", "set-sink-volume", "@DEFAULT_SINK@", std::to_string(val) + "%"});
+        if (s->outMuted) s->outThrottle.lastAppliedVal = -1;
         std::string p = std::to_string(val) + "%";
         gtk_label_set_label(GTK_LABEL(s->pctLbl), p.c_str());
         gtk_button_set_label(GTK_BUTTON(s->muteBtn), speakerIcon(val, false).c_str());
         gtk_widget_remove_css_class(s->muteBtn, "muted");
         gtk_widget_remove_css_class(s->slider, "muted");
+        s->outThrottle.onValueChanged(val);
     }), st);
     gtk_box_append(GTK_BOX(st->card), st->slider);
 
@@ -873,17 +1016,25 @@ extern "C" void sl_volume_init(GtkApplication* app) {
     gtk_widget_set_hexpand(st->micSlider, TRUE);
     gtk_widget_add_css_class(st->micSlider, "sl-vol-slider");
     disableScaleScroll(st->micSlider);
+    st->micThrottle.applyFn = [st](int val) {
+        if (st->micMuted) {
+            st->micMuted = false;
+            spawnArgv({"pactl", "set-source-mute", "@DEFAULT_SOURCE@", "0"});
+        }
+        spawnArgv({"pactl", "set-source-volume", "@DEFAULT_SOURCE@", std::to_string(val) + "%"});
+    };
+    st->micThrottle.attachToScale(st->micSlider);
     g_signal_connect(st->micSlider, "value-changed", G_CALLBACK(+[](GtkRange* r, gpointer d) {
         auto* s = static_cast<VolumePopoverState*>(d);
         if (!s || s->updatingUi) return;
         int val = static_cast<int>(std::lround(gtk_range_get_value(r)));
-        spawnArgv({"pactl", "set-source-mute", "@DEFAULT_SOURCE@", "0"});
-        spawnArgv({"pactl", "set-source-volume", "@DEFAULT_SOURCE@", std::to_string(val) + "%"});
+        if (s->micMuted) s->micThrottle.lastAppliedVal = -1;
         std::string p = std::to_string(val) + "%";
         gtk_label_set_label(GTK_LABEL(s->micPctLbl), p.c_str());
         gtk_button_set_label(GTK_BUTTON(s->micMuteBtn), "󰍬");
         gtk_widget_remove_css_class(s->micMuteBtn, "muted");
         gtk_widget_remove_css_class(s->micSlider, "muted");
+        s->micThrottle.onValueChanged(val);
     }), st);
     gtk_box_append(GTK_BOX(st->card), st->micSlider);
 
