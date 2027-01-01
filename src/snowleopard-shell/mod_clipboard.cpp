@@ -4,16 +4,20 @@
 #include "shell.hpp"
 
 #include <gtk4-layer-shell.h>
+#include <set>
 
 namespace {
 
 using namespace sl;
 
+static constexpr size_t MAX_UNPINNED_ITEMS = 10;
+
 struct ClipItem {
     std::string rawLine;   // "<id>\t<preview>" (exato para passar ao cliphist decode/delete)
     std::string preview;
     std::string imagePath; // preenchido quando o item aponta para um arquivo de imagem local (ex.: copiado pelo Nemo)
-    bool isImage = false;
+    bool isImage  = false;
+    bool isPinned = false;
 };
 
 struct ClipState {
@@ -26,6 +30,7 @@ struct ClipState {
     GtkLabel*       countLbl = nullptr;
     int             sockFd = -1;
     bool            isOpen = false;
+    std::set<std::string> pins;
     std::vector<ClipItem> allItems;
     std::vector<ClipItem> filtered;
 };
@@ -116,9 +121,21 @@ window.clip-window button.clip-del-btn {
     font-size: 13px;
     font-weight: 700;
 }
-window.clip-window button.clip-del-btn:hover {
+window.clip-window button.clip-del-btn:hover,
+window.clip-window button.clip-pin-btn:hover {
     background: rgba(0, 0, 0, 0.10);
     color: #161b22;
+}
+window.clip-window button.clip-pin-btn {
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 0 5px;
+    min-width: 24px;
+    min-height: 22px;
+    color: #6b7688;
+    font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", sans-serif;
+    font-size: 12px;
 }
 window.clip-window scrollbar,
 window.clip-window scrollbar trough {
@@ -176,8 +193,10 @@ window.clip-window list.clip-list > row:hover {
     border-color: rgba(255, 255, 255, 0.18);
 }
 window.clip-window label.clip-empty { color: #9a9a9a; }
-window.clip-window button.clip-del-btn { color: #9a9a9a; }
-window.clip-window button.clip-del-btn:hover {
+window.clip-window button.clip-del-btn,
+window.clip-window button.clip-pin-btn { color: #9a9a9a; }
+window.clip-window button.clip-del-btn:hover,
+window.clip-window button.clip-pin-btn:hover {
     background: rgba(255, 255, 255, 0.14);
     color: #ffffff;
 }
@@ -241,7 +260,11 @@ static void applyClipTheme(ClipState* st) {
         << "window.clip-window list.clip-list > row:selected {\n"
         << "  background-image: linear-gradient(to bottom, " << pal.light << " 0%, " << pal.base << " 100%);\n"
         << "  border-color: " << pal.rgba45 << "; color: #ffffff;\n}\n"
-        << "window.clip-window list.clip-list > row:selected button.clip-del-btn { color: rgba(255, 255, 255, 0.85); }\n"
+        << "window.clip-window list.clip-list > row:selected button.clip-del-btn,\n"
+        << "window.clip-window list.clip-list > row:selected button.clip-pin-btn { color: rgba(255, 255, 255, 0.85); }\n"
+        << "window.clip-window button.clip-pin-btn.pinned { color: " << pal.base << "; }\n"
+        << "window.clip-window list.clip-list > row.clip-pinned { border-color: " << pal.rgba45 << "; }\n"
+        << "window.clip-window list.clip-list > row:selected button.clip-pin-btn.pinned { color: #ffffff; }\n"
         << "window.clip-window button.clip-pill:hover {\n"
         << "  background-image: linear-gradient(to bottom, " << pal.light << " 0%, " << pal.base << " 100%);\n"
         << "  border-color: " << pal.rgba45 << "; color: #ffffff;\n}\n";
@@ -402,49 +425,130 @@ static bool copyImageFileToClipboard(const std::string& path) {
     return pipeFileToWlCopy(path, mime);
 }
 
+static std::string clipPinsPath() {
+    return homeDir() + "/.cache/snowleopard-clipboard-pins.json";
+}
+
+static void loadPins(ClipState* st) {
+    if (!st) return;
+    st->pins.clear();
+    std::ifstream in(clipPinsPath());
+    if (!in) return;
+    try {
+        json j;
+        in >> j;
+        if (j.is_array()) {
+            for (const auto& v : j) {
+                if (v.is_string()) st->pins.insert(v.get<std::string>());
+            }
+        }
+    } catch (...) {}
+}
+
+static void savePins(const ClipState* st) {
+    if (!st) return;
+    std::string p = clipPinsPath();
+    std::error_code ec;
+    fs::create_directories(fs::path(p).parent_path(), ec);
+    json arr = json::array();
+    for (const auto& line : st->pins) arr.push_back(line);
+    std::string tmp = p + ".tmp";
+    std::ofstream out(tmp);
+    if (out) {
+        out << arr.dump(2) << "\n";
+        out.close();
+        rename(tmp.c_str(), p.c_str());
+    }
+}
+
+static ClipItem makeClipItem(const std::string& line, bool pinned) {
+    size_t tab = line.find('\t');
+    std::string prev = (tab != std::string::npos) ? line.substr(tab + 1) : line;
+    ClipItem it;
+    it.rawLine = line;
+    it.isPinned = pinned;
+    if (prev.rfind("[[ binary data ", 0) == 0) {
+        it.isImage = true;
+        std::string meta = prev.substr(15);
+        if (meta.size() >= 3 && meta.substr(meta.size() - 3) == " ]]") {
+            meta.resize(meta.size() - 3);
+        }
+        it.preview = "🖼  Imagem (" + meta + ")";
+    } else {
+        std::string imgPath = extractLocalImagePath(prev);
+        if (imgPath.empty()) {
+            // Caso o preview do cliphist tenha sido truncado ou contenha copy/file://<img
+            std::string lowPrev = toLowerAscii(prev);
+            if (lowPrev.find("<img") != std::string::npos ||
+                lowPrev.find("file://") != std::string::npos ||
+                lowPrev.rfind("copy", 0) == 0) {
+                std::string decoded = runCapture(
+                    "printf '%s\\n' " + shellQuote(line) + " | cliphist decode 2>/dev/null");
+                imgPath = extractLocalImagePath(decoded);
+            }
+        }
+        if (!imgPath.empty()) {
+            it.isImage = true;
+            it.imagePath = imgPath;
+            it.preview = "🖼  Imagem (" + fs::path(imgPath).filename().string() + ")";
+        } else {
+            it.preview = prev;
+        }
+    }
+    return it;
+}
+
 static void loadClipHistory(ClipState* st) {
     if (!st) return;
     st->allItems.clear();
-    std::string raw = runCapture("cliphist list 2>/dev/null | head -n 150");
+    std::string raw = runCapture("cliphist list 2>/dev/null");
+    std::vector<std::string> pinnedLines;
+    std::vector<std::string> unpinnedLines;
+    std::vector<std::string> toDelete;
+    std::set<std::string> seenLines;
+
     std::istringstream iss(raw);
     std::string line;
     while (std::getline(iss, line)) {
         if (line.empty()) continue;
-        size_t tab = line.find('\t');
-        std::string prev = (tab != std::string::npos) ? line.substr(tab + 1) : line;
-        ClipItem it;
-        it.rawLine = line;
-        if (prev.rfind("[[ binary data ", 0) == 0) {
-            it.isImage = true;
-            std::string meta = prev.substr(15);
-            if (meta.size() >= 3 && meta.substr(meta.size() - 3) == " ]]") {
-                meta.resize(meta.size() - 3);
-            }
-            it.preview = "🖼  Imagem (" + meta + ")";
+        seenLines.insert(line);
+        if (st->pins.count(line) > 0) {
+            pinnedLines.push_back(line);
+        } else if (unpinnedLines.size() < MAX_UNPINNED_ITEMS) {
+            unpinnedLines.push_back(line);
         } else {
-            std::string imgPath = extractLocalImagePath(prev);
-            if (imgPath.empty()) {
-                // Caso o preview do cliphist tenha sido truncado ou contenha copy/file://<img
-                std::string lowPrev = toLowerAscii(prev);
-                if (lowPrev.find("<img") != std::string::npos ||
-                    lowPrev.find("file://") != std::string::npos ||
-                    lowPrev.rfind("copy", 0) == 0) {
-                    std::string decoded = runCapture(
-                        "printf '%s\\n' " + shellQuote(line) + " | cliphist decode 2>/dev/null");
-                    imgPath = extractLocalImagePath(decoded);
-                }
-            }
-            if (!imgPath.empty()) {
-                it.isImage = true;
-                it.imagePath = imgPath;
-                it.preview = "🖼  Imagem (" + fs::path(imgPath).filename().string() + ")";
-            } else {
-                it.preview = prev;
-            }
+            toDelete.push_back(line);
         }
-        st->allItems.push_back(std::move(it));
     }
+
+    // Remove do cliphist os itens não-fixados mais antigos que excedem o limite de 10
+    for (const auto& dl : toDelete) {
+        pipeToCmd("cliphist delete", dl + "\n");
+    }
+
+    // Limpa referências de pins que já não existem mais no cliphist
+    bool pinsDirty = false;
+    for (auto it = st->pins.begin(); it != st->pins.end(); ) {
+        if (seenLines.count(*it) == 0) {
+            it = st->pins.erase(it);
+            pinsDirty = true;
+        } else {
+            ++it;
+        }
+    }
+    if (pinsDirty) savePins(st);
+
+    for (const auto& l : pinnedLines)   st->allItems.push_back(makeClipItem(l, true));
+    for (const auto& l : unpinnedLines) st->allItems.push_back(makeClipItem(l, false));
     rebuildClipRows(st);
+}
+
+static void togglePinItem(ClipState* st, const ClipItem& item) {
+    if (!st) return;
+    if (st->pins.count(item.rawLine) > 0) st->pins.erase(item.rawLine);
+    else                                   st->pins.insert(item.rawLine);
+    savePins(st);
+    loadClipHistory(st);
 }
 
 static void selectAndPasteItem(ClipState* st, const ClipItem& item) {
@@ -467,6 +571,7 @@ static void selectAndPasteItem(ClipState* st, const ClipItem& item) {
 }
 
 static void deleteItem(ClipState* st, const ClipItem& item) {
+    if (st->pins.erase(item.rawLine) > 0) savePins(st);
     std::string payload = item.rawLine + "\n";
     pipeToCmd("cliphist delete", payload);
     loadClipHistory(st);
@@ -522,6 +627,24 @@ static void rebuildClipRows(ClipState* st) {
         gtk_label_set_lines(GTK_LABEL(lbl), 2);
         gtk_box_append(GTK_BOX(rowBox), lbl);
 
+        GtkWidget* pinBtn = gtk_button_new_with_label(it.isPinned ? "󰐃" : "󰤱");
+        gtk_widget_add_css_class(pinBtn, "clip-pin-btn");
+        if (it.isPinned) gtk_widget_add_css_class(pinBtn, "pinned");
+        gtk_widget_set_valign(pinBtn, GTK_ALIGN_CENTER);
+        gtk_widget_set_tooltip_text(pinBtn, it.isPinned ? "Desafixar item" : "Fixar item");
+        struct PinCtx { ClipState* st; ClipItem item; };
+        auto* pctx = new PinCtx{st, it};
+        g_signal_connect_data(
+            pinBtn, "clicked",
+            G_CALLBACK(+[](GtkButton*, gpointer d) {
+                auto* pc = static_cast<PinCtx*>(d);
+                togglePinItem(pc->st, pc->item);
+            }),
+            pctx,
+            +[](gpointer d, GClosure*) { delete static_cast<PinCtx*>(d); },
+            static_cast<GConnectFlags>(0));
+        gtk_box_append(GTK_BOX(rowBox), pinBtn);
+
         GtkWidget* delBtn = gtk_button_new_with_label("×");
         gtk_widget_add_css_class(delBtn, "clip-del-btn");
         gtk_widget_set_valign(delBtn, GTK_ALIGN_CENTER);
@@ -540,6 +663,7 @@ static void rebuildClipRows(ClipState* st) {
         gtk_box_append(GTK_BOX(rowBox), delBtn);
 
         GtkWidget* row = gtk_list_box_row_new();
+        if (it.isPinned) gtk_widget_add_css_class(row, "clip-pinned");
         gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), rowBox);
         g_object_set_data(G_OBJECT(row), "clip-idx", GSIZE_TO_POINTER(i));
         gtk_list_box_append(st->listBox, row);
@@ -695,7 +819,13 @@ static void buildClipUi(ClipState* st) {
     gtk_widget_add_css_class(wipeBtn, "clip-pill");
     g_signal_connect(wipeBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
         auto* s = static_cast<ClipState*>(d);
-        runCapture("cliphist wipe 2>/dev/null");
+        if (s->pins.empty()) {
+            runCapture("cliphist wipe 2>/dev/null");
+        } else {
+            for (const auto& it : s->allItems) {
+                if (!it.isPinned) pipeToCmd("cliphist delete", it.rawLine + "\n");
+            }
+        }
         loadClipHistory(s);
     }), st);
 
@@ -749,7 +879,9 @@ void sl_clipboard_init(GtkApplication* app) {
     if (g_clip) return;
     g_clip = new ClipState();
     g_clip->app = app;
+    loadPins(g_clip);
     buildClipUi(g_clip);
+    loadClipHistory(g_clip);
 
     std::string sp = clipSockPath();
     unlink(sp.c_str());
