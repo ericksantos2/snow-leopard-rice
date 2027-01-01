@@ -726,12 +726,12 @@ button.lp-app-btn {
     min-height: 98px;
     transition: all 130ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-button.lp-app-btn:hover {
+window.lp-win:not(.lp-menu-open) button.lp-app-btn:hover {
     background: rgba(255, 255, 255, 0.16);
     border-color: rgba(255, 255, 255, 0.32);
     transform: translateY(-4px) scale(1.05);
 }
-button.lp-app-btn:active {
+window.lp-win:not(.lp-menu-open) button.lp-app-btn:active {
     transform: scale(0.96);
 }
 button.lp-app-btn.lp-drop-before {
@@ -743,10 +743,9 @@ button.lp-app-btn.lp-drop-after {
     box-shadow: inset -4px 0 0 )CSS" << base << R"CSS(;
 }
 button.lp-app-btn.lp-drop-merge {
-    background: rgba()CSS" << r << "," << g << "," << b << R"CSS(, 0.28);
-    border: 2px solid )CSS" << base << R"CSS(;
-    box-shadow: 0 0 0 4px rgba()CSS" << r << "," << g << "," << b << R"CSS(, 0.22);
-    transform: scale(1.08);
+    background: rgba()CSS" << r << "," << g << "," << b << R"CSS(, 0.30);
+    border: 1px solid )CSS" << base << R"CSS(;
+    box-shadow: inset 0 0 0 1px )CSS" << base << R"CSS(, 0 0 0 3px rgba()CSS" << r << "," << g << "," << b << R"CSS(, 0.22);
 }
 label.lp-app-lbl {
     color: #ffffff;
@@ -846,6 +845,7 @@ struct LaunchpadState {
     std::vector<AppGroup>   groups;
     std::vector<std::string> gridOrder; // "group:<name>" ou "app:<stem>"
     int             draggingKind = 0;   // 0=none, 1=app, 2=group
+    int             draggingFromGroup = -1;
     std::string     draggingKey;
     int             openGroupIdx = -1;
     bool            modalClosing = false;
@@ -1337,7 +1337,12 @@ static void showAppContextMenu(LaunchpadState* st, GtkWidget* anchor, size_t app
     }
 
     gtk_popover_set_child(GTK_POPOVER(pop), box);
-    g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover* p, gpointer) { gtk_widget_unparent(GTK_WIDGET(p)); }), nullptr);
+    if (st->window) gtk_widget_add_css_class(GTK_WIDGET(st->window), "lp-menu-open");
+    g_signal_connect(pop, "closed", G_CALLBACK(+[](GtkPopover* p, gpointer d) {
+        auto* s = static_cast<LaunchpadState*>(d);
+        if (s && s->window) gtk_widget_remove_css_class(GTK_WIDGET(s->window), "lp-menu-open");
+        gtk_widget_unparent(GTK_WIDGET(p));
+    }), st);
     gtk_popover_popup(GTK_POPOVER(pop));
 }
 
@@ -1427,6 +1432,7 @@ static GtkWidget* makeAppTile(LaunchpadState* st, size_t appIdx, int inGroupIdx)
             auto* c = static_cast<ClickCtx*>(d);
             const auto& a = c->st->apps[c->idx];
             c->st->draggingKind = 1;
+            c->st->draggingFromGroup = c->grp;
             c->st->draggingKey = "app:" + a.stem;
             if (a.texture) gtk_drag_source_set_icon(s, GDK_PAINTABLE(a.texture), 34, 34);
         }),
@@ -1436,6 +1442,7 @@ static GtkWidget* makeAppTile(LaunchpadState* st, size_t appIdx, int inGroupIdx)
     g_signal_connect(ds, "drag-end", G_CALLBACK(+[](GtkDragSource*, GdkDrag*, gboolean, gpointer d) {
         auto* s = static_cast<LaunchpadState*>(d);
         s->draggingKind = 0;
+        s->draggingFromGroup = -1;
         s->draggingKey.clear();
     }), st);
     gtk_widget_add_controller(btn, GTK_EVENT_CONTROLLER(ds));
@@ -1880,6 +1887,77 @@ static void openGroupModal(LaunchpadState* st, int groupIdx, GtkWidget* /*origin
         +[](gpointer d, GClosure*) { delete static_cast<ModalClick*>(d); },
         static_cast<GConnectFlags>(0));
     gtk_widget_add_controller(mbg, GTK_EVENT_CONTROLLER(mc));
+
+    // Arrastar um app de dentro do grupo para fora do card remove o app do grupo
+    GtkDropTarget* mdt = gtk_drop_target_new(G_TYPE_STRING, static_cast<GdkDragAction>(GDK_ACTION_MOVE | GDK_ACTION_COPY));
+    auto* mMotCtx = new ModalClick{st, card};
+    g_signal_connect_data(
+        mdt, "motion",
+        G_CALLBACK(+[](GtkDropTarget* self, double x, double y, gpointer d) -> GdkDragAction {
+            auto* c = static_cast<ModalClick*>(d);
+            if (c->st->draggingFromGroup < 0) return static_cast<GdkDragAction>(0);
+            GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
+            graphene_rect_t bounds{};
+            if (w && c->card && gtk_widget_compute_bounds(c->card, w, &bounds)) {
+                bool inside = (x >= bounds.origin.x && x <= bounds.origin.x + bounds.size.width &&
+                               y >= bounds.origin.y && y <= bounds.origin.y + bounds.size.height);
+                if (inside) return static_cast<GdkDragAction>(0);
+            }
+            return GDK_ACTION_MOVE;
+        }),
+        mMotCtx,
+        +[](gpointer d, GClosure*) { delete static_cast<ModalClick*>(d); },
+        static_cast<GConnectFlags>(0));
+    auto* mDropCtx = new ModalClick{st, card};
+    g_signal_connect_data(
+        mdt, "drop",
+        G_CALLBACK(+[](GtkDropTarget* self, const GValue* v, double x, double y, gpointer d) -> gboolean {
+            auto* c = static_cast<ModalClick*>(d);
+            if (!G_VALUE_HOLDS_STRING(v) || c->st->openGroupIdx < 0) return FALSE;
+            GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
+            graphene_rect_t bounds{};
+            if (w && c->card && gtk_widget_compute_bounds(c->card, w, &bounds)) {
+                bool inside = (x >= bounds.origin.x && x <= bounds.origin.x + bounds.size.width &&
+                               y >= bounds.origin.y && y <= bounds.origin.y + bounds.size.height);
+                if (inside) return FALSE;
+            }
+            std::string s = g_value_get_string(v);
+            if (s.rfind("SL_APP_PIN:", 0) != 0) return FALSE;
+            std::string stem = extractJsonStr(s, "stem", "");
+            if (stem.empty()) return FALSE;
+            int gIdx = c->st->openGroupIdx;
+            std::string groupKey = (gIdx >= 0 && gIdx < static_cast<int>(c->st->groups.size()))
+                ? ("group:" + c->st->groups[gIdx].name) : "";
+            removeAppFromAllGroups(c->st, stem);
+            saveGroups(c->st->groups);
+            // Coloca o app solto logo após o grupo na grade principal
+            syncGridOrder(c->st);
+            if (!groupKey.empty()) {
+                auto itG = std::find(c->st->gridOrder.begin(), c->st->gridOrder.end(), groupKey);
+                auto itA = std::find(c->st->gridOrder.begin(), c->st->gridOrder.end(), "app:" + stem);
+                if (itG != c->st->gridOrder.end() && itA != c->st->gridOrder.end()) {
+                    reorderGridEntry(c->st, "app:" + stem, groupKey, true);
+                } else {
+                    saveGridOrder(c->st->gridOrder);
+                }
+            } else {
+                saveGridOrder(c->st->gridOrder);
+            }
+            c->st->draggingKind = 0;
+            c->st->draggingFromGroup = -1;
+            c->st->draggingKey.clear();
+            if (gIdx < static_cast<int>(c->st->groups.size())) {
+                openGroupModal(c->st, gIdx, nullptr, false);
+            } else {
+                closeGroupModal(c->st, true);
+            }
+            rebuildGrid(c->st, gtk_editable_get_text(GTK_EDITABLE(c->st->searchEntry)));
+            return TRUE;
+        }),
+        mDropCtx,
+        +[](gpointer d, GClosure*) { delete static_cast<ModalClick*>(d); },
+        static_cast<GConnectFlags>(0));
+    gtk_widget_add_controller(mbg, GTK_EVENT_CONTROLLER(mdt));
 
     st->modalBg = mbg;
     st->modalCard = card;
