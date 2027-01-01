@@ -63,6 +63,10 @@ struct Settings {
     wallpaper_engine: String,
     #[serde(default)]
     wallpaper_slideshow_enabled: bool,
+    #[serde(default)]
+    wallpaper_slideshow_mode: String,
+    #[serde(default)]
+    wallpaper_slideshow_folder: String,
     #[serde(default = "default_wallpaper_slideshow_interval")]
     wallpaper_slideshow_interval: i32,
     #[serde(default)]
@@ -217,6 +221,8 @@ impl Default for Settings {
             wallpaper_folders: default_wallpaper_folders(),
             wallpaper_engine: default_wallpaper_engine(),
             wallpaper_slideshow_enabled: false,
+            wallpaper_slideshow_mode: "off".to_string(),
+            wallpaper_slideshow_folder: String::new(),
             wallpaper_slideshow_interval: default_wallpaper_slideshow_interval(),
             wallpaper_slideshow_list: Vec::new(),
             icon_theme: default_icon_theme(),
@@ -2467,28 +2473,58 @@ fn main() {
         }
 
         // Slideshow toggle + interval (min 30s)
+        let effective_slide_mode = |cfg: &Settings| -> String {
+            match cfg.wallpaper_slideshow_mode.as_str() {
+                "off" => "off".to_string(),
+                "images" => "images".to_string(),
+                "folder" => "folder".to_string(),
+                _ => {
+                    if cfg.wallpaper_slideshow_enabled {
+                        "images".to_string()
+                    } else {
+                        "off".to_string()
+                    }
+                }
+            }
+        };
+
+        let init_slide_mode = effective_slide_mode(&settings.borrow());
+
         let slide_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
         let slide_col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
         slide_col.set_hexpand(true);
-        let slide_lbl = gtk4::Label::new(Some("Slide de Wallpapers (Fade Suave)"));
+        let slide_lbl = gtk4::Label::new(Some(&tr_s(
+            &loc,
+            "wp.slide_title",
+            "Slide de Wallpapers (Fade Suave)",
+        )));
         slide_lbl.add_css_class("card-label");
         slide_lbl.set_halign(gtk4::Align::Start);
-        let slide_desc = gtk4::Label::new(Some(
-            "Clique nos wallpapers na ordem desejada. Segure Shift+Clique para selecionar um intervalo.",
-        ));
+        let slide_desc = gtk4::Label::new(None);
         slide_desc.add_css_class("card-desc");
         slide_desc.set_halign(gtk4::Align::Start);
         slide_desc.set_wrap(true);
         slide_col.append(&slide_lbl);
         slide_col.append(&slide_desc);
 
-        let slide_sw = gtk4::Switch::new();
-        slide_sw.set_active(settings.borrow().wallpaper_slideshow_enabled);
-        slide_sw.set_valign(gtk4::Align::Center);
+        let slide_opts_str: [String; 3] = [
+            tr_s(&loc, "wp.slide_mode_off", "Desligado"),
+            tr_s(&loc, "wp.slide_mode_images", "Selecionar imagens"),
+            tr_s(&loc, "wp.slide_mode_folder", "Selecionar pasta"),
+        ];
+        let slide_opts_refs: Vec<&str> = slide_opts_str.iter().map(|s| s.as_str()).collect();
+        let slide_dd = gtk4::DropDown::from_strings(&slide_opts_refs);
+        slide_dd.set_valign(gtk4::Align::Center);
+        slide_dd.set_selected(match init_slide_mode.as_str() {
+            "images" => 1,
+            "folder" => 2,
+            _ => 0,
+        });
 
-        let int_lbl = gtk4::Label::new(Some("Intervalo (s):"));
+        let int_lbl = gtk4::Label::new(Some(&tr_s(&loc, "wp.slide_interval", "Intervalo (s):")));
         int_lbl.add_css_class("card-desc");
         int_lbl.set_valign(gtk4::Align::Center);
+        int_lbl.set_visible(init_slide_mode != "off");
 
         let int_adj = gtk4::Adjustment::new(
             settings.borrow().wallpaper_slideshow_interval.max(30) as f64,
@@ -2500,29 +2536,49 @@ fn main() {
         );
         let int_spin = gtk4::SpinButton::new(Some(&int_adj), 1.0, 0);
         int_spin.set_valign(gtk4::Align::Center);
-        int_spin.set_sensitive(settings.borrow().wallpaper_slideshow_enabled);
+        int_spin.set_visible(init_slide_mode != "off");
 
         slide_row.append(&slide_col);
         slide_row.append(&int_lbl);
         slide_row.append(&int_spin);
-        slide_row.append(&slide_sw);
+        slide_row.append(&slide_dd);
         eng_card.append(&slide_row);
 
+        // Barra para modo "Selecionar imagens"
         let sel_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         let sel_status_lbl = gtk4::Label::new(None);
         sel_status_lbl.add_css_class("card-desc");
         sel_status_lbl.set_hexpand(true);
         sel_status_lbl.set_halign(gtk4::Align::Start);
 
-        let btn_sel_all = gtk4::Button::with_label("Selecionar Todos");
+        let btn_sel_all = gtk4::Button::with_label(&tr_s(&loc, "wp.slide_sel_all", "Selecionar Todos"));
         btn_sel_all.add_css_class("sec-btn");
-        let btn_sel_clear = gtk4::Button::with_label("Limpar Seleção");
+        let btn_sel_clear = gtk4::Button::with_label(&tr_s(&loc, "wp.slide_sel_clear", "Limpar Seleção"));
         btn_sel_clear.add_css_class("sec-btn");
 
         sel_bar.append(&sel_status_lbl);
         sel_bar.append(&btn_sel_all);
         sel_bar.append(&btn_sel_clear);
         eng_card.append(&sel_bar);
+
+        // Barra para modo "Selecionar pasta" (independente das Pastas de Wallpapers)
+        let slide_folder_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        let slide_folder_lbl = gtk4::Label::new(None);
+        slide_folder_lbl.add_css_class("card-desc");
+        slide_folder_lbl.set_hexpand(true);
+        slide_folder_lbl.set_halign(gtk4::Align::Start);
+        slide_folder_lbl.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+
+        let btn_pick_slide_folder = gtk4::Button::with_label(&tr_s(
+            &loc,
+            "wp.slide_pick_folder",
+            "Escolher Pasta...",
+        ));
+        btn_pick_slide_folder.add_css_class("sec-btn");
+        slide_folder_bar.append(&slide_folder_lbl);
+        slide_folder_bar.append(&btn_pick_slide_folder);
+        eng_card.append(&slide_folder_bar);
+
         wp_pane.append(&eng_card);
 
         // Wallpaper Folders Card (add/remove folders)
@@ -2568,40 +2624,99 @@ fn main() {
             "Nenhuma pasta adicionada. Clique em \"+ Adicionar Pasta\" para incluir wallpapers.",
         );
 
+        let slide_desc_off = tr_s(
+            &loc,
+            "wp.slide_desc_off",
+            "Exibe um único wallpaper fixo. Escolha \"Selecionar imagens\" ou \"Selecionar pasta\" para ativar o slide.",
+        );
+        let slide_desc_images = tr_s(
+            &loc,
+            "wp.slide_desc_images",
+            "Clique nos wallpapers abaixo na ordem desejada. Segure Shift+Clique para selecionar um intervalo.",
+        );
+        let slide_desc_folder = tr_s(
+            &loc,
+            "wp.slide_desc_folder",
+            "Sorteia automaticamente imagens diretamente da pasta escolhida (sem carregar miniaturas — ideal para milhares de imagens).",
+        );
+        let slide_folder_empty_txt = tr_s(
+            &loc,
+            "wp.slide_folder_empty",
+            "Nenhuma pasta selecionada para o slide.",
+        );
+
         let refresh_wp_badges: Rc<dyn Fn()> = {
             let st_b = settings.clone();
             let tiles_b = wp_tiles.clone();
             let status_b = sel_status_lbl.clone();
+            let desc_b = slide_desc.clone();
+            let int_lbl_b = int_lbl.clone();
+            let int_spin_b = int_spin.clone();
+            let sel_bar_b = sel_bar.clone();
+            let folder_bar_b = slide_folder_bar.clone();
+            let folder_lbl_b = slide_folder_lbl.clone();
+            let d_off = slide_desc_off.clone();
+            let d_img = slide_desc_images.clone();
+            let d_fld = slide_desc_folder.clone();
+            let fld_empty = slide_folder_empty_txt.clone();
             Rc::new(move || {
                 let cfg = st_b.borrow();
                 let active_wp = &cfg.wallpaper;
-                let slide_on = cfg.wallpaper_slideshow_enabled;
+                let mode = match cfg.wallpaper_slideshow_mode.as_str() {
+                    "off" => "off",
+                    "images" => "images",
+                    "folder" => "folder",
+                    _ => if cfg.wallpaper_slideshow_enabled { "images" } else { "off" },
+                };
                 let list = &cfg.wallpaper_slideshow_list;
-                if slide_on {
-                    status_b.set_text(&format!(
-                        "{} wallpaper(s) no slide (ordem numérica nos cards)",
-                        list.len()
-                    ));
-                } else {
-                    status_b.set_text(&format!(
-                        "Clique para definir o atual • {} marcado(s) para slide",
-                        list.len()
-                    ));
+
+                match mode {
+                    "images" => {
+                        desc_b.set_text(&d_img);
+                        int_lbl_b.set_visible(true);
+                        int_spin_b.set_visible(true);
+                        sel_bar_b.set_visible(true);
+                        folder_bar_b.set_visible(false);
+                        status_b.set_text(&format!(
+                            "{} wallpaper(s) no slide (ordem numérica nos cards)",
+                            list.len()
+                        ));
+                    }
+                    "folder" => {
+                        desc_b.set_text(&d_fld);
+                        int_lbl_b.set_visible(true);
+                        int_spin_b.set_visible(true);
+                        sel_bar_b.set_visible(false);
+                        folder_bar_b.set_visible(true);
+                        if cfg.wallpaper_slideshow_folder.is_empty() {
+                            folder_lbl_b.set_text(&fld_empty);
+                        } else {
+                            folder_lbl_b.set_text(&format!("📁 {}", cfg.wallpaper_slideshow_folder));
+                        }
+                    }
+                    _ => {
+                        desc_b.set_text(&d_off);
+                        int_lbl_b.set_visible(false);
+                        int_spin_b.set_visible(false);
+                        sel_bar_b.set_visible(false);
+                        folder_bar_b.set_visible(false);
+                    }
                 }
+
+                let slide_images = mode == "images";
                 for (p, btn, badge) in tiles_b.borrow().iter() {
-                    if let Some(pos) = list.iter().position(|x| x == p) {
-                        badge.set_text(&format!("{}", pos + 1));
-                        badge.set_visible(true);
-                        if slide_on {
-                            btn.add_css_class("selected");
-                        } else if p == active_wp {
+                    if slide_images {
+                        if let Some(pos) = list.iter().position(|x| x == p) {
+                            badge.set_text(&format!("{}", pos + 1));
+                            badge.set_visible(true);
                             btn.add_css_class("selected");
                         } else {
+                            badge.set_visible(false);
                             btn.remove_css_class("selected");
                         }
                     } else {
                         badge.set_visible(false);
-                        if !slide_on && p == active_wp {
+                        if mode == "off" && p == active_wp {
                             btn.add_css_class("selected");
                         } else {
                             btn.remove_css_class("selected");
@@ -2613,15 +2728,48 @@ fn main() {
 
         {
             let st_s = settings.clone();
-            let spin_s = int_spin.clone();
             let rfb = refresh_wp_badges.clone();
-            slide_sw.connect_state_set(move |_, active| {
-                st_s.borrow_mut().wallpaper_slideshow_enabled = active;
-                save_settings(&st_s.borrow());
-                spin_s.set_sensitive(active);
+            slide_dd.connect_selected_notify(move |dd| {
+                let mode = match dd.selected() {
+                    1 => "images",
+                    2 => "folder",
+                    _ => "off",
+                };
+                {
+                    let mut cfg = st_s.borrow_mut();
+                    cfg.wallpaper_slideshow_mode = mode.to_string();
+                    cfg.wallpaper_slideshow_enabled = mode != "off";
+                    save_settings(&cfg);
+                }
                 rfb();
                 run_apply_theme(&["--wallpaper-only", "--wallpaper-reload"]);
-                glib::Propagation::Proceed
+            });
+        }
+        {
+            let win_c = window.clone();
+            let st_f = settings.clone();
+            let rfb = refresh_wp_badges.clone();
+            let dlg_title = tr_s(&loc, "wp.slide_folder_dlg", "Selecionar Pasta para o Slide");
+            btn_pick_slide_folder.connect_clicked(move |_| {
+                let dlg = gtk4::FileDialog::builder().title(&dlg_title).build();
+                let st2 = st_f.clone();
+                let rfb2 = rfb.clone();
+                dlg.select_folder(Some(&win_c), gio::Cancellable::NONE, move |res| {
+                    if let Ok(file) = res {
+                        if let Some(path) = file.path() {
+                            let s = path.to_string_lossy().to_string();
+                            {
+                                let mut cfg = st2.borrow_mut();
+                                cfg.wallpaper_slideshow_folder = s;
+                                cfg.wallpaper_slideshow_mode = "folder".to_string();
+                                cfg.wallpaper_slideshow_enabled = true;
+                                save_settings(&cfg);
+                            }
+                            rfb2();
+                            run_apply_theme(&["--wallpaper-only", "--wallpaper-reload"]);
+                        }
+                    }
+                });
             });
         }
         {
@@ -2811,8 +2959,12 @@ fn main() {
                         .unwrap_or_default();
                     gest.connect_pressed(move |g, _, _, _| {
                         let shift = g.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
-                        let slide_on = st.borrow().wallpaper_slideshow_enabled;
-                        if shift {
+                        let slide_images = {
+                            let c = st.borrow();
+                            c.wallpaper_slideshow_mode == "images"
+                                || (c.wallpaper_slideshow_mode.is_empty() && c.wallpaper_slideshow_enabled)
+                        };
+                        if shift && slide_images {
                             let all_vec = all_p_c.borrow();
                             let start = last_c.get().unwrap_or(idx);
                             let mut cfg = st.borrow_mut();
@@ -2841,7 +2993,7 @@ fn main() {
                             return;
                         }
                         last_c.set(Some(idx));
-                        if slide_on {
+                        if slide_images {
                             {
                                 let mut cfg = st.borrow_mut();
                                 if let Some(pos) = cfg.wallpaper_slideshow_list.iter().position(|x| x == &fs_c) {

@@ -349,5 +349,18 @@
   "power.currently_bat": "Current source: On battery",
   "power.suspend_title": "Auto-Suspend & Menu Bar",
   "power.suspend_desc": "Inactivity timeout before automatically suspending the laptop.",
-  "power.show_bar": "Show battery icon in menu bar"
+  "power.show_bar": "Show battery icon in menu bar",
+  "wp.slide_title": "Wallpaper Slideshow (Smooth Fade)",
+  "wp.slide_mode_off": "Off",
+  "wp.slide_mode_images": "Select images",
+  "wp.slide_mode_folder": "Select folder",
+  "wp.slide_interval": "Interval (s):",
+  "wp.slide_sel_all": "Select All",
+  "wp.slide_sel_clear": "Clear Selection",
+  "wp.slide_pick_folder": "Choose Folder...",
+  "wp.slide_folder_dlg": "Select Slideshow Folder",
+  "wp.slide_folder_empty": "No folder selected for slideshow.",
+  "wp.slide_desc_off": "Displays a single static wallpaper. Choose \"Select images\" or \"Select folder\" to enable slideshow.",
+  "wp.slide_desc_images": "Click wallpapers below in the desired order. Hold Shift+Click to select a range.",
+  "wp.slide_desc_folder": "Automatically picks random images directly from the chosen folder (no thumbnails loaded — ideal for thousands of images)."
 }

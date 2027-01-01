@@ -1073,12 +1073,21 @@ static void openDesktopMenu(DesktopState* st, DeskMonitor* dm, double x, double 
     });
     {
         json cfg = loadSettingsJson();
-        bool slideOn = cfg.value("wallpaper_slideshow_enabled", false);
-        size_t slideCount = 0;
-        if (cfg.contains("wallpaper_slideshow_list") && cfg["wallpaper_slideshow_list"].is_array()) {
-            slideCount = cfg["wallpaper_slideshow_list"].size();
+        bool legacyOn = cfg.value("wallpaper_slideshow_enabled", false);
+        std::string mode = cfg.value("wallpaper_slideshow_mode", "");
+        if (mode != "off" && mode != "images" && mode != "folder") {
+            mode = legacyOn ? "images" : "off";
         }
-        if (slideOn && slideCount >= 2) {
+        bool canNext = false;
+        if (mode == "folder") {
+            std::string f = cfg.value("wallpaper_slideshow_folder", "");
+            canNext = !f.empty() && fs::is_directory(f);
+        } else if (mode == "images") {
+            if (cfg.contains("wallpaper_slideshow_list") && cfg["wallpaper_slideshow_list"].is_array()) {
+                canNext = cfg["wallpaper_slideshow_list"].size() >= 2;
+            }
+        }
+        if (canNext) {
             addCtxAction(box, pop, tr(st, "desktop.next_wp", "Próximo Wallpaper"), []() {
                 sl_wallpaper_next();
             });

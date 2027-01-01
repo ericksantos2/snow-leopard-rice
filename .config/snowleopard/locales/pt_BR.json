@@ -337,5 +337,18 @@
   "power.currently_bat": "Fonte atual: Na bateria",
   "power.suspend_title": "Suspensão Automática e Barra Superior",
   "power.suspend_desc": "Tempo de inatividade para suspender o notebook automaticamente.",
-  "power.show_bar": "Mostrar ícone da bateria na barra superior"
+  "power.show_bar": "Mostrar ícone da bateria na barra superior",
+  "wp.slide_title": "Slide de Wallpapers (Fade Suave)",
+  "wp.slide_mode_off": "Desligado",
+  "wp.slide_mode_images": "Selecionar imagens",
+  "wp.slide_mode_folder": "Selecionar pasta",
+  "wp.slide_interval": "Intervalo (s):",
+  "wp.slide_sel_all": "Selecionar Todos",
+  "wp.slide_sel_clear": "Limpar Seleção",
+  "wp.slide_pick_folder": "Escolher Pasta...",
+  "wp.slide_folder_dlg": "Selecionar Pasta para o Slide",
+  "wp.slide_folder_empty": "Nenhuma pasta selecionada para o slide.",
+  "wp.slide_desc_off": "Exibe um único wallpaper fixo. Escolha \"Selecionar imagens\" ou \"Selecionar pasta\" para ativar o slide.",
+  "wp.slide_desc_images": "Clique nos wallpapers abaixo na ordem desejada. Segure Shift+Clique para selecionar um intervalo.",
+  "wp.slide_desc_folder": "Sorteia automaticamente imagens diretamente da pasta escolhida (sem carregar miniaturas — ideal para milhares de imagens)."
 }

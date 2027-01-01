@@ -7,7 +7,12 @@
 
 #include "shell.hpp"
 
+#include <atomic>
+#include <deque>
+#include <dirent.h>
 #include <gtk4-layer-shell.h>
+#include <random>
+#include <thread>
 #include <unordered_map>
 
 namespace {
@@ -30,10 +35,15 @@ static GtkApplication* g_app = nullptr;
 static std::string g_imagePath;
 static std::string g_engine = "retina";
 static bool g_slideEnabled = false;
+static std::string g_slideMode = "off"; // "off" | "images" | "folder"
+static std::string g_slideFolder;
 static int g_slideInterval = 60;
 static std::vector<std::string> g_slideList;
 static size_t g_slideIndex = 0;
 static guint g_slideTimerId = 0;
+static std::atomic<uint64_t> g_folderPickGen{0};
+static std::atomic<bool> g_folderPickBusy{false};
+static std::deque<std::string> g_folderRecent;
 static int g_animFpsLimit = 0;
 static pid_t g_mpvPid = -1;
 static std::string g_mpvPath;
@@ -355,16 +365,149 @@ static void stopSlideshowTimer() {
     }
 }
 
+static bool isSupportedSlideMediaExt(const char* name, const std::string& engine) {
+    if (!name || name[0] == '.') return false;
+    const char* dot = std::strrchr(name, '.');
+    if (!dot || !dot[1]) return false;
+    char ext[16];
+    size_t i = 0;
+    for (const char* p = dot; *p && i + 1 < sizeof(ext); ++p, ++i) {
+        ext[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(*p)));
+    }
+    ext[i] = '\0';
+
+    if (std::strcmp(ext, ".jpg") == 0 || std::strcmp(ext, ".jpeg") == 0 ||
+        std::strcmp(ext, ".png") == 0 || std::strcmp(ext, ".webp") == 0 ||
+        std::strcmp(ext, ".bmp") == 0 || std::strcmp(ext, ".avif") == 0) {
+        return true;
+    }
+    if (engine == "gif" && (std::strcmp(ext, ".gif") == 0 || std::strcmp(ext, ".apng") == 0)) {
+        return true;
+    }
+    if (engine == "video" &&
+        (std::strcmp(ext, ".mp4") == 0 || std::strcmp(ext, ".mkv") == 0 ||
+         std::strcmp(ext, ".mov") == 0 || std::strcmp(ext, ".webm") == 0 ||
+         std::strcmp(ext, ".m4v") == 0)) {
+        return true;
+    }
+    return false;
+}
+
+// Reservoir sampling O(1) de memória usando opendir/readdir (sem stat por arquivo).
+// Suporta pastas com centenas de milhares de imagens sem travar a interface.
+static std::string pickRandomFromFolder(const std::string& rootDir,
+                                        const std::string& engine,
+                                        const std::vector<std::string>& avoid) {
+    if (rootDir.empty()) return "";
+    std::mt19937_64 rng(std::random_device{}() ^ static_cast<uint64_t>(g_get_monotonic_time()));
+
+    std::string chosen;
+    std::string fallbackChosen;
+    uint64_t count = 0;
+    uint64_t fallbackCount = 0;
+
+    std::vector<std::string> stack;
+    stack.push_back(rootDir);
+
+    while (!stack.empty()) {
+        std::string dirPath = std::move(stack.back());
+        stack.pop_back();
+
+        DIR* dir = opendir(dirPath.c_str());
+        if (!dir) continue;
+
+        struct dirent* ent = nullptr;
+        while ((ent = readdir(dir)) != nullptr) {
+            const char* nm = ent->d_name;
+            if (!nm || nm[0] == '.') continue;
+
+            unsigned char dt = ent->d_type;
+            if (dt == DT_DIR) {
+                // Evita profundidade infinita em árvores gigantes (limite razoável de 64k subpastas na pilha)
+                if (stack.size() < 65536) {
+                    stack.push_back(dirPath + "/" + nm);
+                }
+                continue;
+            }
+            if (dt != DT_REG && dt != DT_LNK && dt != DT_UNKNOWN) continue;
+            if (!isSupportedSlideMediaExt(nm, engine)) continue;
+
+            std::string full = dirPath + "/" + nm;
+            bool isRecent = (std::find(avoid.begin(), avoid.end(), full) != avoid.end());
+            if (!isRecent) {
+                ++count;
+                std::uniform_int_distribution<uint64_t> dist(0, count - 1);
+                if (dist(rng) == 0) chosen = std::move(full);
+            } else if (count == 0) {
+                ++fallbackCount;
+                std::uniform_int_distribution<uint64_t> dist(0, fallbackCount - 1);
+                if (dist(rng) == 0) fallbackChosen = std::move(full);
+            }
+        }
+        closedir(dir);
+    }
+
+    return !chosen.empty() ? chosen : fallbackChosen;
+}
+
+static void triggerAsyncFolderPick(bool fade) {
+    if (g_slideMode != "folder" || g_slideFolder.empty()) return;
+    if (g_folderPickBusy.exchange(true)) return;
+
+    uint64_t gen = g_folderPickGen.load();
+    std::string folder = g_slideFolder;
+    std::string engine = g_engine;
+    std::vector<std::string> avoid(g_folderRecent.begin(), g_folderRecent.end());
+    if (!g_imagePath.empty()) avoid.push_back(g_imagePath);
+
+    std::thread([gen, folder, engine, avoid, fade]() {
+        std::string picked = pickRandomFromFolder(folder, engine, avoid);
+        struct PickResult {
+            uint64_t gen;
+            std::string path;
+            bool fade;
+        };
+        auto* res = new PickResult{gen, std::move(picked), fade};
+        g_idle_add(+[](gpointer d) -> gboolean {
+            auto* r = static_cast<PickResult*>(d);
+            g_folderPickBusy.store(false);
+            if (r->gen == g_folderPickGen.load() && g_slideMode == "folder" && !r->path.empty()) {
+                if (fs::exists(r->path)) {
+                    g_folderRecent.push_back(r->path);
+                    while (g_folderRecent.size() > 16) g_folderRecent.pop_front();
+                    applyActiveWallpaper(r->path, r->fade);
+                }
+            }
+            delete r;
+            return G_SOURCE_REMOVE;
+        }, res);
+    }).detach();
+}
+
 static void loadWallpaperSettings() {
     json cfg = loadSettingsJson();
     std::string eng = cfg.value("wallpaper_engine", "retina");
     if (eng != "retina" && eng != "gif" && eng != "video") eng = "retina";
     g_engine = eng;
     g_animFpsLimit = cfg.value("anim_fps_limit", 0);
-    g_slideEnabled = cfg.value("wallpaper_slideshow_enabled", false);
+
+    bool legacyEnabled = cfg.value("wallpaper_slideshow_enabled", false);
+    std::string mode = cfg.value("wallpaper_slideshow_mode", "");
+    if (mode != "off" && mode != "images" && mode != "folder") {
+        mode = legacyEnabled ? "images" : "off";
+    }
+    std::string prevFolder = g_slideFolder;
+    g_slideMode = mode;
+    g_slideEnabled = (g_slideMode != "off");
+    g_slideFolder = cfg.value("wallpaper_slideshow_folder", "");
+    if (g_slideFolder != prevFolder) {
+        g_folderRecent.clear();
+        g_folderPickGen.fetch_add(1);
+    }
+
     g_slideInterval = std::max(30, cfg.value("wallpaper_slideshow_interval", 60));
     g_slideList.clear();
-    if (cfg.contains("wallpaper_slideshow_list") && cfg["wallpaper_slideshow_list"].is_array()) {
+    if (g_slideMode == "images" && cfg.contains("wallpaper_slideshow_list") && cfg["wallpaper_slideshow_list"].is_array()) {
         for (const auto& item : cfg["wallpaper_slideshow_list"]) {
             if (item.is_string()) {
                 std::string p = item.get<std::string>();
@@ -376,23 +519,35 @@ static void loadWallpaperSettings() {
 
 static void startSlideshowTimerIfNeeded() {
     stopSlideshowTimer();
-    if (!g_slideEnabled || g_slideList.size() < 2) return;
-    g_slideTimerId = g_timeout_add_seconds(static_cast<guint>(std::max(30, g_slideInterval)), +[](gpointer) -> gboolean {
-        if (!g_slideEnabled || g_slideList.size() < 2) {
-            g_slideTimerId = 0;
-            return G_SOURCE_REMOVE;
-        }
-        g_slideIndex = (g_slideIndex + 1) % g_slideList.size();
-        const std::string& nextWp = g_slideList[g_slideIndex];
-        applyActiveWallpaper(nextWp, true);
-        return G_SOURCE_CONTINUE;
-    }, nullptr);
+    if (g_slideMode == "images") {
+        if (g_slideList.size() < 2) return;
+        g_slideTimerId = g_timeout_add_seconds(static_cast<guint>(std::max(30, g_slideInterval)), +[](gpointer) -> gboolean {
+            if (g_slideMode != "images" || g_slideList.size() < 2) {
+                g_slideTimerId = 0;
+                return G_SOURCE_REMOVE;
+            }
+            g_slideIndex = (g_slideIndex + 1) % g_slideList.size();
+            const std::string& nextWp = g_slideList[g_slideIndex];
+            applyActiveWallpaper(nextWp, true);
+            return G_SOURCE_CONTINUE;
+        }, nullptr);
+    } else if (g_slideMode == "folder") {
+        if (g_slideFolder.empty() || !fs::is_directory(g_slideFolder)) return;
+        g_slideTimerId = g_timeout_add_seconds(static_cast<guint>(std::max(30, g_slideInterval)), +[](gpointer) -> gboolean {
+            if (g_slideMode != "folder" || g_slideFolder.empty()) {
+                g_slideTimerId = 0;
+                return G_SOURCE_REMOVE;
+            }
+            triggerAsyncFolderPick(true);
+            return G_SOURCE_CONTINUE;
+        }, nullptr);
+    }
 }
 
 static std::string resolveInitialWallpaper(const char* initial_path) {
     if (initial_path && *initial_path && fs::exists(initial_path))
         return std::string(initial_path);
-    if (g_slideEnabled && !g_slideList.empty())
+    if (g_slideMode == "images" && !g_slideList.empty())
         return g_slideList[0];
     json cfg = loadSettingsJson();
     std::string wp = cfg.value("wallpaper", "");
@@ -429,6 +584,9 @@ extern "C" void sl_wallpaper_init(GtkApplication* app, const char* initial_path)
     }
     syncMonitors();
     applyActiveWallpaper(g_imagePath, false);
+    if (g_slideMode == "folder" && !g_slideFolder.empty() && fs::is_directory(g_slideFolder)) {
+        triggerAsyncFolderPick(false);
+    }
     startSlideshowTimerIfNeeded();
 }
 
@@ -445,10 +603,15 @@ extern "C" void sl_wallpaper_set(const char* image_path) {
 }
 
 extern "C" void sl_wallpaper_next() {
-    if (!g_slideEnabled || g_slideList.size() < 2) {
-        loadWallpaperSettings();
+    loadWallpaperSettings();
+    if (g_slideMode == "folder") {
+        if (!g_slideFolder.empty() && fs::is_directory(g_slideFolder)) {
+            triggerAsyncFolderPick(true);
+            startSlideshowTimerIfNeeded();
+        }
+        return;
     }
-    if (!g_slideEnabled || g_slideList.size() < 2) return;
+    if (g_slideMode != "images" || g_slideList.size() < 2) return;
     g_slideIndex = (g_slideIndex + 1) % g_slideList.size();
     const std::string& nextWp = g_slideList[g_slideIndex];
     applyActiveWallpaper(nextWp, true);
@@ -457,9 +620,23 @@ extern "C" void sl_wallpaper_next() {
 
 extern "C" void sl_wallpaper_reload() {
     std::string prev = g_imagePath;
+    std::string prevMode = g_slideMode;
+    std::string prevFolder = g_slideFolder;
     loadWallpaperSettings();
+
+    if (g_slideMode == "folder") {
+        if (!g_slideFolder.empty() && fs::is_directory(g_slideFolder)) {
+            bool needPick = (prevMode != "folder") || (g_slideFolder != prevFolder) || prev.empty();
+            if (needPick) {
+                triggerAsyncFolderPick(!prev.empty());
+            }
+        }
+        startSlideshowTimerIfNeeded();
+        return;
+    }
+
     std::string target = prev;
-    if (g_slideEnabled && !g_slideList.empty()) {
+    if (g_slideMode == "images" && !g_slideList.empty()) {
         if (std::find(g_slideList.begin(), g_slideList.end(), target) == g_slideList.end()) {
             target = g_slideList[0];
             g_slideIndex = 0;
@@ -474,6 +651,7 @@ extern "C" void sl_wallpaper_reload() {
 }
 
 extern "C" void sl_wallpaper_shutdown() {
+    g_folderPickGen.fetch_add(1);
     stopSlideshowTimer();
     stopMpvpaper();
     for (auto& [_, mw] : g_monitors) destroyMonitorWp(mw);
