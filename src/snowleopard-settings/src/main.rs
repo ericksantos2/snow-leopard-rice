@@ -3596,10 +3596,15 @@ fn main() {
                 if let Some(bm) = fresh_map.get("blur_mode").and_then(|v| v.as_str()) {
                     s.blur_mode = bm.to_string();
                 }
+                if let Some(fps) = fresh_map.get("anim_fps_limit").and_then(|v| v.as_i64()) {
+                    s.anim_fps_limit = fps as i32;
+                }
                 for key in [
                     "power_profile_preference",
                     "power_saver_blur_action",
                     "power_saver_prev_blur",
+                    "power_saver_fps_limit",
+                    "power_saver_prev_fps",
                     "power_profile_on_ac",
                     "power_profile_on_battery",
                     "auto_suspend_minutes",

@@ -1,3 +1,4 @@
+use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
 use serde_json::Value;
@@ -45,9 +46,57 @@ fn signal_waybar_battery() {
         .spawn();
 }
 
-fn run_apply_blur() {
+fn run_apply_theme(args: &[&str]) {
     let bin = home_dir().join(".local/bin/snowleopard-apply-theme");
-    let _ = Command::new(bin).arg("--apply-blur").spawn();
+    let _ = Command::new(bin).args(args).spawn();
+}
+
+fn ensure_polkit_agent() {
+    let running = Command::new("pgrep")
+        .args([
+            "-f",
+            "polkit.*authentication-agent|lxpolkit|mate-polkit|xfce-polkit|hyprpolkitagent",
+        ])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if running {
+        return;
+    }
+    for cand in [
+        "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1",
+        "/usr/libexec/polkit-gnome-authentication-agent-1",
+        "/usr/lib/polkit-kde-authentication-agent-1",
+        "/usr/libexec/polkit-kde-authentication-agent-1",
+    ] {
+        if Path::new(cand).is_file() {
+            if Command::new(cand).spawn().is_ok() {
+                std::thread::sleep(Duration::from_millis(350));
+            }
+            break;
+        }
+    }
+}
+
+fn detect_monitor_max_hz() -> i32 {
+    let mut max_hz = 0;
+    if let Some(display) = gdk::Display::default() {
+        let monitors = display.monitors();
+        for i in 0..monitors.n_items() {
+            if let Some(obj) = monitors.item(i) {
+                if let Ok(mon) = obj.downcast::<gdk::Monitor>() {
+                    let mhz = mon.refresh_rate();
+                    if mhz > 0 {
+                        let hz = (mhz + 500) / 1000;
+                        if hz > max_hz {
+                            max_hz = hz;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if max_hz > 0 { max_hz } else { 60 }
 }
 
 fn read_trimmed(p: impl AsRef<Path>) -> String {
@@ -406,6 +455,8 @@ fn apply_cpufreq_profile(profile: &str) -> Result<(), String> {
         return Err("pkexec não encontrado para alterar o CPU governor.".into());
     }
 
+    ensure_polkit_agent();
+
     let mut cmd = String::new();
     if !target_gov.is_empty() {
         cmd.push_str(&format!(
@@ -421,14 +472,23 @@ fn apply_cpufreq_profile(profile: &str) -> Result<(), String> {
         ));
     }
 
-    let st = Command::new("pkexec")
+    let out = Command::new("pkexec")
         .args(["sh", "-c", &cmd])
-        .status()
+        .output()
         .map_err(|e| e.to_string())?;
-    if st.success() {
+    if out.status.success() {
         Ok(())
     } else {
-        Err("Autenticação cancelada ou falha ao aplicar governor.".into())
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if stderr.contains("No authentication agent") {
+            Err("Agente Polkit não encontrado. Instale 'polkit-gnome' e reinicie a sessão.".into())
+        } else if stderr.contains("dismissed") || out.status.code() == Some(126) {
+            Err("Autenticação cancelada.".into())
+        } else if !stderr.is_empty() {
+            Err(stderr)
+        } else {
+            Err("Autenticação cancelada ou falha ao aplicar governor.".into())
+        }
     }
 }
 
@@ -470,18 +530,24 @@ fn apply_backend_profile(kind: &str, profile: &str) -> Result<(), String> {
             if fs::write("/sys/firmware/acpi/platform_profile", format!("{val}\n")).is_ok() {
                 Ok(())
             } else if has_command("pkexec") {
-                let st = Command::new("pkexec")
+                ensure_polkit_agent();
+                let out = Command::new("pkexec")
                     .args([
                         "sh",
                         "-c",
                         &format!("echo {val} > /sys/firmware/acpi/platform_profile"),
                     ])
-                    .status()
+                    .output()
                     .map_err(|e| e.to_string())?;
-                if st.success() {
+                if out.status.success() {
                     Ok(())
                 } else {
-                    Err("Autenticação cancelada.".into())
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    if stderr.contains("No authentication agent") {
+                        Err("Agente Polkit não encontrado. Instale 'polkit-gnome' e reinicie a sessão.".into())
+                    } else {
+                        Err("Autenticação cancelada.".into())
+                    }
                 }
             } else {
                 Err("Sem permissão para alterar platform_profile.".into())
@@ -492,9 +558,8 @@ fn apply_backend_profile(kind: &str, profile: &str) -> Result<(), String> {
     }
 }
 
-/// Sincroniza `blur_mode` conforme `power_saver_blur_action` ("keep" | "static" | "off").
-/// Retorna `Some(novo_blur_mode)` se o blur foi alterado.
-fn sync_eco_blur_for_profile(profile: &str) -> Option<String> {
+/// Sincroniza `blur_mode` e `anim_fps_limit` conforme as regras de Economia de Energia.
+fn sync_eco_overrides_for_profile(profile: &str) {
     let mut cfg = read_json_map();
     let blur_mode = cfg
         .get("blur_mode")
@@ -516,12 +581,26 @@ fn sync_eco_blur_for_profile(profile: &str) -> Option<String> {
         .unwrap_or("")
         .to_string();
 
+    let anim_fps = cfg
+        .get("anim_fps_limit")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0) as i32;
+    let saver_fps = cfg
+        .get("power_saver_fps_limit")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(-1) as i32;
+    let prev_fps = cfg
+        .get("power_saver_prev_fps")
+        .and_then(|v| v.as_i64())
+        .map(|v| v as i32);
+
     cfg.insert(
         "power_profile_preference".into(),
         Value::String(profile.to_string()),
     );
 
-    let mut new_blur: Option<String> = None;
+    let mut changed_blur = false;
+    let mut changed_fps = false;
 
     if profile == "power-saver" {
         match blur_action {
@@ -531,44 +610,68 @@ fn sync_eco_blur_for_profile(profile: &str) -> Option<String> {
                         cfg.insert("power_saver_prev_blur".into(), Value::String(blur_mode.clone()));
                     }
                     cfg.insert("blur_mode".into(), Value::String("off".into()));
-                    new_blur = Some("off".into());
+                    changed_blur = true;
                 }
             }
             "static" => {
                 if blur_mode == "dynamic" {
                     cfg.insert("power_saver_prev_blur".into(), Value::String("dynamic".into()));
                     cfg.insert("blur_mode".into(), Value::String("static".into()));
-                    new_blur = Some("static".into());
+                    changed_blur = true;
                 } else if blur_mode == "off" && !prev_blur.is_empty() {
                     cfg.insert("blur_mode".into(), Value::String("static".into()));
                     if prev_blur == "static" {
                         cfg.remove("power_saver_prev_blur");
                     }
-                    new_blur = Some("static".into());
+                    changed_blur = true;
                 }
             }
             _ => {
-                // "keep"
                 if (prev_blur == "dynamic" || prev_blur == "static") && blur_mode != prev_blur {
                     cfg.insert("blur_mode".into(), Value::String(prev_blur.clone()));
-                    new_blur = Some(prev_blur);
+                    changed_blur = true;
                 }
                 cfg.remove("power_saver_prev_blur");
             }
         }
+
+        if saver_fps > 0 {
+            if anim_fps != saver_fps {
+                if prev_fps.is_none() {
+                    cfg.insert("power_saver_prev_fps".into(), Value::Number(anim_fps.into()));
+                }
+                cfg.insert("anim_fps_limit".into(), Value::Number(saver_fps.into()));
+                changed_fps = true;
+            }
+        } else if let Some(pf) = prev_fps {
+            if anim_fps != pf {
+                cfg.insert("anim_fps_limit".into(), Value::Number(pf.into()));
+                changed_fps = true;
+            }
+            cfg.remove("power_saver_prev_fps");
+        }
     } else {
         if (prev_blur == "dynamic" || prev_blur == "static") && blur_mode != prev_blur {
             cfg.insert("blur_mode".into(), Value::String(prev_blur.clone()));
-            new_blur = Some(prev_blur);
+            changed_blur = true;
         }
         cfg.remove("power_saver_prev_blur");
+
+        if let Some(pf) = prev_fps {
+            if anim_fps != pf {
+                cfg.insert("anim_fps_limit".into(), Value::Number(pf.into()));
+                changed_fps = true;
+            }
+            cfg.remove("power_saver_prev_fps");
+        }
     }
 
     write_json_map(&cfg);
-    if new_blur.is_some() {
-        run_apply_blur();
+    if changed_blur {
+        run_apply_theme(&["--apply-blur"]);
+    } else if changed_fps {
+        run_apply_theme(&[]);
     }
-    new_blur
 }
 
 fn format_backend_summary(pb: &PowerBackendInfo, loc: &HashMap<String, String>) -> String {
@@ -760,7 +863,7 @@ where
                     busy_poll.set(false);
                     match res {
                         Ok(pb_after) => {
-                            let _ = sync_eco_blur_for_profile(&target_poll);
+                            sync_eco_overrides_for_profile(&target_poll);
                             let fresh_cfg = read_json_map();
                             sync_poll(&fresh_cfg);
                             send_battery_cmd("reload");
@@ -882,7 +985,7 @@ where
             // Se já estiver em power-saver, aplica a nova regra de blur na hora
             let pb_now = read_power_backend();
             if pb_now.current == "power-saver" {
-                let _ = sync_eco_blur_for_profile("power-saver");
+                sync_eco_overrides_for_profile("power-saver");
             }
             let fresh_cfg = read_json_map();
             sync_c(&fresh_cfg);
@@ -901,6 +1004,83 @@ where
         blur_btns.borrow_mut().push((bid.to_string(), b));
     }
     edit_card.append(&blur_flow);
+
+    // Sub-seção: FPS das Animações em Economia de Energia
+    let fps_sep = gtk4::Separator::new(gtk4::Orientation::Horizontal);
+    fps_sep.set_margin_top(6);
+    fps_sep.set_margin_bottom(2);
+    edit_card.append(&fps_sep);
+
+    let fps_t = gtk4::Label::new(Some(&tr_s(
+        loc,
+        "power.fps_action_title",
+        "FPS das Animações em Economia de Energia",
+    )));
+    fps_t.add_css_class("card-label");
+    fps_t.set_halign(gtk4::Align::Start);
+    let fps_d = gtk4::Label::new(Some(&tr_s(
+        loc,
+        "power.fps_action_desc",
+        "Limita o FPS das animações da interface (Dock, Launchpad e wallpaper) ao ativar Economia de Energia e restaura automaticamente ao sair.",
+    )));
+    fps_d.add_css_class("card-desc");
+    fps_d.set_halign(gtk4::Align::Start);
+    fps_d.set_wrap(true);
+    edit_card.append(&fps_t);
+    edit_card.append(&fps_d);
+
+    let max_hz = detect_monitor_max_hz();
+    let mut fps_specs: Vec<(i32, String)> = vec![
+        (-1, tr_s(loc, "power.fps_keep", "Não alterar")),
+    ];
+    if max_hz > 120 {
+        fps_specs.push((120, "120 FPS".into()));
+    }
+    if max_hz > 60 {
+        fps_specs.push((60, "60 FPS".into()));
+    }
+    fps_specs.push((30, "30 FPS".into()));
+
+    let fps_cols = (fps_specs.len() as u32).clamp(2, 4);
+    let fps_flow = gtk4::FlowBox::new();
+    fps_flow.set_selection_mode(gtk4::SelectionMode::None);
+    fps_flow.set_homogeneous(true);
+    fps_flow.set_min_children_per_line(fps_cols);
+    fps_flow.set_max_children_per_line(fps_cols);
+    fps_flow.set_column_spacing(8);
+    fps_flow.set_row_spacing(8);
+
+    let fps_btns: Rc<RefCell<Vec<(i32, gtk4::Button)>>> = Rc::new(RefCell::new(Vec::new()));
+    for (fval, flbl) in fps_specs {
+        let b = gtk4::Button::with_label(&flbl);
+        b.add_css_class("choice-card");
+        let f_btns_c = fps_btns.clone();
+        let sync_c = sync_cb.clone();
+        b.connect_clicked(move |_| {
+            let mut cfg = read_json_map();
+            cfg.insert("power_saver_fps_limit".into(), Value::Number(fval.into()));
+            write_json_map(&cfg);
+
+            let pb_now = read_power_backend();
+            if pb_now.current == "power-saver" {
+                sync_eco_overrides_for_profile("power-saver");
+            }
+            let fresh_cfg = read_json_map();
+            sync_c(&fresh_cfg);
+            send_battery_cmd("reload");
+
+            for (v2, b2) in f_btns_c.borrow().iter() {
+                if *v2 == fval {
+                    b2.add_css_class("selected");
+                } else {
+                    b2.remove_css_class("selected");
+                }
+            }
+        });
+        fps_flow.insert(&b, -1);
+        fps_btns.borrow_mut().push((fval, b));
+    }
+    edit_card.append(&fps_flow);
     pane.append(&edit_card);
 
     // =========================================================================
@@ -1167,6 +1347,7 @@ where
         let pf_backend_lbl = pf_backend_lbl.clone();
         let prof_btns = prof_btns.clone();
         let blur_btns = blur_btns.clone();
+        let fps_btns = fps_btns.clone();
         let ac_btns = ac_btns.clone();
         let bat_btns = bat_btns.clone();
         let susp_btns = susp_btns.clone();
@@ -1194,6 +1375,18 @@ where
                 .unwrap_or("static");
             for (id, b) in blur_btns.borrow().iter() {
                 if id == blur_act {
+                    b.add_css_class("selected");
+                } else {
+                    b.remove_css_class("selected");
+                }
+            }
+
+            let saver_fps = cfg
+                .get("power_saver_fps_limit")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(-1) as i32;
+            for (v, b) in fps_btns.borrow().iter() {
+                if *v == saver_fps {
                     b.add_css_class("selected");
                 } else {
                     b.remove_css_class("selected");

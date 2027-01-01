@@ -360,6 +360,25 @@ static void signalWaybarBattery() {
     spawnDetached("pkill -RTMIN+11 -x waybar 2>/dev/null || true");
 }
 
+static void ensurePolkitAgent() {
+    if (std::system("pgrep -f 'polkit.*authentication-agent|lxpolkit|mate-polkit|xfce-polkit|hyprpolkitagent' >/dev/null 2>&1") == 0) {
+        return;
+    }
+    const char* candidates[] = {
+        "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1",
+        "/usr/libexec/polkit-gnome-authentication-agent-1",
+        "/usr/lib/polkit-kde-authentication-agent-1",
+        "/usr/libexec/polkit-kde-authentication-agent-1",
+    };
+    for (const char* p : candidates) {
+        if (access(p, X_OK) == 0) {
+            spawnArgv({p});
+            usleep(350000);
+            break;
+        }
+    }
+}
+
 // Aplica governor/EPP no sysfs (com suporte a amd-pstate-epp, intel_pstate e acpi-cpufreq).
 static void applyCpufreqProfile(const std::string& profile, bool allowPkexec) {
     std::string availGovs = readTrimmedFile("/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors");
@@ -419,6 +438,7 @@ static void applyCpufreqProfile(const std::string& profile, bool allowPkexec) {
     }
 
     if (allowPkexec && hasCommand("pkexec")) {
+        ensurePolkitAgent();
         std::string cmd;
         if (!targetGov.empty()) {
             cmd += "for f in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do [ -w \"$f\" ] && echo "
@@ -433,16 +453,22 @@ static void applyCpufreqProfile(const std::string& profile, bool allowPkexec) {
     }
 }
 
-// Modo econômico inteligente no blur (configurável via power_saver_blur_action: "keep" | "static" | "off"):
-// - Ao entrar em "power-saver": aplica a ação escolhida e salva o blur_mode anterior em power_saver_prev_blur.
-// - Ao sair de "power-saver": restaura o blur_mode anterior caso tenha sido alterado automaticamente.
+// Modo econômico inteligente no blur e FPS das animações:
+// - blur: configurável via power_saver_blur_action ("keep" | "static" | "off")
+// - FPS:  configurável via power_saver_fps_limit (-1 = manter, >0 = limite em FPS)
+// Ao sair de "power-saver", restaura automaticamente os valores anteriores salvos.
 static void syncEcoBlurForProfile(const std::string& profile) {
     json cfg = loadSettingsJson();
     std::string blurMode   = cfg.value("blur_mode", "static");
     std::string blurAction = cfg.value("power_saver_blur_action", "static");
     if (blurAction != "keep" && blurAction != "static" && blurAction != "off") blurAction = "static";
     std::string prevBlur   = cfg.value("power_saver_prev_blur", "");
+    int animFps            = cfg.value("anim_fps_limit", 0);
+    int saverFps           = cfg.value("power_saver_fps_limit", -1);
+    bool hasPrevFps        = cfg.contains("power_saver_prev_fps") && cfg["power_saver_prev_fps"].is_number_integer();
+    int prevFps            = hasPrevFps ? cfg["power_saver_prev_fps"].get<int>() : 0;
     bool changedBlur = false;
+    bool changedFps  = false;
 
     cfg["power_profile_preference"] = profile;
 
@@ -471,6 +497,20 @@ static void syncEcoBlurForProfile(const std::string& profile) {
             }
             if (cfg.contains("power_saver_prev_blur")) cfg.erase("power_saver_prev_blur");
         }
+
+        if (saverFps > 0) {
+            if (animFps != saverFps) {
+                if (!hasPrevFps) cfg["power_saver_prev_fps"] = animFps;
+                cfg["anim_fps_limit"] = saverFps;
+                changedFps = true;
+            }
+        } else if (hasPrevFps) {
+            if (animFps != prevFps) {
+                cfg["anim_fps_limit"] = prevFps;
+                changedFps = true;
+            }
+            cfg.erase("power_saver_prev_fps");
+        }
     } else {
         if ((prevBlur == "dynamic" || prevBlur == "static") && blurMode != prevBlur) {
             cfg["blur_mode"] = prevBlur;
@@ -479,12 +519,21 @@ static void syncEcoBlurForProfile(const std::string& profile) {
         if (cfg.contains("power_saver_prev_blur")) {
             cfg.erase("power_saver_prev_blur");
         }
+        if (hasPrevFps) {
+            if (animFps != prevFps) {
+                cfg["anim_fps_limit"] = prevFps;
+                changedFps = true;
+            }
+            cfg.erase("power_saver_prev_fps");
+        }
     }
 
     saveSettingsJson(cfg);
+    std::string applyBin = homeDir() + "/.local/bin/snowleopard-apply-theme";
     if (changedBlur) {
-        std::string applyBin = homeDir() + "/.local/bin/snowleopard-apply-theme";
         spawnArgv({applyBin, "--apply-blur"});
+    } else if (changedFps) {
+        spawnArgv({applyBin});
     }
 }
 
@@ -504,6 +553,7 @@ static void applyPowerProfile(const PowerBackend& pb, const std::string& profile
             std::ofstream out("/sys/firmware/acpi/platform_profile");
             if (out) out << val << "\n";
         } else if (allowPkexec && hasCommand("pkexec")) {
+            ensurePolkitAgent();
             spawnArgv({"pkexec", "sh", "-c", "echo " + val + " > /sys/firmware/acpi/platform_profile"});
         }
     } else if (pb.kind == "cpufreq") {

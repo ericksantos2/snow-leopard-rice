@@ -339,7 +339,7 @@ EOF
             gtk4 gtk4-layer-shell cairo gdk-pixbuf2 pango
             python python-gobject python-cairo
             ffmpeg wlr-randr grim slurp swappy wl-clipboard cliphist
-            xdg-desktop-portal inter-font ttf-jetbrains-mono-nerd
+            xdg-desktop-portal polkit-gnome inter-font ttf-jetbrains-mono-nerd
         )
 
         # Áudio: respeita PulseAudio se já estiver instalado (evita conflito com pipewire-pulse/wireplumber)
