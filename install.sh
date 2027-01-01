@@ -1711,6 +1711,23 @@ IMEOF
             "${gs_prefix[@]}" gsettings set org.gnome.desktop.interface cursor-size 24 2>/dev/null || true
             "${gs_prefix[@]}" gsettings set org.gnome.desktop.interface icon-theme 'WhiteSur-dark' 2>/dev/null || true
         fi
+        # Impede que daemons concorrentes (dunst, mako, swaync) sejam ativados via D-Bus/systemd
+        # e roubem org.freedesktop.Notifications do snowleopard-shell durante reinícios da sessão.
+        for notif_svc in dunst.service mako.service swaync.service; do
+            if [[ -f "/usr/lib/systemd/user/${notif_svc}" || -f "/lib/systemd/user/${notif_svc}" || -f "/etc/systemd/user/${notif_svc}" ]]; then
+                if command -v systemctl >/dev/null 2>&1; then
+                    systemctl --user stop "$notif_svc" >/dev/null 2>&1 || true
+                    systemctl --user mask "$notif_svc" >/dev/null 2>&1 || true
+                fi
+                if [[ ! -L "${HOME}/.config/systemd/user/${notif_svc}" ]]; then
+                    mkdir -p "${HOME}/.config/systemd/user"
+                    ln -sf /dev/null "${HOME}/.config/systemd/user/${notif_svc}"
+                fi
+            fi
+        done
+        for notif_bin in dunst mako swaync; do
+            pkill -x "$notif_bin" >/dev/null 2>&1 || true
+        done
     fi
 
     # --------------------------------------------------------------------------
