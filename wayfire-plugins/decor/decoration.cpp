@@ -1,4 +1,5 @@
 #include <cmath>
+#include <wayfire/nonstd/wlroots-full.hpp>
 #include <wayfire/per-output-plugin.hpp>
 #include <wayfire/view.hpp>
 #include <wayfire/workarea.hpp>
@@ -21,6 +22,30 @@ class wayfire_decoration : public wf::plugin_interface_t
 {
     wf::view_matcher_t ignore_views{"decoration/ignore_views"};
     wf::view_matcher_t forced_views{"decoration/forced_views"};
+    wf::option_wrapper_t<double> touchpad_scroll_speed{"input/touchpad_scroll_speed"};
+
+    // Contorna bug upstream do Wayfire 0.11.0 em wf::pointing_device_t::get_scroll_speed,
+    // que checa WLR_INPUT_DEVICE_TABLET_PAD (4) em vez de WLR_INPUT_DEVICE_POINTER (1) para
+    // eventos WL_POINTER_AXIS_SOURCE_FINGER, ignorando input/touchpad_scroll_speed.
+    wf::signal::connection_t<wf::input_event_signal<wlr_pointer_axis_event>> on_pointer_axis =
+        [this] (wf::input_event_signal<wlr_pointer_axis_event> *ev)
+    {
+        if (!ev || !ev->event || !ev->event->pointer)
+        {
+            return;
+        }
+        if (ev->event->source == WL_POINTER_AXIS_SOURCE_FINGER &&
+            ev->event->pointer->base.type == WLR_INPUT_DEVICE_POINTER)
+        {
+            double factor = touchpad_scroll_speed;
+            if (factor >= 0.0 && std::abs(factor - 1.0) > 1e-4)
+            {
+                ev->event->delta *= factor;
+                ev->event->delta_discrete = static_cast<int32_t>(
+                    std::lround(static_cast<double>(ev->event->delta_discrete) * factor));
+            }
+        }
+    };
 
     wf::signal::connection_t<wf::txn::new_transaction_signal> on_new_tx =
         [=] (wf::txn::new_transaction_signal *ev)
@@ -87,6 +112,7 @@ class wayfire_decoration : public wf::plugin_interface_t
         wf::get_core().connect(&on_decoration_state_changed);
         wf::get_core().tx_manager->connect(&on_new_tx);
         wf::get_core().connect(&on_view_tiled);
+        wf::get_core().connect(&on_pointer_axis);
 
         for (auto& view : wf::get_core().get_all_views())
         {

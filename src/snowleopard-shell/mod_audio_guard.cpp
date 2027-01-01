@@ -120,17 +120,31 @@ static void applySavedForIndex(const std::string& idxStr) {
 
 static bool readDefaultSinkVolume(int& outPct, bool& outMuted) {
     std::string raw = runCapture("wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null");
-    if (raw.empty()) return false;
-    // Expected format: "Volume: 0.30" or "Volume: 0.30 [MUTED]"
-    auto pos = raw.find(':');
-    if (pos == std::string::npos) return false;
-    // Locale-independent float parse (LC_ALL=pt_BR.UTF-8 uses ',' while wpctl prints '.')
-    std::istringstream iss(raw.substr(pos + 1));
-    iss.imbue(std::locale::classic());
-    double val = 0.0;
-    if (!(iss >> val)) return false;
-    outPct = std::clamp(static_cast<int>(std::lround(val * 100.0)), 0, 150);
-    outMuted = (raw.find("MUTED") != std::string::npos);
+    if (!raw.empty()) {
+        // Expected format: "Volume: 0.30" or "Volume: 0.30 [MUTED]"
+        auto pos = raw.find(':');
+        if (pos != std::string::npos) {
+            // Locale-independent float parse (LC_ALL=pt_BR.UTF-8 uses ',' while wpctl prints '.')
+            std::istringstream iss(raw.substr(pos + 1));
+            iss.imbue(std::locale::classic());
+            double val = 0.0;
+            if (iss >> val) {
+                outPct = std::clamp(static_cast<int>(std::lround(val * 100.0)), 0, 150);
+                outMuted = (raw.find("MUTED") != std::string::npos);
+                return true;
+            }
+        }
+    }
+
+    // Fallback universal para PulseAudio (e PipeWire via pipewire-pulse)
+    std::string vRaw = runCapture("LC_ALL=C pactl get-sink-volume @DEFAULT_SINK@ 2>/dev/null");
+    if (vRaw.empty()) return false;
+    std::smatch m;
+    std::regex pctPat(R"((\d+)%)");
+    if (!std::regex_search(vRaw, m, pctPat)) return false;
+    outPct = std::clamp(std::stoi(m[1].str()), 0, 150);
+    std::string mRaw = runCapture("LC_ALL=C pactl get-sink-mute @DEFAULT_SINK@ 2>/dev/null");
+    outMuted = (mRaw.find("yes") != std::string::npos);
     return true;
 }
 

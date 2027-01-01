@@ -326,9 +326,20 @@ EOF
             wayfire waybar hyprlock kitty nemo nemo-fileroller ffmpegthumbnailer playerctl
             gtk4 gtk4-layer-shell cairo gdk-pixbuf2 pango
             python python-gobject python-cairo
-            wireplumber pipewire ffmpeg wlr-randr grim slurp swappy wl-clipboard cliphist
+            ffmpeg wlr-randr grim slurp swappy wl-clipboard cliphist
             xdg-desktop-portal inter-font ttf-jetbrains-mono-nerd
         )
+
+        # Áudio: respeita PulseAudio se já estiver instalado (evita conflito com pipewire-pulse/wireplumber)
+        if command -v pacman >/dev/null 2>&1; then
+            if pacman -Qi pulseaudio >/dev/null 2>&1; then
+                runtime_pkgs+=(libpulse)
+            else
+                runtime_pkgs+=(wireplumber pipewire pipewire-pulse)
+            fi
+        else
+            runtime_pkgs+=(wireplumber pipewire)
+        fi
 
         # Detecta notebook (bateria real do sistema, ignorando periféricos HID)
         local is_laptop=0
@@ -1026,10 +1037,10 @@ def merge_add_missing(local, template):
     return local
 
 merged = merge_add_missing(prev, new)
-# Garante que módulos novos da barra (ex.: custom/wifi, custom/bluetooth, custom/battery)
+# Garante que módulos novos da barra (ex.: custom/wifi, custom/bluetooth, custom/battery, pulseaudio)
 # sejam inseridos em modules-right durante atualizações sem perder a ordem customizada.
 if isinstance(merged.get("modules-right"), list) and isinstance(new.get("modules-right"), list):
-    mr = list(merged["modules-right"])
+    mr = ["pulseaudio" if m == "wireplumber" else m for m in merged["modules-right"]]
     tpl_mr = new["modules-right"]
     for idx, mod in enumerate(tpl_mr):
         if mod not in mr:

@@ -147,6 +147,7 @@ widget:hover #custom-ws4,
 #custom-wifi,
 #custom-bluetooth,
 #custom-battery,
+#pulseaudio,
 #wireplumber,
 #clock,
 #custom-search,
@@ -167,6 +168,9 @@ widget:hover #custom-bluetooth,
 widget:hover #custom-battery,
 #custom-battery:hover,
 #custom-battery.sl-hover,
+widget:hover #pulseaudio,
+#pulseaudio:hover,
+#pulseaudio.sl-hover,
 widget:hover #wireplumber,
 #wireplumber:hover,
 #wireplumber.sl-hover,
@@ -235,12 +239,14 @@ widget:hover #custom-battery.hidden,
     box-shadow: none;
 }
 
+#pulseaudio,
 #wireplumber {
     font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
     font-size: 19px;
     padding: 0 10px;
 }
 
+#pulseaudio.muted,
 #wireplumber.muted {
     color: #6a7280;
 }

@@ -25,7 +25,7 @@
         "custom/wifi",
         "custom/bluetooth",
         "custom/battery",
-        "wireplumber",
+        "pulseaudio",
         "clock",
         "custom/search",
         "custom/notifications"
@@ -139,30 +139,23 @@
         "cursor": false,
         "on-click": "__HOME__/.local/bin/snowleopard-battery --toggle"
     },
-    "wireplumber": {
+    "pulseaudio": {
         "format": "{icon}",
         "format-muted": "󰖁",
-        "format-muted-zero": "󰖁",
-        "format-muted-low": "󰖁",
-        "format-muted-high": "󰖁",
-        "format-zero": "󰕿",
-        "format-low": "󰖀",
-        "format-high": "󰕾",
-        "states": {
-            "zero": 0,
-            "low": 1,
-            "high": 50
+        "format-icons": {
+            "default": [
+                "󰕿",
+                "󰖀",
+                "󰕾"
+            ]
         },
-        "format-icons": [
-            "󰖀",
-            "󰕾"
-        ],
+        "scroll-step": 5,
         "cursor": false,
         "tooltip": false,
         "on-click": "__HOME__/.config/waybar/scripts/volume-popover.py",
-        "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
-        "on-scroll-up": "wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+",
-        "on-scroll-down": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"
+        "on-click-right": "sh -c 'wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle 2>/dev/null || pactl set-sink-mute @DEFAULT_SINK@ toggle'",
+        "on-scroll-up": "sh -c 'wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+ 2>/dev/null || pactl set-sink-volume @DEFAULT_SINK@ +5%'",
+        "on-scroll-down": "sh -c 'wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- 2>/dev/null || pactl set-sink-volume @DEFAULT_SINK@ -5%'"
     },
     "clock": {
         "locale": "pt_BR.UTF-8",
