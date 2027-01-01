@@ -166,7 +166,7 @@ static void watcherLoop() {
     readDefaultSinkVolume(lastPct, lastMuted);
 
     while (!g_stop.load()) {
-        FILE* fp = popen("pactl subscribe 2>/dev/null", "r");
+        FILE* fp = popen("LC_ALL=C LANG=C pactl subscribe 2>/dev/null", "r");
         if (!fp) {
             sleep(2);
             continue;

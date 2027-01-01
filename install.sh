@@ -1121,6 +1121,13 @@ for sec in new_ord:
             prev_sec[sec].append(line)
             prev_keys[sec].add(k)
             added.append(f"[{sec}] {k}")
+        elif sec == "command" and k in ("command_volume_up", "command_volume_down", "command_mute"):
+            # Migra binds antigas somente-wpctl para fallback universal wpctl || pactl (suporta PulseAudio)
+            for idx_l, existing_line in enumerate(prev_sec[sec]):
+                if re.match(rf"^\s*{re.escape(k)}\s*=\s*wpctl\b", existing_line):
+                    prev_sec[sec][idx_l] = line
+                    added.append(f"[{sec}] {k} (atualizado para wpctl || pactl)")
+                    break
 
 out_lines: list[str] = []
 out_lines.extend(prev_pre)
