@@ -65,6 +65,7 @@ main() {
     local WITH_NEMO_EXTRAS=0
     local WITH_BLUETOOTH=0
     local WITH_NVIDIA_PRIME=0
+    local WITH_NETWORK_SHARE=0
     local NO_MENU=0
 
     log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -126,6 +127,7 @@ Outras opções:
   --with-nemo-extras      Ao final, instala folder-color-nemo (pastas coloridas) via AUR (yay/paru)
   --with-bluetooth        Ao final, executa sudo snowleopard-install-bluetooth (bluez + bluetooth.service)
   --with-nvidia-prime     Ao final, executa sudo snowleopard-install-nvidia-prime (GPU híbrida + RTD3)
+  --with-network-share    Ao final, executa sudo snowleopard-install-network-share (Samba + nemo-share)
   --no-menu               Não exibe o menu interativo de extras ao final da instalação
   -h, --help              Mostra esta ajuda
 
@@ -253,6 +255,10 @@ EOF
                 ;;
             --with-nvidia-prime)
                 WITH_NVIDIA_PRIME=1
+                shift
+                ;;
+            --with-network-share)
+                WITH_NETWORK_SHARE=1
                 shift
                 ;;
             --no-menu)
@@ -1692,7 +1698,7 @@ IMEOF
         if [[ "$DRY_RUN" -eq 1 || "$NO_MENU" -eq 1 ]]; then
             return 0
         fi
-        if [[ "$WITH_SDDM" -eq 1 || "$WITH_BOOT" -eq 1 || "$WITH_SAFE_SESSION" -eq 1 || "$WITH_CEDILLA" -eq 1 || "$WITH_NEMO_EXTRAS" -eq 1 || "$WITH_BLUETOOTH" -eq 1 || "$WITH_NVIDIA_PRIME" -eq 1 ]]; then
+        if [[ "$WITH_SDDM" -eq 1 || "$WITH_BOOT" -eq 1 || "$WITH_SAFE_SESSION" -eq 1 || "$WITH_CEDILLA" -eq 1 || "$WITH_NEMO_EXTRAS" -eq 1 || "$WITH_BLUETOOTH" -eq 1 || "$WITH_NVIDIA_PRIME" -eq 1 || "$WITH_NETWORK_SHARE" -eq 1 ]]; then
             return 0
         fi
         if [[ ! -r /dev/tty || ! -w /dev/tty ]]; then
@@ -1707,10 +1713,11 @@ IMEOF
             "Pastas coloridas no Nemo: folder-color-nemo (AUR)"
             "Instalar e ativar Bluetooth: bluez + bluez-utils (requer sudo)"
             "GPU Híbrida NVIDIA: PRIME Offload + economia RTD3 (requer sudo)"
+            "Compartilhamento de pastas na rede: Samba + nemo-share (requer sudo)"
         )
-        local selected=(0 0 0 0 0 0 0)
+        local selected=(0 0 0 0 0 0 0 0)
         local cursor=0
-        local total_rows=8   # 7 opções + 1 botão Finalizar/Aplicar
+        local total_rows=9   # 8 opções + 1 botão Finalizar/Aplicar
         local drawn=0
 
         # Garante restauração do cursor se usuário cancelar com Ctrl+C
@@ -1721,18 +1728,18 @@ IMEOF
 
         draw_menu() {
             if [[ "$drawn" -eq 1 ]]; then
-                # Volta para o início do bloco do menu (3 cabeçalho + 8 linhas + 1 rodapé = 12 linhas)
-                printf '\033[12A' >/dev/tty
+                # Volta para o início do bloco do menu (3 cabeçalho + 9 linhas + 1 rodapé = 13 linhas)
+                printf '\033[13A' >/dev/tty
             fi
             drawn=1
 
-            local sel_count=$(( selected[0] + selected[1] + selected[2] + selected[3] + selected[4] + selected[5] + selected[6] ))
+            local sel_count=$(( selected[0] + selected[1] + selected[2] + selected[3] + selected[4] + selected[5] + selected[6] + selected[7] ))
             printf '\r\033[2K\033[1;36m┌────────────────────────────────────────────────────────────────────┐\033[0m\n' >/dev/tty
             printf '\r\033[2K\033[1;36m│  Extras opcionais pós-instalação                                   │\033[0m\n' >/dev/tty
             printf '\r\033[2K\033[1;36m└────────────────────────────────────────────────────────────────────┘\033[0m\n' >/dev/tty
 
             local i mark prefix color_on color_off
-            for i in 0 1 2 3 4 5 6; do
+            for i in 0 1 2 3 4 5 6 7; do
                 if [[ "${selected[$i]}" -eq 1 ]]; then
                     mark="\033[1;32m[x]\033[0m"
                 else
@@ -1759,7 +1766,7 @@ IMEOF
                 action_label="Aplicar ${sel_count} extras selecionados e finalizar"
             fi
 
-            if [[ "$cursor" -eq 7 ]]; then
+            if [[ "$cursor" -eq 8 ]]; then
                 printf '\r\033[2K  \033[1;34m❯\033[0m \033[1;32m→ %s\033[0m\n' "$action_label" >/dev/tty
             else
                 printf '\r\033[2K    \033[2m→ %s\033[0m\n' "$action_label" >/dev/tty
@@ -1783,7 +1790,7 @@ IMEOF
                     cursor=$(( (cursor - 1 + total_rows) % total_rows ))
                     ;;
                 ' ')
-                    if [[ "$cursor" -lt 7 ]]; then
+                    if [[ "$cursor" -lt 8 ]]; then
                         selected[$cursor]=$(( 1 - selected[$cursor] ))
                     fi
                     ;;
@@ -1792,7 +1799,7 @@ IMEOF
                     break
                     ;;
                 'q'|'Q')
-                    selected=(0 0 0 0 0 0 0)
+                    selected=(0 0 0 0 0 0 0 0)
                     break
                     ;;
                 $'\x1b')
@@ -1808,7 +1815,7 @@ IMEOF
                         fi
                     else
                         # Esc puro -> pular
-                        selected=(0 0 0 0 0 0 0)
+                        selected=(0 0 0 0 0 0 0 0)
                         break
                     fi
                     ;;
@@ -1825,6 +1832,7 @@ IMEOF
         WITH_NEMO_EXTRAS="${selected[4]}"
         WITH_BLUETOOTH="${selected[5]}"
         WITH_NVIDIA_PRIME="${selected[6]}"
+        WITH_NETWORK_SHARE="${selected[7]}"
     }
 
     show_post_install_menu
@@ -1905,6 +1913,15 @@ IMEOF
         fi
     fi
 
+    if [[ "$WITH_NETWORK_SHARE" -eq 1 ]]; then
+        log "Configurando compartilhamento de pastas na rede (Samba + nemo-share, requer sudo)..."
+        if [[ "$DRY_RUN" -eq 0 && ! -t 0 && -r /dev/tty ]]; then
+            sudo "${HOME}/.local/bin/snowleopard-install-network-share" </dev/tty
+        else
+            run_cmd sudo "${HOME}/.local/bin/snowleopard-install-network-share"
+        fi
+    fi
+
     echo ""
     if [[ "$IS_UPDATE" -eq 1 ]]; then
         log "Atualização concluída (${INSTALLED_VERSION:-anterior} → ${RESOLVED_TAG})!"
@@ -1920,6 +1937,7 @@ IMEOF
         echo "      sudo ~/.local/bin/snowleopard-install-boot"
         echo "      sudo ~/.local/bin/snowleopard-install-bluetooth"
         echo "      sudo ~/.local/bin/snowleopard-install-nvidia-prime"
+        echo "      sudo ~/.local/bin/snowleopard-install-network-share"
         echo "      ~/.local/bin/snowleopard-install-safe-session"
     fi
 }
