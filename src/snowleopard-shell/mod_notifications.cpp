@@ -330,7 +330,7 @@ window.banner-window box.banner-card {
     border-radius: 14px;
     border: 1px solid rgba(255, 255, 255, 0.78);
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.20), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-    margin: 18px 24px 28px 24px;
+    margin: 18px 18px 28px 24px;
     padding: 10px 12px;
 }
 )CSS";
@@ -543,7 +543,7 @@ struct NcState {
     GtkLabel*   bannerBodyLbl  = nullptr;
     guint       banAnimId      = 0;
     guint       banHideTid     = 0;
-    double      banCurMargin   = -360.0;
+    double      banCurMargin   = -390.0;
     double      banAnimFrom    = -360.0;
     double      banAnimTo      = 0.0;
     gint64      banAnimStartUs = 0;
@@ -1027,7 +1027,7 @@ static void bannerAnimateHide(NcState* st) {
         g_source_remove(st->banHideTid);
         st->banHideTid = 0;
     }
-    bannerStartSlide(st, -400.0, 190.0, true);
+    bannerStartSlide(st, -390.0, 190.0, true);
 }
 
 static void showBanner(NcState* st, const NotifItem& item) {
@@ -1053,14 +1053,14 @@ static void showBanner(NcState* st, const NotifItem& item) {
     gtk_widget_set_visible(GTK_WIDGET(st->bannerBodyLbl), !item.body.empty());
 
     if (!gtk_widget_get_visible(GTK_WIDGET(st->bannerWin))) {
-        st->banCurMargin = -400.0;
+        st->banCurMargin = -390.0;
         if (gtk_layer_is_supported()) {
-            gtk_layer_set_margin(st->bannerWin, GTK_LAYER_SHELL_EDGE_RIGHT, -400);
+            gtk_layer_set_margin(st->bannerWin, GTK_LAYER_SHELL_EDGE_RIGHT, -390);
         }
         gtk_widget_set_visible(GTK_WIDGET(st->bannerWin), TRUE);
     }
     gtk_window_present(st->bannerWin);
-    bannerStartSlide(st, -12.0, 210.0, false);
+    bannerStartSlide(st, 0.0, 210.0, false);
     st->banHideTid = g_timeout_add(4500, +[](gpointer d) -> gboolean {
         auto* s = static_cast<NcState*>(d);
         s->banHideTid = 0;
@@ -2630,7 +2630,7 @@ static void buildUi(NcState* st) {
     gtk_widget_add_css_class(bWin, "banner-window");
     gtk_window_set_decorated(st->bannerWin, FALSE);
     gtk_window_set_resizable(st->bannerWin, FALSE);
-    gtk_window_set_default_size(st->bannerWin, 392, -1);
+    gtk_window_set_default_size(st->bannerWin, 386, -1);
 
     if (gtk_layer_is_supported()) {
         gtk_layer_init_for_window(st->bannerWin);
@@ -2639,7 +2639,7 @@ static void buildUi(NcState* st) {
         gtk_layer_set_anchor(st->bannerWin, GTK_LAYER_SHELL_EDGE_TOP, TRUE);
         gtk_layer_set_anchor(st->bannerWin, GTK_LAYER_SHELL_EDGE_RIGHT, TRUE);
         gtk_layer_set_margin(st->bannerWin, GTK_LAYER_SHELL_EDGE_TOP, 20);
-        gtk_layer_set_margin(st->bannerWin, GTK_LAYER_SHELL_EDGE_RIGHT, -400);
+        gtk_layer_set_margin(st->bannerWin, GTK_LAYER_SHELL_EDGE_RIGHT, -390);
         gtk_layer_set_exclusive_zone(st->bannerWin, -1);
         gtk_layer_set_keyboard_mode(st->bannerWin, GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
     }
