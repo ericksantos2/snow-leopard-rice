@@ -355,6 +355,7 @@
   "wp.slide_mode_images": "Select images",
   "wp.slide_mode_folder": "Select folder",
   "wp.slide_interval": "Interval (s):",
+  "wp.slide_random": "Random order",
   "wp.slide_sel_all": "Select All",
   "wp.slide_sel_clear": "Clear Selection",
   "wp.slide_pick_folder": "Choose Folder...",

@@ -343,6 +343,7 @@
   "wp.slide_mode_images": "Selecionar imagens",
   "wp.slide_mode_folder": "Selecionar pasta",
   "wp.slide_interval": "Intervalo (s):",
+  "wp.slide_random": "Ordem aleatória",
   "wp.slide_sel_all": "Selecionar Todos",
   "wp.slide_sel_clear": "Limpar Seleção",
   "wp.slide_pick_folder": "Escolher Pasta...",

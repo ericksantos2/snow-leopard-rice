@@ -610,21 +610,77 @@ struct SliderThrottle {
         }
     }
 
-    void attachToScale(GtkWidget* scale) {
-        GtkEventController* legacy = gtk_event_controller_legacy_new();
-        gtk_event_controller_set_propagation_phase(legacy, GTK_PHASE_CAPTURE);
-        g_signal_connect(legacy, "event", G_CALLBACK(+[](GtkEventControllerLegacy*, GdkEvent* ev, gpointer d) -> gboolean {
-            auto* t = static_cast<SliderThrottle*>(d);
-            GdkEventType et = gdk_event_get_event_type(ev);
-            if (et == GDK_BUTTON_PRESS || et == GDK_TOUCH_BEGIN) {
-                t->dragging = true;
-            } else if (et == GDK_BUTTON_RELEASE || et == GDK_TOUCH_END || et == GDK_TOUCH_CANCEL) {
-                t->dragging = false;
-                t->flush();
+    void attachToScale(GtkWidget* scale, double knobWidth = 18.0) {
+        // Arraste direto 1:1 com o ponteiro do mouse (evita drift/fine-tune do GtkRange no GTK4).
+        struct DragCtx {
+            SliderThrottle* throttle;
+            GtkWidget*      scale;
+            double          knobWidth;
+            double          startX = 0.0;
+        };
+        auto* ctx = new DragCtx{this, scale, knobWidth, 0.0};
+
+        auto applyPointerX = [](DragCtx* c, double x) {
+            if (!c || !c->scale) return;
+            double w = static_cast<double>(gtk_widget_get_width(c->scale));
+            double kw = std::min(c->knobWidth, w * 0.5);
+            double usable = std::max(1.0, w - kw);
+            double ratio = std::clamp((x - kw * 0.5) / usable, 0.0, 1.0);
+            GtkAdjustment* adj = gtk_range_get_adjustment(GTK_RANGE(c->scale));
+            if (!adj) return;
+            double lo = gtk_adjustment_get_lower(adj);
+            double hi = gtk_adjustment_get_upper(adj);
+            double val = lo + ratio * (hi - lo);
+            gtk_range_set_value(GTK_RANGE(c->scale), val);
+        };
+
+        GtkGesture* drag = gtk_gesture_drag_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(drag), GDK_BUTTON_PRIMARY);
+        gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(drag), GTK_PHASE_CAPTURE);
+        g_object_set_data_full(G_OBJECT(drag), "sl-drag-ctx", ctx, +[](gpointer p) {
+            delete static_cast<DragCtx*>(p);
+        });
+
+        g_signal_connect(drag, "drag-begin", G_CALLBACK(+[](GtkGestureDrag* g, double sx, double, gpointer d) {
+            auto* c = static_cast<DragCtx*>(d);
+            c->startX = sx;
+            c->throttle->dragging = true;
+            gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+            double w = static_cast<double>(gtk_widget_get_width(c->scale));
+            double kw = std::min(c->knobWidth, w * 0.5);
+            double usable = std::max(1.0, w - kw);
+            double ratio = std::clamp((sx - kw * 0.5) / usable, 0.0, 1.0);
+            GtkAdjustment* adj = gtk_range_get_adjustment(GTK_RANGE(c->scale));
+            if (adj) {
+                double lo = gtk_adjustment_get_lower(adj);
+                double hi = gtk_adjustment_get_upper(adj);
+                gtk_range_set_value(GTK_RANGE(c->scale), lo + ratio * (hi - lo));
             }
-            return FALSE;
-        }), this);
-        gtk_widget_add_controller(scale, legacy);
+        }), ctx);
+
+        g_signal_connect(drag, "drag-update", G_CALLBACK(+[](GtkGestureDrag*, double ox, double, gpointer d) {
+            auto* c = static_cast<DragCtx*>(d);
+            double x = c->startX + ox;
+            double w = static_cast<double>(gtk_widget_get_width(c->scale));
+            double kw = std::min(c->knobWidth, w * 0.5);
+            double usable = std::max(1.0, w - kw);
+            double ratio = std::clamp((x - kw * 0.5) / usable, 0.0, 1.0);
+            GtkAdjustment* adj = gtk_range_get_adjustment(GTK_RANGE(c->scale));
+            if (adj) {
+                double lo = gtk_adjustment_get_lower(adj);
+                double hi = gtk_adjustment_get_upper(adj);
+                gtk_range_set_value(GTK_RANGE(c->scale), lo + ratio * (hi - lo));
+            }
+        }), ctx);
+
+        g_signal_connect(drag, "drag-end", G_CALLBACK(+[](GtkGestureDrag*, double, double, gpointer d) {
+            auto* c = static_cast<DragCtx*>(d);
+            c->throttle->dragging = false;
+            c->throttle->flush();
+        }), ctx);
+
+        (void)applyPointerX;
+        gtk_widget_add_controller(scale, GTK_EVENT_CONTROLLER(drag));
 
         GtkEventController* key = gtk_event_controller_key_new();
         gtk_event_controller_set_propagation_phase(key, GTK_PHASE_CAPTURE);
@@ -970,7 +1026,7 @@ static void refreshVolumePopover(VolumePopoverState* st) {
                 gtk_box_append(GTK_BOX(top), mbtn);
                 gtk_box_append(GTK_BOX(item), top);
 
-                GtkAdjustment* aAdj = gtk_adjustment_new(entry.volume, 0, 100, 2, 5, 0);
+                GtkAdjustment* aAdj = gtk_adjustment_new(entry.volume, 0, 100, 1, 5, 0);
                 GtkWidget* sc = gtk_scale_new(GTK_ORIENTATION_HORIZONTAL, aAdj);
                 gtk_scale_set_draw_value(GTK_SCALE(sc), FALSE);
                 gtk_widget_set_hexpand(sc, TRUE);
@@ -993,7 +1049,7 @@ static void refreshVolumePopover(VolumePopoverState* st) {
                 rowSt->throttle.applyFn = [rowSt](int v) {
                     applyAppAudioAsync(rowSt->key, rowSt->name, v, rowSt->mute);
                 };
-                rowSt->throttle.attachToScale(sc);
+                rowSt->throttle.attachToScale(sc, 13.0);
                 g_object_set_data_full(G_OBJECT(item), "sl-app-row", rowSt, +[](gpointer d) {
                     delete static_cast<AppMixerRowState*>(d);
                 });
@@ -1130,7 +1186,7 @@ extern "C" void sl_volume_init(GtkApplication* app) {
     gtk_box_append(GTK_BOX(hdr), st->muteBtn);
     gtk_box_append(GTK_BOX(st->card), hdr);
 
-    st->adj = gtk_adjustment_new(50, 0, 100, 2, 5, 0);
+    st->adj = gtk_adjustment_new(50, 0, 100, 1, 5, 0);
     st->slider = gtk_scale_new(GTK_ORIENTATION_HORIZONTAL, st->adj);
     gtk_scale_set_draw_value(GTK_SCALE(st->slider), FALSE);
     gtk_widget_set_hexpand(st->slider, TRUE);
@@ -1183,7 +1239,7 @@ extern "C" void sl_volume_init(GtkApplication* app) {
     gtk_box_append(GTK_BOX(micHdr), st->micMuteBtn);
     gtk_box_append(GTK_BOX(st->card), micHdr);
 
-    st->micAdj = gtk_adjustment_new(100, 0, 100, 2, 5, 0);
+    st->micAdj = gtk_adjustment_new(100, 0, 100, 1, 5, 0);
     st->micSlider = gtk_scale_new(GTK_ORIENTATION_HORIZONTAL, st->micAdj);
     gtk_scale_set_draw_value(GTK_SCALE(st->micSlider), FALSE);
     gtk_widget_set_hexpand(st->micSlider, TRUE);

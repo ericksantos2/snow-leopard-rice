@@ -67,6 +67,8 @@ struct Settings {
     wallpaper_slideshow_mode: String,
     #[serde(default)]
     wallpaper_slideshow_folder: String,
+    #[serde(default)]
+    wallpaper_slideshow_random: bool,
     #[serde(default = "default_wallpaper_slideshow_interval")]
     wallpaper_slideshow_interval: i32,
     #[serde(default)]
@@ -223,6 +225,7 @@ impl Default for Settings {
             wallpaper_slideshow_enabled: false,
             wallpaper_slideshow_mode: "off".to_string(),
             wallpaper_slideshow_folder: String::new(),
+            wallpaper_slideshow_random: false,
             wallpaper_slideshow_interval: default_wallpaper_slideshow_interval(),
             wallpaper_slideshow_list: Vec::new(),
             icon_theme: default_icon_theme(),
@@ -2453,10 +2456,12 @@ fn main() {
         mpv_warn.set_visible(!has_mpvpaper && cur_eng_idx > 0);
         eng_card.append(&mpv_warn);
 
+        let wp_refresh_badges_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         {
             let st_e = settings.clone();
             let mw = mpv_warn.clone();
             let rb = r_eng.clone();
+            let rfb_slot = wp_refresh_badges_slot.clone();
             eng_dd.connect_selected_notify(move |dd| {
                 let idx = dd.selected();
                 let key = match idx {
@@ -2468,11 +2473,17 @@ fn main() {
                 rb.set_visible(idx != 0);
                 save_settings(&st_e.borrow());
                 mw.set_visible(!has_mpvpaper && idx > 0);
+                if let Some(rfb) = rfb_slot.borrow().as_ref() {
+                    rfb();
+                }
                 run_apply_theme(&["--wallpaper-only", "--wallpaper-reload"]);
             });
         }
 
-        // Slideshow toggle + interval (min 30s)
+        // Slideshow section (apenas quando o motor está em Retina)
+        let slide_box = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
+        slide_box.set_visible(cur_eng_idx == 0);
+
         let effective_slide_mode = |cfg: &Settings| -> String {
             match cfg.wallpaper_slideshow_mode.as_str() {
                 "off" => "off".to_string(),
@@ -2542,7 +2553,25 @@ fn main() {
         slide_row.append(&int_lbl);
         slide_row.append(&int_spin);
         slide_row.append(&slide_dd);
-        eng_card.append(&slide_row);
+        slide_box.append(&slide_row);
+
+        // Toggle de Ordem Aleatória (visível quando o slide está ativo)
+        let rand_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
+        let rand_lbl = gtk4::Label::new(Some(&tr_s(
+            &loc,
+            "wp.slide_random",
+            "Ordem aleatória",
+        )));
+        rand_lbl.add_css_class("card-desc");
+        rand_lbl.set_hexpand(true);
+        rand_lbl.set_halign(gtk4::Align::Start);
+        let rand_sw = gtk4::Switch::new();
+        rand_sw.set_active(settings.borrow().wallpaper_slideshow_random);
+        rand_sw.set_valign(gtk4::Align::Center);
+        rand_row.append(&rand_lbl);
+        rand_row.append(&rand_sw);
+        rand_row.set_visible(init_slide_mode != "off");
+        slide_box.append(&rand_row);
 
         // Barra para modo "Selecionar imagens"
         let sel_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
@@ -2559,7 +2588,7 @@ fn main() {
         sel_bar.append(&sel_status_lbl);
         sel_bar.append(&btn_sel_all);
         sel_bar.append(&btn_sel_clear);
-        eng_card.append(&sel_bar);
+        slide_box.append(&sel_bar);
 
         // Barra para modo "Selecionar pasta" (independente das Pastas de Wallpapers)
         let slide_folder_bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
@@ -2577,8 +2606,9 @@ fn main() {
         btn_pick_slide_folder.add_css_class("sec-btn");
         slide_folder_bar.append(&slide_folder_lbl);
         slide_folder_bar.append(&btn_pick_slide_folder);
-        eng_card.append(&slide_folder_bar);
+        slide_box.append(&slide_folder_bar);
 
+        eng_card.append(&slide_box);
         wp_pane.append(&eng_card);
 
         // Wallpaper Folders Card (add/remove folders)
@@ -2650,8 +2680,10 @@ fn main() {
             let tiles_b = wp_tiles.clone();
             let status_b = sel_status_lbl.clone();
             let desc_b = slide_desc.clone();
+            let slide_box_b = slide_box.clone();
             let int_lbl_b = int_lbl.clone();
             let int_spin_b = int_spin.clone();
+            let rand_row_b = rand_row.clone();
             let sel_bar_b = sel_bar.clone();
             let folder_bar_b = slide_folder_bar.clone();
             let folder_lbl_b = slide_folder_lbl.clone();
@@ -2662,6 +2694,9 @@ fn main() {
             Rc::new(move || {
                 let cfg = st_b.borrow();
                 let active_wp = &cfg.wallpaper;
+                let is_retina = cfg.wallpaper_engine == "retina";
+                slide_box_b.set_visible(is_retina);
+
                 let mode = match cfg.wallpaper_slideshow_mode.as_str() {
                     "off" => "off",
                     "images" => "images",
@@ -2675,6 +2710,7 @@ fn main() {
                         desc_b.set_text(&d_img);
                         int_lbl_b.set_visible(true);
                         int_spin_b.set_visible(true);
+                        rand_row_b.set_visible(true);
                         sel_bar_b.set_visible(true);
                         folder_bar_b.set_visible(false);
                         status_b.set_text(&format!(
@@ -2686,6 +2722,7 @@ fn main() {
                         desc_b.set_text(&d_fld);
                         int_lbl_b.set_visible(true);
                         int_spin_b.set_visible(true);
+                        rand_row_b.set_visible(true);
                         sel_bar_b.set_visible(false);
                         folder_bar_b.set_visible(true);
                         if cfg.wallpaper_slideshow_folder.is_empty() {
@@ -2698,12 +2735,13 @@ fn main() {
                         desc_b.set_text(&d_off);
                         int_lbl_b.set_visible(false);
                         int_spin_b.set_visible(false);
+                        rand_row_b.set_visible(false);
                         sel_bar_b.set_visible(false);
                         folder_bar_b.set_visible(false);
                     }
                 }
 
-                let slide_images = mode == "images";
+                let slide_images = is_retina && mode == "images";
                 for (p, btn, badge) in tiles_b.borrow().iter() {
                     if slide_images {
                         if let Some(pos) = list.iter().position(|x| x == p) {
@@ -2716,7 +2754,7 @@ fn main() {
                         }
                     } else {
                         badge.set_visible(false);
-                        if mode == "off" && p == active_wp {
+                        if (!is_retina || mode == "off") && p == active_wp {
                             btn.add_css_class("selected");
                         } else {
                             btn.remove_css_class("selected");
@@ -2725,6 +2763,17 @@ fn main() {
                 }
             })
         };
+        *wp_refresh_badges_slot.borrow_mut() = Some(refresh_wp_badges.clone());
+
+        {
+            let st_r = settings.clone();
+            rand_sw.connect_state_set(move |_, active| {
+                st_r.borrow_mut().wallpaper_slideshow_random = active;
+                save_settings(&st_r.borrow());
+                run_apply_theme(&["--wallpaper-only", "--wallpaper-reload"]);
+                glib::Propagation::Proceed
+            });
+        }
 
         {
             let st_s = settings.clone();
@@ -2961,8 +3010,10 @@ fn main() {
                         let shift = g.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
                         let slide_images = {
                             let c = st.borrow();
-                            c.wallpaper_slideshow_mode == "images"
-                                || (c.wallpaper_slideshow_mode.is_empty() && c.wallpaper_slideshow_enabled)
+                            c.wallpaper_engine == "retina"
+                                && (c.wallpaper_slideshow_mode == "images"
+                                    || (c.wallpaper_slideshow_mode.is_empty()
+                                        && c.wallpaper_slideshow_enabled))
                         };
                         if shift && slide_images {
                             let all_vec = all_p_c.borrow();

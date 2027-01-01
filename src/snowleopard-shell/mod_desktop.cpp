@@ -1073,18 +1073,21 @@ static void openDesktopMenu(DesktopState* st, DeskMonitor* dm, double x, double 
     });
     {
         json cfg = loadSettingsJson();
+        std::string eng = cfg.value("wallpaper_engine", "retina");
         bool legacyOn = cfg.value("wallpaper_slideshow_enabled", false);
         std::string mode = cfg.value("wallpaper_slideshow_mode", "");
         if (mode != "off" && mode != "images" && mode != "folder") {
             mode = legacyOn ? "images" : "off";
         }
         bool canNext = false;
-        if (mode == "folder") {
-            std::string f = cfg.value("wallpaper_slideshow_folder", "");
-            canNext = !f.empty() && fs::is_directory(f);
-        } else if (mode == "images") {
-            if (cfg.contains("wallpaper_slideshow_list") && cfg["wallpaper_slideshow_list"].is_array()) {
-                canNext = cfg["wallpaper_slideshow_list"].size() >= 2;
+        if (eng == "retina") {
+            if (mode == "folder") {
+                std::string f = cfg.value("wallpaper_slideshow_folder", "");
+                canNext = !f.empty() && fs::is_directory(f);
+            } else if (mode == "images") {
+                if (cfg.contains("wallpaper_slideshow_list") && cfg["wallpaper_slideshow_list"].is_array()) {
+                    canNext = cfg["wallpaper_slideshow_list"].size() >= 2;
+                }
             }
         }
         if (canNext) {
