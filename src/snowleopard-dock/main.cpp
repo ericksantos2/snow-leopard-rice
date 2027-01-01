@@ -2971,7 +2971,7 @@ public:
             if (it.minimized && it.primaryWfId >= 0) {
                 minOffset[it.primaryWfId] = innerW;
             }
-            innerW += it.isSeparator ? SEP_W : BASE_SZ;
+            innerW += it.isSeparator ? SEP_W : (it.isSearchPill ? BASE_SZ * 1.5 : BASE_SZ);
         }
 
         double startX = (static_cast<double>(scrW) - innerW) * 0.5;
