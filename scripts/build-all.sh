@@ -112,6 +112,7 @@ if should_build "shell"; then
         "mod_barmenu:$REPO_ROOT/src/snowleopard-shell/mod_barmenu.cpp:"
         "mod_clipboard:$REPO_ROOT/src/snowleopard-shell/mod_clipboard.cpp:"
         "mod_battery:$REPO_ROOT/src/snowleopard-shell/mod_battery.cpp:"
+        "mod_spotlight:$REPO_ROOT/src/snowleopard-shell/mod_spotlight.cpp:"
         "mod_audio_guard:$REPO_ROOT/src/snowleopard-shell/mod_audio_guard.cpp:"
         "mod_dock:$REPO_ROOT/src/snowleopard-dock/main.cpp:-DSNOWLEOPARD_SHELL_MODULE"
         "mod_launchpad:$REPO_ROOT/src/snowleopard-launchpad/main.cpp:-DSNOWLEOPARD_SHELL_MODULE"
@@ -180,7 +181,8 @@ if should_build "shell"; then
         snowleopard-scale-spaces \
         snowleopard-barmenu \
         snowleopard-clipboard \
-        snowleopard-battery; do
+        snowleopard-battery \
+        snowleopard-spotlight; do
         ln -sf snowleopard-shell "$OUT_DIR/bin/${link_name}"
     done
     rm -rf "$OBJ_DIR"
@@ -223,8 +225,8 @@ if should_build_explicit "standalone-mission-control"; then
         $GTK4_CFLAGS $GTK4_LIBS -lm -pthread
 fi
 
-if should_build "spotlight"; then
-    log "Compilando snowleopard-spotlight (C++23)..."
+if should_build_explicit "standalone-spotlight"; then
+    log "Compilando snowleopard-spotlight standalone (C++23)..."
     # shellcheck disable=SC2086
     "$CXX" -std=c++23 -O2 -Wall -Wextra \
         "$REPO_ROOT/src/snowleopard-spotlight/main.cpp" \

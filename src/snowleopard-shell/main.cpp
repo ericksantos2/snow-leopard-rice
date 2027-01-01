@@ -71,6 +71,7 @@ static void reloadAllModules() {
     sl_barmenu_reload();
     sl_clipboard_reload();
     sl_battery_reload();
+    sl_spotlight_reload();
 }
 
 static gboolean onSigusr1(gpointer) {
@@ -146,6 +147,7 @@ static void onActivate(GtkApplication* app, gpointer) {
     sl_barmenu_init(app);
     sl_clipboard_init(app);
     sl_battery_init(app);
+    sl_spotlight_init(app);
     sl_audio_guard_start();
 }
 
@@ -229,6 +231,12 @@ static int tryFastClientDispatch(int argc, char** argv) {
         sendDgram(rt + "/snowleopard-battery.sock", "toggle");
         return 0;
     }
+    if (prog == "snowleopard-spotlight") {
+        if (hasFlag("--close"))  { sendDgram(rt + "/snowleopard-spotlight.sock", "close");  return 0; }
+        if (hasFlag("--reload")) { sendDgram(rt + "/snowleopard-spotlight.sock", "reload"); return 0; }
+        sendDgram(rt + "/snowleopard-spotlight.sock", "toggle");
+        return 0;
+    }
 
     // 2. Direct snowleopard-shell CLI flags
     for (int i = 1; i < argc; ++i) {
@@ -278,6 +286,7 @@ int main(int argc, char** argv) {
     int status = g_application_run(G_APPLICATION(app), 0, nullptr);
 
     sl_audio_guard_stop();
+    sl_spotlight_shutdown();
     sl_battery_shutdown();
     sl_clipboard_shutdown();
     sl_barmenu_shutdown();

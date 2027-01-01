@@ -129,6 +129,7 @@ inline void closeOtherPopovers(const std::string& keep = "") {
         {"notifications", "snowleopard-nc.sock"},
         {"barmenu",       "snowleopard-barmenu.sock"},
         {"battery",       "snowleopard-battery.sock"},
+        {"spotlight",     "snowleopard-spotlight.sock"},
     };
     for (const auto& [tag, sock] : socks) {
         if (keep == tag) continue;
@@ -391,6 +392,10 @@ int  sl_battery_cli_status();
 void sl_battery_init(GtkApplication* app);
 void sl_battery_reload();
 void sl_battery_shutdown();
+
+void sl_spotlight_init(GtkApplication* app);
+void sl_spotlight_reload();
+void sl_spotlight_shutdown();
 
 void sl_audio_guard_start();
 void sl_audio_guard_stop();
