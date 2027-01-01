@@ -10,6 +10,8 @@ namespace {
 
 using namespace sl;
 
+enum class OsdMode { Volume, Brightness };
+
 struct OsdState {
     GtkApplication* app       = nullptr;
     GtkWindow*      win       = nullptr;
@@ -23,6 +25,7 @@ struct OsdState {
     bool        dark     = false;
     AccentPal   pal      = buildAccentPal("#2080eb");
     std::string langCode = "pt_BR";
+    OsdMode     mode     = OsdMode::Volume;
     int         pct      = 0;
     bool        muted    = false;
 
@@ -93,12 +96,12 @@ window.sl-osd-win {
     font-family: "Inter", "SF Pro Text", sans-serif;
 }
 .sl-osd-card {
-    margin: 12px;
+    margin: 22px 28px 34px 28px;
     padding: 13px 18px 14px 16px;
     border-radius: 18px;
     background: linear-gradient(to bottom, rgba(42, 42, 42, 0.92) 0%, rgba(26, 26, 26, 0.90) 100%);
     border: 1px solid rgba(255, 255, 255, 0.16);
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.50), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 .sl-osd-title {
     font-size: 12.5px;
@@ -118,12 +121,12 @@ window.sl-osd-win {
     font-family: "Inter", "SF Pro Text", sans-serif;
 }
 .sl-osd-card {
-    margin: 12px;
+    margin: 22px 28px 34px 28px;
     padding: 13px 18px 14px 16px;
     border-radius: 18px;
     background: linear-gradient(to bottom, rgba(250, 252, 255, 0.92) 0%, rgba(235, 240, 248, 0.90) 100%);
     border: 1px solid rgba(255, 255, 255, 0.82);
-    box-shadow: 0 10px 26px rgba(15, 24, 42, 0.22), 0 0 0 1px rgba(25, 38, 62, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.90);
+    box-shadow: 0 8px 18px rgba(15, 24, 42, 0.20), 0 0 0 1px rgba(25, 38, 62, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.90);
 }
 .sl-osd-title {
     font-size: 12.5px;
@@ -208,6 +211,49 @@ static void drawSpeakerIcon(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer
             cairo_arc(cr, ox, cy, rad, -0.58, 0.58);
             cairo_stroke(cr);
         }
+    }
+}
+
+static void drawSunIcon(cairo_t* cr, int w, int h, const OsdState* st) {
+    cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
+    double cx = w * 0.5;
+    double cy = h * 0.5;
+
+    double fgR = st->dark ? 0.94 : 0.14;
+    double fgG = st->dark ? 0.96 : 0.17;
+    double fgB = st->dark ? 0.99 : 0.24;
+
+    double t = std::clamp(st->pct, 0, 100) / 100.0;
+    double coreR = 4.6 + 0.8 * t;
+
+    // Núcleo do sol
+    cairo_set_source_rgba(cr, fgR, fgG, fgB, 0.94);
+    cairo_new_path(cr);
+    cairo_arc(cr, cx, cy, coreR, 0.0, 2.0 * M_PI);
+    cairo_fill(cr);
+
+    // 8 raios radiais (crescem suavemente com o nível de brilho)
+    double rIn  = coreR + 2.6;
+    double rOut = rIn + 2.2 + 2.4 * t;
+    cairo_set_line_width(cr, 2.1);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_source_rgba(cr, fgR, fgG, fgB, 0.88);
+    for (int i = 0; i < 8; ++i) {
+        double ang = i * (M_PI * 0.25);
+        double cs = std::cos(ang), sn = std::sin(ang);
+        cairo_move_to(cr, cx + cs * rIn,  cy + sn * rIn);
+        cairo_line_to(cr, cx + cs * rOut, cy + sn * rOut);
+        cairo_stroke(cr);
+    }
+}
+
+static void drawOsdIcon(GtkDrawingArea* area, cairo_t* cr, int w, int h, gpointer data) {
+    auto* st = static_cast<OsdState*>(data);
+    if (!st) return;
+    if (st->mode == OsdMode::Brightness) {
+        drawSunIcon(cr, w, h, st);
+    } else {
+        drawSpeakerIcon(area, cr, w, h, data);
     }
 }
 
@@ -296,19 +342,7 @@ static gboolean onAutoHideTimeout(gpointer data) {
     return G_SOURCE_REMOVE;
 }
 
-static void showVolumeOnMainThread(OsdState* st, int pct, bool muted) {
-    if (!st || !st->win) return;
-    st->pct = std::clamp(pct, 0, 150);
-    st->muted = muted;
-
-    bool isPt = (st->langCode.rfind("pt", 0) == 0);
-    gtk_label_set_text(st->titleLbl, "Volume");
-    if (st->muted) {
-        gtk_label_set_text(st->pctLbl, isPt ? "Mudo" : "Muted");
-    } else {
-        gtk_label_set_text(st->pctLbl, (std::to_string(st->pct) + "%").c_str());
-    }
-
+static void presentOsdWindow(OsdState* st) {
     gtk_widget_queue_draw(st->iconArea);
     gtk_widget_queue_draw(st->barArea);
 
@@ -336,6 +370,36 @@ static void showVolumeOnMainThread(OsdState* st, int pct, bool muted) {
     st->hideTimer = g_timeout_add(1350, onAutoHideTimeout, st);
 }
 
+static void showVolumeOnMainThread(OsdState* st, int pct, bool muted) {
+    if (!st || !st->win) return;
+    st->mode = OsdMode::Volume;
+    st->pct = std::clamp(pct, 0, 150);
+    st->muted = muted;
+
+    bool isPt = (st->langCode.rfind("pt", 0) == 0);
+    gtk_label_set_text(st->titleLbl, "Volume");
+    if (st->muted) {
+        gtk_label_set_text(st->pctLbl, isPt ? "Mudo" : "Muted");
+    } else {
+        gtk_label_set_text(st->pctLbl, (std::to_string(st->pct) + "%").c_str());
+    }
+
+    presentOsdWindow(st);
+}
+
+static void showBrightnessOnMainThread(OsdState* st, int pct) {
+    if (!st || !st->win) return;
+    st->mode = OsdMode::Brightness;
+    st->pct = std::clamp(pct, 0, 100);
+    st->muted = false;
+
+    bool isPt = (st->langCode.rfind("pt", 0) == 0);
+    gtk_label_set_text(st->titleLbl, isPt ? "Brilho" : "Brightness");
+    gtk_label_set_text(st->pctLbl, (std::to_string(st->pct) + "%").c_str());
+
+    presentOsdWindow(st);
+}
+
 } // namespace
 
 extern "C" void sl_osd_init(GtkApplication* app) {
@@ -354,7 +418,7 @@ extern "C" void sl_osd_init(GtkApplication* app) {
     gtk_layer_set_namespace(g_osd->win, "snowleopard-osd");
     gtk_layer_set_layer(g_osd->win, GTK_LAYER_SHELL_LAYER_OVERLAY);
     gtk_layer_set_anchor(g_osd->win, GTK_LAYER_SHELL_EDGE_BOTTOM, TRUE);
-    gtk_layer_set_margin(g_osd->win, GTK_LAYER_SHELL_EDGE_BOTTOM, 108);
+    gtk_layer_set_margin(g_osd->win, GTK_LAYER_SHELL_EDGE_BOTTOM, 86);
     gtk_layer_set_exclusive_zone(g_osd->win, -1);
     gtk_layer_set_keyboard_mode(g_osd->win, GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
 
@@ -371,7 +435,7 @@ extern "C" void sl_osd_init(GtkApplication* app) {
     gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(ico), 32);
     gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(ico), 32);
     gtk_widget_set_valign(ico, GTK_ALIGN_CENTER);
-    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(ico), drawSpeakerIcon, g_osd, nullptr);
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(ico), drawOsdIcon, g_osd, nullptr);
     g_osd->iconArea = ico;
     gtk_box_append(GTK_BOX(card), ico);
 
@@ -414,6 +478,16 @@ extern "C" void sl_osd_show_volume(int pct, bool muted) {
         auto* pl = static_cast<Payload*>(d);
         if (g_osd) showVolumeOnMainThread(g_osd, pl->pct, pl->muted);
         delete pl;
+        return G_SOURCE_REMOVE;
+    }, p);
+}
+
+extern "C" void sl_osd_show_brightness(int pct) {
+    auto* p = new int(pct);
+    g_idle_add(+[](gpointer d) -> gboolean {
+        auto* val = static_cast<int*>(d);
+        if (g_osd) showBrightnessOnMainThread(g_osd, *val);
+        delete val;
         return G_SOURCE_REMOVE;
     }, p);
 }

@@ -378,6 +378,7 @@ void sl_notifications_shutdown();
 
 void sl_osd_init(GtkApplication* app);
 void sl_osd_show_volume(int pct, bool muted);
+void sl_osd_show_brightness(int pct);
 void sl_osd_reload();
 void sl_osd_shutdown();
 

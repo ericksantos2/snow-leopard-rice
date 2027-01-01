@@ -4,16 +4,23 @@
 #include "shell.hpp"
 
 #include <atomic>
+#include <filesystem>
+#include <linux/netlink.h>
+#include <poll.h>
 #include <regex>
+#include <sys/inotify.h>
+#include <sys/socket.h>
 #include <thread>
 #include <unordered_map>
 
 namespace {
 
 using namespace sl;
+namespace fs = std::filesystem;
 
 static std::atomic<bool> g_stop{false};
 static std::thread g_thread;
+static std::thread g_brightThread;
 
 static std::string normalizeAppKey(const std::string& raw) {
     static const std::unordered_map<std::string, std::string> aliases = {
@@ -148,13 +155,121 @@ static bool readDefaultSinkVolume(int& outPct, bool& outMuted) {
     return true;
 }
 
-static bool isVolumePopoverOpen() {
-    std::ifstream in(runtimeDir() + "/snowleopard-volume-popover.pid");
-    pid_t pid = 0;
-    if (in >> pid && pid > 0) {
-        return (kill(pid, 0) == 0);
+static bool isOverlayOpen(const char* name) {
+    std::ifstream in(runtimeDir() + "/snowleopard-overlay-open");
+    std::string cur;
+    if (std::getline(in, cur)) {
+        while (!cur.empty() && std::isspace(static_cast<unsigned char>(cur.back()))) cur.pop_back();
+        if (cur == name) return true;
     }
     return false;
+}
+
+static bool isVolumePopoverOpen() {
+    return isOverlayOpen("volume");
+}
+
+static long long readBacklightInt(const fs::path& p) {
+    std::ifstream in(p);
+    long long v = -1;
+    if (in >> v) return v;
+    return -1;
+}
+
+static fs::path findPrimaryBacklight() {
+    const fs::path dir("/sys/class/backlight");
+    std::error_code ec;
+    if (!fs::exists(dir, ec)) return {};
+    fs::path chosen;
+    int bestPrio = -1;
+    for (const auto& ent : fs::directory_iterator(dir, ec)) {
+        if (!fs::exists(ent.path() / "max_brightness", ec)) continue;
+        std::string nm = ent.path().filename().string();
+        int prio = 1;
+        if (nm.find("intel") != std::string::npos || nm.find("amdgpu") != std::string::npos) prio = 3;
+        else if (nm.find("nvidia") != std::string::npos || nm.find("acpi") != std::string::npos) prio = 2;
+        if (prio > bestPrio) {
+            bestPrio = prio;
+            chosen = ent.path();
+        }
+    }
+    return chosen;
+}
+
+static int readBacklightPct(const fs::path& devPath) {
+    long long mx = readBacklightInt(devPath / "max_brightness");
+    if (mx <= 0) return -1;
+    long long cur = readBacklightInt(devPath / "brightness");
+    if (cur < 0) cur = readBacklightInt(devPath / "actual_brightness");
+    if (cur < 0) return -1;
+    return std::clamp(static_cast<int>(std::lround((static_cast<double>(cur) / static_cast<double>(mx)) * 100.0)), 0, 100);
+}
+
+static void brightnessWatcherLoop() {
+    fs::path devPath = findPrimaryBacklight();
+    if (devPath.empty()) return; // Desktop sem backlight: encerra sem custo
+
+    int lastPct = readBacklightPct(devPath);
+    std::string brightFile = (devPath / "brightness").string();
+
+    int inoFd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (inoFd >= 0) {
+        inotify_add_watch(inoFd, brightFile.c_str(), IN_MODIFY | IN_CLOSE_WRITE);
+    }
+
+    int nlFd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
+    if (nlFd >= 0) {
+        sockaddr_nl sa{};
+        sa.nl_family = AF_NETLINK;
+        sa.nl_pid    = 0;
+        sa.nl_groups = 1; // kernel uevents
+        if (bind(nlFd, reinterpret_cast<sockaddr*>(&sa), sizeof(sa)) < 0) {
+            close(nlFd);
+            nlFd = -1;
+        }
+    }
+
+    if (inoFd < 0 && nlFd < 0) return;
+
+    while (!g_stop.load()) {
+        pollfd fds[2];
+        int nfds = 0;
+        int inoIdx = -1, nlIdx = -1;
+        if (inoFd >= 0) { inoIdx = nfds; fds[nfds++] = {inoFd, POLLIN, 0}; }
+        if (nlFd  >= 0) { nlIdx  = nfds; fds[nfds++] = {nlFd,  POLLIN, 0}; }
+
+        int r = poll(fds, nfds, 1000);
+        if (r <= 0) continue;
+
+        bool changed = false;
+        if (inoIdx >= 0 && (fds[inoIdx].revents & POLLIN)) {
+            char buf[512];
+            while (read(inoFd, buf, sizeof(buf)) > 0) changed = true;
+        }
+        if (nlIdx >= 0 && (fds[nlIdx].revents & POLLIN)) {
+            char buf[4096];
+            ssize_t n;
+            while ((n = recv(nlFd, buf, sizeof(buf), MSG_DONTWAIT)) > 0) {
+                std::string msg(buf, static_cast<size_t>(n));
+                if (msg.find("SUBSYSTEM=backlight") != std::string::npos) {
+                    changed = true;
+                }
+            }
+        }
+
+        if (changed) {
+            int pct = readBacklightPct(devPath);
+            if (pct >= 0 && pct != lastPct) {
+                lastPct = pct;
+                if (!isOverlayOpen("battery")) {
+                    sl_osd_show_brightness(pct);
+                }
+            }
+        }
+    }
+
+    if (inoFd >= 0) close(inoFd);
+    if (nlFd  >= 0) close(nlFd);
 }
 
 static void watcherLoop() {
@@ -201,9 +316,11 @@ static void watcherLoop() {
 extern "C" void sl_audio_guard_start() {
     g_stop.store(false);
     g_thread = std::thread(watcherLoop);
+    g_brightThread = std::thread(brightnessWatcherLoop);
 }
 
 extern "C" void sl_audio_guard_stop() {
     g_stop.store(true);
     if (g_thread.joinable()) g_thread.detach();
+    if (g_brightThread.joinable()) g_brightThread.detach();
 }

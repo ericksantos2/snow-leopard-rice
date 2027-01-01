@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <pango/pango.h>
+#include <pulse/pulseaudio.h>
 #include <regex>
 #include <set>
 #include <thread>
@@ -376,16 +377,183 @@ static void applyAppAudioAsync(const std::string& key, const std::string& name, 
     }).detach();
 }
 
-// Desacopla a UI do slider das chamadas pactl:
-// - UI atualiza na hora (60–144 FPS sem travar)
-// - Durante o arraste, aplica o volume a cada 500 ms (2 FPS) para feedback auditivo
+// Cliente nativo libpulse em memória: altera volume/mudo via IPC direto (< 0.2 ms, zero fork/exec)
+struct PulseVolumeClient {
+    pa_threaded_mainloop* ml  = nullptr;
+    pa_context*           ctx = nullptr;
+    std::string           defaultSink;
+    std::string           defaultSource;
+    uint8_t               sinkChannels   = 2;
+    uint8_t               sourceChannels = 1;
+
+    ~PulseVolumeClient() { shutdown(); }
+
+    static void onSinkInfo(pa_context*, const pa_sink_info* info, int eol, void* ud) {
+        if (eol || !info || !ud) return;
+        auto* self = static_cast<PulseVolumeClient*>(ud);
+        if (info->channel_map.channels > 0 && info->channel_map.channels <= PA_CHANNELS_MAX) {
+            self->sinkChannels = info->channel_map.channels;
+        }
+    }
+
+    static void onSourceInfo(pa_context*, const pa_source_info* info, int eol, void* ud) {
+        if (eol || !info || !ud) return;
+        auto* self = static_cast<PulseVolumeClient*>(ud);
+        if (info->channel_map.channels > 0 && info->channel_map.channels <= PA_CHANNELS_MAX) {
+            self->sourceChannels = info->channel_map.channels;
+        }
+    }
+
+    static void onServerInfo(pa_context* c, const pa_server_info* info, void* ud) {
+        if (!info || !ud) return;
+        auto* self = static_cast<PulseVolumeClient*>(ud);
+        if (info->default_sink_name && info->default_sink_name[0]) {
+            self->defaultSink = info->default_sink_name;
+            if (pa_operation* op = pa_context_get_sink_info_by_name(c, info->default_sink_name, onSinkInfo, self)) {
+                pa_operation_unref(op);
+            }
+        }
+        if (info->default_source_name && info->default_source_name[0]) {
+            self->defaultSource = info->default_source_name;
+            if (pa_operation* op = pa_context_get_source_info_by_name(c, info->default_source_name, onSourceInfo, self)) {
+                pa_operation_unref(op);
+            }
+        }
+    }
+
+    static void onStateChange(pa_context* c, void* ud) {
+        auto* self = static_cast<PulseVolumeClient*>(ud);
+        if (!self) return;
+        if (pa_context_get_state(c) == PA_CONTEXT_READY) {
+            if (pa_operation* op = pa_context_get_server_info(c, onServerInfo, self)) {
+                pa_operation_unref(op);
+            }
+        }
+    }
+
+    void ensureConnectedLocked() {
+        if (ctx) {
+            pa_context_state_t st = pa_context_get_state(ctx);
+            if (st == PA_CONTEXT_READY || st == PA_CONTEXT_CONNECTING ||
+                st == PA_CONTEXT_AUTHORIZING || st == PA_CONTEXT_SETTING_NAME) {
+                return;
+            }
+            pa_context_set_state_callback(ctx, nullptr, nullptr);
+            pa_context_disconnect(ctx);
+            pa_context_unref(ctx);
+            ctx = nullptr;
+        }
+        pa_mainloop_api* api = pa_threaded_mainloop_get_api(ml);
+        ctx = pa_context_new(api, "snowleopard-shell");
+        if (!ctx) return;
+        pa_context_set_state_callback(ctx, onStateChange, this);
+        pa_context_connect(ctx, nullptr, PA_CONTEXT_NOFAIL, nullptr);
+    }
+
+    void init() {
+        if (!ml) {
+            ml = pa_threaded_mainloop_new();
+            if (!ml) return;
+            if (pa_threaded_mainloop_start(ml) != 0) {
+                pa_threaded_mainloop_free(ml);
+                ml = nullptr;
+                return;
+            }
+        }
+        pa_threaded_mainloop_lock(ml);
+        ensureConnectedLocked();
+        pa_threaded_mainloop_unlock(ml);
+    }
+
+    void refreshDefaults() {
+        init();
+        if (!ml) return;
+        pa_threaded_mainloop_lock(ml);
+        ensureConnectedLocked();
+        if (ctx && pa_context_get_state(ctx) == PA_CONTEXT_READY) {
+            if (pa_operation* op = pa_context_get_server_info(ctx, onServerInfo, this)) {
+                pa_operation_unref(op);
+            }
+        }
+        pa_threaded_mainloop_unlock(ml);
+    }
+
+    bool setSinkVolume(int pct, bool unmute) {
+        init();
+        if (!ml) return false;
+        bool ok = false;
+        pa_threaded_mainloop_lock(ml);
+        ensureConnectedLocked();
+        if (ctx && pa_context_get_state(ctx) == PA_CONTEXT_READY && !defaultSink.empty()) {
+            pa_cvolume cv;
+            pa_volume_t v = static_cast<pa_volume_t>(
+                std::lround((std::clamp(pct, 0, 150) / 100.0) * static_cast<double>(PA_VOLUME_NORM)));
+            pa_cvolume_set(&cv, sinkChannels > 0 ? sinkChannels : 2, v);
+            if (unmute) {
+                if (pa_operation* op = pa_context_set_sink_mute_by_name(ctx, defaultSink.c_str(), 0, nullptr, nullptr)) {
+                    pa_operation_unref(op);
+                }
+            }
+            if (pa_operation* op = pa_context_set_sink_volume_by_name(ctx, defaultSink.c_str(), &cv, nullptr, nullptr)) {
+                pa_operation_unref(op);
+                ok = true;
+            }
+        }
+        pa_threaded_mainloop_unlock(ml);
+        return ok;
+    }
+
+    bool setSourceVolume(int pct, bool unmute) {
+        init();
+        if (!ml) return false;
+        bool ok = false;
+        pa_threaded_mainloop_lock(ml);
+        ensureConnectedLocked();
+        if (ctx && pa_context_get_state(ctx) == PA_CONTEXT_READY && !defaultSource.empty()) {
+            pa_cvolume cv;
+            pa_volume_t v = static_cast<pa_volume_t>(
+                std::lround((std::clamp(pct, 0, 150) / 100.0) * static_cast<double>(PA_VOLUME_NORM)));
+            pa_cvolume_set(&cv, sourceChannels > 0 ? sourceChannels : 1, v);
+            if (unmute) {
+                if (pa_operation* op = pa_context_set_source_mute_by_name(ctx, defaultSource.c_str(), 0, nullptr, nullptr)) {
+                    pa_operation_unref(op);
+                }
+            }
+            if (pa_operation* op = pa_context_set_source_volume_by_name(ctx, defaultSource.c_str(), &cv, nullptr, nullptr)) {
+                pa_operation_unref(op);
+                ok = true;
+            }
+        }
+        pa_threaded_mainloop_unlock(ml);
+        return ok;
+    }
+
+    void shutdown() {
+        if (!ml) return;
+        pa_threaded_mainloop_lock(ml);
+        if (ctx) {
+            pa_context_set_state_callback(ctx, nullptr, nullptr);
+            pa_context_disconnect(ctx);
+            pa_context_unref(ctx);
+            ctx = nullptr;
+        }
+        pa_threaded_mainloop_unlock(ml);
+        pa_threaded_mainloop_stop(ml);
+        pa_threaded_mainloop_free(ml);
+        ml = nullptr;
+    }
+};
+
+// Desacopla a UI do slider (60–144 FPS nativos) do envio ao servidor de áudio:
+// - Coalescing rápido (16 ms / ~60 Hz via libpulse para saída/mic, 80 ms para mixer por app)
 // - Ao soltar o slider (mouse/toque/teclado), cancela o timer e aplica imediatamente
 struct SliderThrottle {
-    int  pendingVal     = -1;
-    int  lastAppliedVal = -1;
-    bool dirty          = false;
-    bool dragging       = false;
-    guint timerId       = 0;
+    int   pendingVal     = -1;
+    int   lastAppliedVal = -1;
+    bool  dirty          = false;
+    bool  dragging       = false;
+    guint intervalMs     = 16;
+    guint timerId        = 0;
     std::function<void(int)> applyFn;
 
     ~SliderThrottle() { cancel(); }
@@ -424,7 +592,7 @@ struct SliderThrottle {
         }
         dirty = true;
         if (!timerId) {
-            timerId = g_timeout_add(500, +[](gpointer d) -> gboolean {
+            timerId = g_timeout_add(intervalMs, +[](gpointer d) -> gboolean {
                 auto* t = static_cast<SliderThrottle*>(d);
                 if (t->dirty && t->pendingVal != t->lastAppliedVal && t->applyFn) {
                     t->lastAppliedVal = t->pendingVal;
@@ -501,8 +669,9 @@ struct VolumePopoverState {
     bool micMuted   = false;
     int  sockFd     = -1;
 
-    SliderThrottle outThrottle;
-    SliderThrottle micThrottle;
+    SliderThrottle    outThrottle;
+    SliderThrottle    micThrottle;
+    PulseVolumeClient paClient;
 };
 
 static VolumePopoverState* g_vol = nullptr;
@@ -654,6 +823,7 @@ struct AppMixerRowState {
 static void refreshVolumePopover(VolumePopoverState* st) {
     if (!st) return;
     st->updatingUi = true;
+    st->paClient.refreshDefaults();
 
     auto [defSink, sinks] = getSinks();
     const SinkInfo* active = nullptr;
@@ -818,6 +988,7 @@ static void refreshVolumePopover(VolumePopoverState* st) {
                 rowSt->pctLbl = pctLbl;
                 rowSt->mbtn   = mbtn;
                 rowSt->scale  = sc;
+                rowSt->throttle.intervalMs = 80;
                 rowSt->throttle.sync(entry.volume);
                 rowSt->throttle.applyFn = [rowSt](int v) {
                     applyAppAudioAsync(rowSt->key, rowSt->name, v, rowSt->mute);
@@ -965,12 +1136,14 @@ extern "C" void sl_volume_init(GtkApplication* app) {
     gtk_widget_set_hexpand(st->slider, TRUE);
     gtk_widget_add_css_class(st->slider, "sl-vol-slider");
     disableScaleScroll(st->slider);
+    st->outThrottle.intervalMs = 16;
     st->outThrottle.applyFn = [st](int val) {
-        if (st->outMuted) {
-            st->outMuted = false;
-            spawnArgv({"pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"});
+        bool needUnmute = st->outMuted;
+        st->outMuted = false;
+        if (!st->paClient.setSinkVolume(val, needUnmute)) {
+            if (needUnmute) spawnArgv({"pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"});
+            spawnArgv({"pactl", "set-sink-volume", "@DEFAULT_SINK@", std::to_string(val) + "%"});
         }
-        spawnArgv({"pactl", "set-sink-volume", "@DEFAULT_SINK@", std::to_string(val) + "%"});
     };
     st->outThrottle.attachToScale(st->slider);
     g_signal_connect(st->slider, "value-changed", G_CALLBACK(+[](GtkRange* r, gpointer d) {
@@ -1016,12 +1189,14 @@ extern "C" void sl_volume_init(GtkApplication* app) {
     gtk_widget_set_hexpand(st->micSlider, TRUE);
     gtk_widget_add_css_class(st->micSlider, "sl-vol-slider");
     disableScaleScroll(st->micSlider);
+    st->micThrottle.intervalMs = 16;
     st->micThrottle.applyFn = [st](int val) {
-        if (st->micMuted) {
-            st->micMuted = false;
-            spawnArgv({"pactl", "set-source-mute", "@DEFAULT_SOURCE@", "0"});
+        bool needUnmute = st->micMuted;
+        st->micMuted = false;
+        if (!st->paClient.setSourceVolume(val, needUnmute)) {
+            if (needUnmute) spawnArgv({"pactl", "set-source-mute", "@DEFAULT_SOURCE@", "0"});
+            spawnArgv({"pactl", "set-source-volume", "@DEFAULT_SOURCE@", std::to_string(val) + "%"});
         }
-        spawnArgv({"pactl", "set-source-volume", "@DEFAULT_SOURCE@", std::to_string(val) + "%"});
     };
     st->micThrottle.attachToScale(st->micSlider);
     g_signal_connect(st->micSlider, "value-changed", G_CALLBACK(+[](GtkRange* r, gpointer d) {

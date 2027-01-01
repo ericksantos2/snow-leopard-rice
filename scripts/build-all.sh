@@ -98,6 +98,8 @@ fi
 
 if should_build "shell"; then
     log "Compilando snowleopard-shell unificado (C++17 / 10 módulos em 1 contexto GPU GTK4)..."
+    PULSE_CFLAGS="$(pkg-config --cflags libpulse)"
+    PULSE_LIBS="$(pkg-config --libs libpulse)"
     OBJ_DIR="$(mktemp -d)"
     trap 'rm -rf "${OBJ_DIR:-}"' EXIT
 
@@ -132,7 +134,7 @@ if should_build "shell"; then
         OBJS+=("$obj")
         (
             # shellcheck disable=SC2086
-            "$CXX" -std=c++17 -O2 -Wall -Wextra $SHELL_INC $extra_flag $GTK4_CFLAGS \
+            "$CXX" -std=c++17 -O2 -Wall -Wextra $SHELL_INC $extra_flag $GTK4_CFLAGS $PULSE_CFLAGS \
                 -c "$src" -o "$obj"
         ) &
         PIDS+=("$!")
@@ -152,7 +154,7 @@ if should_build "shell"; then
     # shellcheck disable=SC2086
     "$CXX" -std=c++17 -O2 "${OBJS[@]}" \
         -o "$OUT_DIR/bin/snowleopard-shell" \
-        $GTK4_LIBS -lm -pthread
+        $GTK4_LIBS $PULSE_LIBS -lm -pthread
 
     # Variante opcional com suporte a widgets externos (empacotada no mesmo tar.gz; escolhida na instalação)
     log "Compilando variante snowleopard-shell-widgets (-DSNOWLEOPARD_WITH_WIDGETS)..."
@@ -171,7 +173,7 @@ if should_build "shell"; then
     # shellcheck disable=SC2086
     "$CXX" -std=c++17 -O2 "${W_OBJS[@]}" \
         -o "$OUT_DIR/bin/snowleopard-shell-widgets" \
-        $GTK4_LIBS -lm -pthread
+        $GTK4_LIBS $PULSE_LIBS -lm -pthread
 
     # Symlinks multi-call para despacho CLI sub-milissegundo e compatibilidade retroativa
     for link_name in \
