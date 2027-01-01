@@ -359,7 +359,8 @@ Se preferir compilar localmente em vez de baixar os binários do GitHub:
    ~/.local/bin/snowleopard-install-safe-session   # Registra sessão "Wayfire Segurança"
    sudo ~/.local/bin/snowleopard-install-sddm      # Instala o tema SDDM Snow Leopard
    sudo ~/.local/bin/snowleopard-install-boot      # Instala o tema Plymouth de boot silencioso
-   sudo ~/.local/bin/snowleopard-install-bluetooth # Instala bluez/bluez-utils e ativa bluetooth.service
+   sudo ~/.local/bin/snowleopard-install-bluetooth     # Instala bluez/bluez-utils e ativa bluetooth.service
+   sudo ~/.local/bin/snowleopard-install-nvidia-prime  # Configura GPU híbrida NVIDIA (PRIME Offload + RTD3)
    ```
 
 ---
