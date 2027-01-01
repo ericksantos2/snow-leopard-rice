@@ -24,7 +24,12 @@ fn tr_s(loc: &HashMap<String, String>, key: &str, fallback: &str) -> String {
 }
 
 fn run_nmcli(args: &[&str]) -> (bool, String) {
-    match Command::new("nmcli").args(args).output() {
+    match Command::new("nmcli")
+        .env("LC_ALL", "C")
+        .env("LANG", "C")
+        .args(args)
+        .output()
+    {
         Ok(out) => {
             let mut txt = String::from_utf8_lossy(&out.stdout).to_string();
             if txt.trim().is_empty() {
@@ -113,7 +118,8 @@ fn fetch_wifi(rescan: bool) -> WifiSnapshot {
     }
 
     let (_, radio) = run_nmcli(&["radio", "wifi"]);
-    let enabled = radio.trim().eq_ignore_ascii_case("enabled");
+    let r_low = radio.trim().to_lowercase();
+    let enabled = r_low == "enabled" || r_low == "habilitado";
     if !enabled {
         return WifiSnapshot {
             has_wifi: true,
@@ -135,6 +141,14 @@ fn fetch_wifi(rescan: bool) -> WifiSnapshot {
         }
     }
 
+    let (_, act_cons_raw) = run_nmcli(&["-t", "-f", "NAME,TYPE", "connection", "show", "--active"]);
+    let mut active_conns: HashSet<String> = HashSet::new();
+    for ln in act_cons_raw.lines() {
+        if let Some(name) = ln.strip_suffix(":802-11-wireless") {
+            active_conns.insert(name.to_string());
+        }
+    }
+
     let (_, raw) = run_nmcli(&[
         "-t",
         "-f",
@@ -151,16 +165,17 @@ fn fetch_wifi(rescan: bool) -> WifiSnapshot {
         if parts.len() < 4 {
             continue;
         }
-        let active = parts[0] == "yes";
         let ssid = parts[1].trim().to_string();
         if ssid.is_empty() {
             continue;
         }
+        let act_tok = parts[0].trim().to_lowercase();
+        let active = matches!(act_tok.as_str(), "yes" | "sim" | "*") || active_conns.contains(&ssid);
         let signal = parts[2].parse::<i32>().unwrap_or(0);
         let security = parts[3..].join(":").trim().to_string();
         let replace = match map.get(&ssid) {
             None => true,
-            Some(prev) => active || (!prev.active && signal > prev.signal),
+            Some(prev) => (active && !prev.active) || (active == prev.active && signal > prev.signal),
         };
         if replace {
             let is_saved = saved.contains(&ssid);

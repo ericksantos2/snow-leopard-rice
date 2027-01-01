@@ -405,6 +405,7 @@ static std::map<std::string, DesktopInfo> buildDesktopIconMap() {
             std::ifstream in(entry.path());
             if (!in) continue;
             bool inEntry = false;
+            bool noDisplay = false;
             std::string name, icon, wmclass, execStr, line;
             while (std::getline(in, line)) {
                 line = trim(line);
@@ -418,16 +419,82 @@ static std::map<std::string, DesktopInfo> buildDesktopIconMap() {
                 else if (k == "Icon" && icon.empty()) icon = v;
                 else if (k == "StartupWMClass" && wmclass.empty()) wmclass = v;
                 else if (k == "Exec" && execStr.empty()) execStr = stripFieldCodes(v);
+                else if (k == "NoDisplay" && toLower(v) == "true") noDisplay = true;
             }
             if (!icon.empty() || !execStr.empty()) {
                 std::string stem = toLower(entry.path().stem().string());
                 DesktopInfo info{icon.empty() ? stem : icon, name.empty() ? stem : name, execStr};
-                mapping[stem] = info;
-                if (!wmclass.empty()) mapping[toLower(wmclass)] = info;
+                if (!noDisplay || mapping.find(stem) == mapping.end()) mapping[stem] = info;
+                if (!wmclass.empty()) {
+                    std::string wl = toLower(wmclass);
+                    if (!noDisplay || mapping.find(wl) == mapping.end()) mapping[wl] = info;
+                }
             }
         }
     }
     return mapping;
+}
+
+static std::string readProcCommLower(int pid) {
+    if (pid <= 0) return "";
+    std::ifstream in("/proc/" + std::to_string(pid) + "/comm");
+    if (!in) return "";
+    std::string s;
+    std::getline(in, s);
+    return toLower(trim(s));
+}
+
+static std::string friendlyAppNameFromClass(const std::string& rawClass) {
+    std::string s = trim(rawClass);
+    if (s.empty()) return "";
+    // Remove prefixo reverse-DNS (ex.: com.ardia.browser -> browser ou org.mozilla.firefox -> firefox)
+    auto dot = s.rfind('.');
+    if (dot != std::string::npos && dot + 1 < s.size()) {
+        std::string tail = s.substr(dot + 1);
+        std::string lowTail = toLower(tail);
+        if (lowTail != "app" && lowTail != "browser" && lowTail != "desktop") {
+            s = tail;
+        } else {
+            auto prevDot = s.rfind('.', dot - 1);
+            if (prevDot != std::string::npos && prevDot + 1 < dot) {
+                s = s.substr(prevDot + 1, dot - prevDot - 1);
+            }
+        }
+    }
+    std::string out;
+    bool capNext = true;
+    for (char c : s) {
+        if (c == '-' || c == '_') {
+            out += ' ';
+            capNext = true;
+        } else {
+            out += capNext ? static_cast<char>(std::toupper(static_cast<unsigned char>(c))) : c;
+            capNext = false;
+        }
+    }
+    return trim(out);
+}
+
+static const DesktopInfo* lookupDesktopInfo(const std::map<std::string, DesktopInfo>& desktopIcons,
+                                            const std::string& k, int pid) {
+    if (auto it = desktopIcons.find(k); it != desktopIcons.end()) return &it->second;
+    auto dot = k.rfind('.');
+    if (dot != std::string::npos && dot + 1 < k.size()) {
+        if (auto it = desktopIcons.find(k.substr(dot + 1)); it != desktopIcons.end()) return &it->second;
+    }
+    auto dash = k.find('-');
+    if (dash != std::string::npos && dash > 0) {
+        if (auto it = desktopIcons.find(k.substr(0, dash)); it != desktopIcons.end()) return &it->second;
+    }
+    std::string comm = readProcCommLower(pid);
+    if (!comm.empty()) {
+        if (auto it = desktopIcons.find(comm); it != desktopIcons.end()) return &it->second;
+        auto cdash = comm.find('-');
+        if (cdash != std::string::npos && cdash > 0) {
+            if (auto it = desktopIcons.find(comm.substr(0, cdash)); it != desktopIcons.end()) return &it->second;
+        }
+    }
+    return nullptr;
 }
 
 struct DesktopAction {
@@ -3537,10 +3604,11 @@ public:
             const auto& wins = unpinnedGroups[k];
             const auto& minWins = unpinnedMinGroups[k];
             const WayfireClient& rep = !wins.empty() ? wins[0] : minWins[0];
-            auto it = desktopIcons.find(k);
-            std::string iconName = (it != desktopIcons.end()) ? it->second.icon : k;
-            std::string friendly = (it != desktopIcons.end()) ? it->second.name : (rep.title.empty() ? k : rep.title);
-            std::string realExec = (it != desktopIcons.end() && !it->second.exec.empty()) ? it->second.exec : k;
+            const DesktopInfo* dinfo = lookupDesktopInfo(desktopIcons, k, rep.pid);
+            std::string iconName = dinfo ? dinfo->icon : k;
+            std::string friendly = dinfo ? dinfo->name : friendlyAppNameFromClass(k);
+            if (friendly.empty()) friendly = rep.title.empty() ? k : rep.title;
+            std::string realExec = (dinfo && !dinfo->exec.empty()) ? dinfo->exec : k;
             DockItem di;
             di.animId = "run:" + k;
             di.slotScale = initialSlotScale;
@@ -3640,9 +3708,10 @@ public:
 
         auto makeMinimizedItem = [&](const WayfireClient& mw, double initialSlotScale) {
             std::string kl = toLower(mw.wclass);
-            auto it = desktopIcons.find(kl);
-            std::string iconName = (it != desktopIcons.end()) ? it->second.icon : kl;
-            std::string friendly = (it != desktopIcons.end()) ? it->second.name : (mw.title.empty() ? kl : mw.title);
+            const DesktopInfo* dinfo = lookupDesktopInfo(desktopIcons, kl, mw.pid);
+            std::string iconName = dinfo ? dinfo->icon : kl;
+            std::string friendly = dinfo ? dinfo->name : friendlyAppNameFromClass(kl);
+            if (friendly.empty()) friendly = mw.title.empty() ? kl : mw.title;
             DockItem di;
             di.animId = "min:" + std::to_string(mw.wfId);
             di.slotScale = initialSlotScale;

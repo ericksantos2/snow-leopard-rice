@@ -17,12 +17,16 @@ except Exception:
 
 def run_cmd(args: list[str], timeout: float = 2.0) -> str:
     try:
+        env = os.environ.copy()
+        env["LC_ALL"] = "C"
+        env["LANG"] = "C"
         res = subprocess.run(
             args,
             capture_output=True,
             text=True,
             timeout=timeout,
             check=False,
+            env=env,
         )
         return (res.stdout or "").strip()
     except (OSError, subprocess.SubprocessError):
@@ -57,15 +61,15 @@ def main() -> None:
         return
 
     radio = run_cmd(["nmcli", "radio", "wifi"]).lower()
-    if radio != "enabled":
+    if radio not in ("enabled", "habilitado"):
         print(json.dumps({"text": "󰤭", "class": "off"}, ensure_ascii=False))
         return
 
     active_out = run_cmd(["nmcli", "-t", "-f", "ACTIVE,SIGNAL", "device", "wifi", "list", "--rescan", "no"])
     for ln in active_out.splitlines():
-        if ln.startswith("yes:"):
-            parts = ln.split(":")
-            sig = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 80
+        parts = ln.split(":")
+        if len(parts) >= 2 and parts[0].strip().lower() in ("yes", "sim", "*"):
+            sig = int(parts[1]) if parts[1].isdigit() else 80
             print(json.dumps({"text": signal_icon(sig), "class": "connected"}, ensure_ascii=False))
             return
 

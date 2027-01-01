@@ -27,6 +27,8 @@ struct InputConfig {
     natural_scroll: bool,
     mouse_natural_scroll: bool,
     tap_to_click: bool,
+    touchpad_scroll_speed: f64,
+    mouse_scroll_speed: f64,
     xkb_layout: String,
     xkb_variant: String,
 }
@@ -37,6 +39,8 @@ impl Default for InputConfig {
             natural_scroll: false,
             mouse_natural_scroll: false,
             tap_to_click: true,
+            touchpad_scroll_speed: 1.0,
+            mouse_scroll_speed: 1.0,
             xkb_layout: "us".to_string(),
             xkb_variant: "intl".to_string(),
         }
@@ -69,6 +73,16 @@ fn read_wayfire_input_config() -> InputConfig {
                     cfg.mouse_natural_scroll = val.eq_ignore_ascii_case("true") || val == "1";
                 }
                 "tap_to_click" => cfg.tap_to_click = val.eq_ignore_ascii_case("true") || val == "1",
+                "touchpad_scroll_speed" => {
+                    if let Ok(v) = val.parse::<f64>() {
+                        cfg.touchpad_scroll_speed = v.clamp(0.1, 2.5);
+                    }
+                }
+                "mouse_scroll_speed" => {
+                    if let Ok(v) = val.parse::<f64>() {
+                        cfg.mouse_scroll_speed = v.clamp(0.1, 3.0);
+                    }
+                }
                 "xkb_layout" => cfg.xkb_layout = val.to_string(),
                 "xkb_variant" => {
                     cfg.xkb_variant = val.to_string();
@@ -309,6 +323,57 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
     );
     scroll_card.append(&tap_row);
 
+    let make_speed_row = |title_txt: &str, desc_txt: &str, max_v: f64| -> (gtk4::Box, gtk4::Scale, gtk4::Label) {
+        let box_v = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        let top = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        let l1 = gtk4::Label::new(Some(title_txt));
+        l1.add_css_class("card-label");
+        l1.set_halign(gtk4::Align::Start);
+        l1.set_hexpand(true);
+        let val_lbl = gtk4::Label::new(Some("1.0×"));
+        val_lbl.add_css_class("card-desc");
+        val_lbl.set_width_chars(5);
+        val_lbl.set_xalign(1.0);
+        top.append(&l1);
+        top.append(&val_lbl);
+
+        let l2 = gtk4::Label::new(Some(desc_txt));
+        l2.add_css_class("card-desc");
+        l2.set_halign(gtk4::Align::Start);
+        l2.set_wrap(true);
+
+        let sc = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.1, max_v, 0.1);
+        sc.set_draw_value(false);
+        sc.set_hexpand(true);
+
+        box_v.append(&top);
+        box_v.append(&l2);
+        box_v.append(&sc);
+        (box_v, sc, val_lbl)
+    };
+
+    let (tp_spd_row, sc_tp_speed, lbl_tp_speed) = make_speed_row(
+        &tr_s(loc, "input.touchpad_scroll_speed", "Velocidade da rolagem no Touchpad"),
+        &tr_s(
+            loc,
+            "input.touchpad_scroll_speed_desc",
+            "Reduza (ex.: 0.4× a 0.6×) para uma rolagem mais suave e controlada parecida com o macOS.",
+        ),
+        2.5,
+    );
+    scroll_card.append(&tp_spd_row);
+
+    let (ms_spd_row, sc_ms_speed, lbl_ms_speed) = make_speed_row(
+        &tr_s(loc, "input.mouse_scroll_speed", "Velocidade da rolagem no Mouse"),
+        &tr_s(
+            loc,
+            "input.mouse_scroll_speed_desc",
+            "Ajusta o multiplicador de velocidade da rodinha do mouse (padrão: 1.0×).",
+        ),
+        3.0,
+    );
+    scroll_card.append(&ms_spd_row);
+
     pane.append(&scroll_card);
 
     // ============================================================
@@ -379,6 +444,10 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
         let sw_tp_natural = sw_tp_natural.clone();
         let sw_ms_natural = sw_ms_natural.clone();
         let sw_tap = sw_tap.clone();
+        let sc_tp_speed = sc_tp_speed.clone();
+        let lbl_tp_speed = lbl_tp_speed.clone();
+        let sc_ms_speed = sc_ms_speed.clone();
+        let lbl_ms_speed = lbl_ms_speed.clone();
         let dd_layout = dd_layout.clone();
         let custom_box = custom_box.clone();
         let e_layout = e_layout.clone();
@@ -389,6 +458,10 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
             sw_tp_natural.set_active(cfg.natural_scroll);
             sw_ms_natural.set_active(cfg.mouse_natural_scroll);
             sw_tap.set_active(cfg.tap_to_click);
+            sc_tp_speed.set_value(cfg.touchpad_scroll_speed);
+            lbl_tp_speed.set_text(&format!("{:.1}×", cfg.touchpad_scroll_speed));
+            sc_ms_speed.set_value(cfg.mouse_scroll_speed);
+            lbl_ms_speed.set_text(&format!("{:.1}×", cfg.mouse_scroll_speed));
             e_layout.set_text(&cfg.xkb_layout);
             e_variant.set_text(&cfg.xkb_variant);
 
@@ -456,6 +529,40 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
                 }
             }
             gtk4::glib::Propagation::Proceed
+        });
+    }
+
+    {
+        let updating = updating.clone();
+        let lbl_tp_speed = lbl_tp_speed.clone();
+        let status_lbl = status_lbl.clone();
+        let msg = saved_msg.clone();
+        sc_tp_speed.connect_value_changed(move |sc| {
+            let v = (sc.value() * 10.0).round() / 10.0;
+            lbl_tp_speed.set_text(&format!("{v:.1}×"));
+            if !*updating.borrow() {
+                match write_wayfire_input_keys(&[("touchpad_scroll_speed", format!("{v:.2}"))]) {
+                    Ok(()) => status_lbl.set_text(&msg),
+                    Err(e) => status_lbl.set_text(&e),
+                }
+            }
+        });
+    }
+
+    {
+        let updating = updating.clone();
+        let lbl_ms_speed = lbl_ms_speed.clone();
+        let status_lbl = status_lbl.clone();
+        let msg = saved_msg.clone();
+        sc_ms_speed.connect_value_changed(move |sc| {
+            let v = (sc.value() * 10.0).round() / 10.0;
+            lbl_ms_speed.set_text(&format!("{v:.1}×"));
+            if !*updating.borrow() {
+                match write_wayfire_input_keys(&[("mouse_scroll_speed", format!("{v:.2}"))]) {
+                    Ok(()) => status_lbl.set_text(&msg),
+                    Err(e) => status_lbl.set_text(&e),
+                }
+            }
         });
     }
 

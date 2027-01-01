@@ -233,7 +233,10 @@ def signal_waybar() -> None:
 
 def run_cmd(args: list[str], timeout: float = 8.0) -> tuple[int, str]:
     try:
-        res = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=False)
+        env = os.environ.copy()
+        env["LC_ALL"] = "C"
+        env["LANG"] = "C"
+        res = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=False, env=env)
         out = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
         return res.returncode, out
     except (OSError, subprocess.SubprocessError) as exc:
@@ -265,7 +268,7 @@ def fetch_wifi_state(rescan: bool = False) -> dict:
         return {"has_wifi": False, "enabled": False, "device": "", "networks": [], "saved": set()}
 
     _, radio = run_cmd(["nmcli", "radio", "wifi"], timeout=3.0)
-    enabled = radio.strip().lower() == "enabled"
+    enabled = radio.strip().lower() in ("enabled", "habilitado")
     if not enabled:
         return {"has_wifi": True, "enabled": False, "device": wifi_dev, "networks": [], "saved": set()}
 
@@ -278,6 +281,12 @@ def fetch_wifi_state(rescan: bool = False) -> dict:
         if ln.endswith(":802-11-wireless"):
             saved.add(ln[: -len(":802-11-wireless")])
 
+    _, act_con_out = run_cmd(["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show", "--active"], timeout=3.0)
+    active_conns = set()
+    for ln in act_con_out.splitlines():
+        if ln.endswith(":802-11-wireless"):
+            active_conns.add(ln[: -len(":802-11-wireless")])
+
     _, raw = run_cmd(
         ["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", "no"],
         timeout=5.0,
@@ -287,13 +296,14 @@ def fetch_wifi_state(rescan: bool = False) -> dict:
         parts = ln.split(":")
         if len(parts) < 4:
             continue
-        active = parts[0] == "yes"
         ssid = parts[1].strip()
         if not ssid:
             continue
+        active = parts[0].strip().lower() in ("yes", "sim", "*") or (ssid in active_conns)
         sig = int(parts[2]) if parts[2].isdigit() else 0
         sec = ":".join(parts[3:]).strip()
-        if ssid not in by_ssid or active or sig > by_ssid[ssid]["signal"]:
+        prev = by_ssid.get(ssid)
+        if prev is None or (active and not prev["active"]) or (active == prev["active"] and sig > prev["signal"]):
             by_ssid[ssid] = {
                 "ssid": ssid,
                 "active": active,
