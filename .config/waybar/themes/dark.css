@@ -142,7 +142,9 @@ widget:hover #custom-ws4,
     padding: 0 3px;
 }
 
+#custom-wifi,
 #custom-bluetooth,
+#custom-battery,
 #wireplumber,
 #clock,
 #custom-search,
@@ -154,9 +156,15 @@ widget:hover #custom-ws4,
     transition: background 120ms ease;
 }
 
+widget:hover #custom-wifi,
+#custom-wifi:hover,
+#custom-wifi.sl-hover,
 widget:hover #custom-bluetooth,
 #custom-bluetooth:hover,
 #custom-bluetooth.sl-hover,
+widget:hover #custom-battery,
+#custom-battery:hover,
+#custom-battery.sl-hover,
 widget:hover #wireplumber,
 #wireplumber:hover,
 #wireplumber.sl-hover,
@@ -173,20 +181,51 @@ widget:hover #custom-notifications,
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
 
+#custom-wifi,
 #custom-bluetooth {
     font-family: "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
     font-size: 17px;
     padding: 0 9px;
+    min-width: 22px;
 }
 
+#custom-wifi.off,
+#custom-wifi.disconnected,
 #custom-bluetooth.off {
     color: #888888;
 }
 
+#custom-battery {
+    font-family: "Inter", "JetBrainsMono Nerd Font Propo", "JetBrainsMono Nerd Font", monospace;
+    font-size: 13.5px;
+    font-weight: 600;
+    padding: 0 9px;
+}
+
+#custom-battery.charging {
+    color: #4cc36b;
+}
+
+#custom-battery.low {
+    color: #e5a50a;
+}
+
+#custom-battery.critical {
+    color: #e5534b;
+}
+
+#custom-wifi.hidden,
+widget:hover #custom-wifi.hidden,
+#custom-wifi.hidden:hover,
+#custom-wifi.hidden.sl-hover,
 #custom-bluetooth.hidden,
 widget:hover #custom-bluetooth.hidden,
 #custom-bluetooth.hidden:hover,
-#custom-bluetooth.hidden.sl-hover {
+#custom-bluetooth.hidden.sl-hover,
+#custom-battery.hidden,
+widget:hover #custom-battery.hidden,
+#custom-battery.hidden:hover,
+#custom-battery.hidden.sl-hover {
     padding: 0;
     margin: 0;
     min-width: 0;

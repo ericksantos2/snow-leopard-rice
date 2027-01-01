@@ -24,6 +24,7 @@
         "tray",
         "custom/wifi",
         "custom/bluetooth",
+        "custom/battery",
         "wireplumber",
         "clock",
         "custom/search",
@@ -128,6 +129,15 @@
         "tooltip": false,
         "cursor": false,
         "on-click": "__HOME__/.config/waybar/scripts/bluetooth-popover.py"
+    },
+    "custom/battery": {
+        "exec": "__HOME__/.local/bin/snowleopard-battery status",
+        "return-type": "json",
+        "interval": 15,
+        "signal": 11,
+        "tooltip": false,
+        "cursor": false,
+        "on-click": "__HOME__/.local/bin/snowleopard-battery --toggle"
     },
     "wireplumber": {
         "format": "{icon}",

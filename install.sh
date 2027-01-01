@@ -63,6 +63,7 @@ main() {
     local WITH_CEDILLA=0
     local WITH_WIDGETS=0
     local WITH_NEMO_EXTRAS=0
+    local WITH_BLUETOOTH=0
     local NO_MENU=0
 
     log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -122,6 +123,7 @@ Outras opções:
   --with-cedilla          Ao final, configura correção de cedilha (ç) para teclados internacionais (fcitx5)
   --with-widgets          Usa a variante snowleopard-shell-widgets (com suporte a widgets externos)
   --with-nemo-extras      Ao final, instala folder-color-nemo (pastas coloridas) via AUR (yay/paru)
+  --with-bluetooth        Ao final, executa sudo snowleopard-install-bluetooth (bluez + bluetooth.service)
   --no-menu               Não exibe o menu interativo de extras ao final da instalação
   -h, --help              Mostra esta ajuda
 
@@ -243,6 +245,10 @@ EOF
                 WITH_NEMO_EXTRAS=1
                 shift
                 ;;
+            --with-bluetooth)
+                WITH_BLUETOOTH=1
+                shift
+                ;;
             --no-menu)
                 NO_MENU=1
                 shift
@@ -304,10 +310,13 @@ EOF
         fi
     }
 
-    # Verifica dependências de runtime antes de instalar (sem instalar pacotes automaticamente)
+    # Verifica (e instala automaticamente no Arch Linux) dependências de runtime da interface
     check_runtime_dependencies() {
         if [[ "$SKIP_DEPS" -eq 1 ]]; then
             warn "Verificação de dependências ignorada (--skip-deps)."
+            if ! command -v cliphist >/dev/null 2>&1; then
+                warn "AVISO: 'cliphist' não está instalado — o histórico da área de transferência (Super+V) NÃO funcionará até instalar: sudo pacman -S cliphist"
+            fi
             return 0
         fi
 
@@ -317,9 +326,45 @@ EOF
             wayfire waybar hyprlock kitty nemo nemo-fileroller ffmpegthumbnailer playerctl
             gtk4 gtk4-layer-shell cairo gdk-pixbuf2 pango
             python python-gobject python-cairo
-            wireplumber pipewire ffmpeg wlr-randr grim slurp swappy wl-clipboard
+            wireplumber pipewire ffmpeg wlr-randr grim slurp swappy wl-clipboard cliphist
             xdg-desktop-portal inter-font ttf-jetbrains-mono-nerd
         )
+
+        # Detecta notebook (bateria real do sistema, ignorando periféricos HID)
+        local is_laptop=0
+        local ps_dir ps_type ps_scope
+        for ps_dir in /sys/class/power_supply/*; do
+            [[ -d "$ps_dir" ]] || continue
+            ps_type="$(cat "$ps_dir/type" 2>/dev/null || true)"
+            ps_scope="$(cat "$ps_dir/scope" 2>/dev/null || true)"
+            if [[ "$ps_type" == "Battery" && "$ps_scope" != "Device" ]]; then
+                is_laptop=1
+                break
+            fi
+        done
+
+        # Detecta driver de GPU para decodificação de vídeo por hardware (VA-API)
+        local vaapi_pkg=""
+        local drm_card drv_name
+        for drm_card in /sys/class/drm/card[0-9]*; do
+            [[ -d "$drm_card" && "$drm_card" != *-* ]] || continue
+            if [[ -L "$drm_card/device/driver" ]]; then
+                drv_name="$(basename "$(readlink -f "$drm_card/device/driver")")"
+                case "$drv_name" in
+                    i915|xe)        vaapi_pkg="intel-media-driver" ;;
+                    amdgpu|radeon)  vaapi_pkg="libva-mesa-driver" ;;
+                esac
+            fi
+        done
+
+        if command -v pacman >/dev/null 2>&1; then
+            if [[ "$is_laptop" -eq 1 ]]; then
+                runtime_pkgs+=(brightnessctl swayidle power-profiles-daemon)
+            fi
+            if [[ -n "$vaapi_pkg" ]]; then
+                runtime_pkgs+=("$vaapi_pkg")
+            fi
+        fi
 
         # Se estiver rodando via curl (fora do clone), também exige git/curl/tar/xz
         if [[ -z "$SCRIPT_DIR" || ! -d "${SCRIPT_DIR}/.config" ]]; then
@@ -337,24 +382,54 @@ EOF
             fi
 
             if [[ "${#missing_pkgs[@]}" -gt 0 ]]; then
-                err "Dependências obrigatórias ausentes no sistema:"
-                printf '  • %s\n' "${missing_pkgs[@]}" >&2
-                echo "" >&2
-                echo "Para instalar todas as dependências que faltam (Arch Linux):" >&2
-                echo "  sudo pacman -S --needed ${missing_pkgs[*]}" >&2
-                echo "" >&2
-                echo "Depois de instalar, rode o instalador novamente." >&2
-                echo "Ou, se quiser ignorar esta verificação (não recomendado), rode com --skip-deps:" >&2
-                echo "  $(format_rerun_cmd "--skip-deps")" >&2
-                exit 1
+                log "Dependências ausentes no Arch Linux serão instaladas automaticamente:"
+                printf '  • %s\n' "${missing_pkgs[@]}"
+                if printf '%s\n' "${missing_pkgs[@]}" | grep -qx "cliphist"; then
+                    echo "  (Nota: 'cliphist' é obrigatório para o histórico da área de transferência Super+V funcionar.)"
+                fi
+                echo ""
+                if [[ "$DRY_RUN" -eq 1 ]]; then
+                    echo "  [dry-run] sudo pacman -S --needed ${missing_pkgs[*]}"
+                else
+                    local pac_rc=0
+                    if [[ ! -t 0 && -r /dev/tty ]]; then
+                        sudo pacman -S --needed "${missing_pkgs[@]}" </dev/tty || pac_rc=$?
+                    else
+                        sudo pacman -S --needed "${missing_pkgs[@]}" || pac_rc=$?
+                    fi
+                    if [[ "$pac_rc" -ne 0 ]]; then
+                        err "Falha ao instalar as dependências automaticamente (código ${pac_rc})."
+                        echo "Instale manualmente com:" >&2
+                        echo "  sudo pacman -S --needed ${missing_pkgs[*]}" >&2
+                        echo "" >&2
+                        echo "Ou, se quiser ignorar esta verificação (não recomendado), rode com --skip-deps:" >&2
+                        echo "  $(format_rerun_cmd "--skip-deps")" >&2
+                        exit 1
+                    fi
+                fi
+                ok "Dependências de runtime instaladas com sucesso!"
+            else
+                ok "Todas as dependências de runtime já estão instaladas."
             fi
-            ok "Todas as dependências de runtime estão instaladas."
+
+            # Em notebooks, ativa power-profiles-daemon se instalado e ainda inativo
+            if [[ "$is_laptop" -eq 1 && "$DRY_RUN" -eq 0 ]] && command -v powerprofilesctl >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1; then
+                if ! systemctl is-active --quiet power-profiles-daemon.service 2>/dev/null; then
+                    log "Ativando serviço power-profiles-daemon.service (planos de energia para notebook)..."
+                    if [[ ! -t 0 && -r /dev/tty ]]; then
+                        sudo systemctl enable --now power-profiles-daemon.service </dev/tty 2>/dev/null || true
+                    else
+                        sudo systemctl enable --now power-profiles-daemon.service 2>/dev/null || true
+                    fi
+                fi
+            fi
+
             echo "  Dica opcional (AUR): folder-color-nemo (pastas coloridas no Nemo) e mpvpaper (wallpapers de vídeo/GIF)."
         else
             # Fallback para distros não-Arch: verifica comandos essenciais e bindings GTK4
             local missing_items=()
             local cmd
-            for cmd in wayfire waybar hyprlock kitty nemo ffmpeg wlr-randr grim slurp swappy wl-copy wpctl python3 tar xz; do
+            for cmd in wayfire waybar hyprlock kitty nemo ffmpeg wlr-randr grim slurp swappy wl-copy cliphist wpctl python3 tar xz; do
                 command -v "$cmd" >/dev/null 2>&1 || missing_items+=("$cmd")
             done
             if command -v python3 >/dev/null 2>&1; then
@@ -371,6 +446,9 @@ EOF
             if [[ "${#missing_items[@]}" -gt 0 ]]; then
                 err "Dependências obrigatórias ausentes no sistema:"
                 printf '  • %s\n' "${missing_items[@]}" >&2
+                if printf '%s\n' "${missing_items[@]}" | grep -qx "cliphist"; then
+                    warn "Sem 'cliphist', o histórico da área de transferência (Super+V) não funcionará."
+                fi
                 echo "" >&2
                 echo "Instale os pacotes equivalentes na sua distribuição (no Arch Linux):" >&2
                 echo "  sudo pacman -S --needed ${runtime_pkgs[*]}" >&2
@@ -643,6 +721,8 @@ EOF
             "bin/snowleopard-desktop"
             "bin/snowleopard-scale-spaces"
             "bin/snowleopard-barmenu"
+            "bin/snowleopard-clipboard"
+            "bin/snowleopard-battery"
             "bin/snowleopard-settings"
             "bin/snowleopard-spotlight"
             "bin/snowleopard-wallpaper"
@@ -946,6 +1026,23 @@ def merge_add_missing(local, template):
     return local
 
 merged = merge_add_missing(prev, new)
+# Garante que módulos novos da barra (ex.: custom/wifi, custom/bluetooth, custom/battery)
+# sejam inseridos em modules-right durante atualizações sem perder a ordem customizada.
+if isinstance(merged.get("modules-right"), list) and isinstance(new.get("modules-right"), list):
+    mr = list(merged["modules-right"])
+    tpl_mr = new["modules-right"]
+    for idx, mod in enumerate(tpl_mr):
+        if mod not in mr:
+            # Tenta inserir antes do próximo módulo do template que já exista em mr
+            inserted = False
+            for nxt in tpl_mr[idx + 1:]:
+                if nxt in mr:
+                    mr.insert(mr.index(nxt), mod)
+                    inserted = True
+                    break
+            if not inserted:
+                mr.append(mod)
+    merged["modules-right"] = mr
 cur_p.write_text(json.dumps(merged, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
 PYEOF
             restored=1
@@ -1561,7 +1658,7 @@ IMEOF
         if [[ "$DRY_RUN" -eq 1 || "$NO_MENU" -eq 1 ]]; then
             return 0
         fi
-        if [[ "$WITH_SDDM" -eq 1 || "$WITH_BOOT" -eq 1 || "$WITH_SAFE_SESSION" -eq 1 || "$WITH_CEDILLA" -eq 1 || "$WITH_NEMO_EXTRAS" -eq 1 ]]; then
+        if [[ "$WITH_SDDM" -eq 1 || "$WITH_BOOT" -eq 1 || "$WITH_SAFE_SESSION" -eq 1 || "$WITH_CEDILLA" -eq 1 || "$WITH_NEMO_EXTRAS" -eq 1 || "$WITH_BLUETOOTH" -eq 1 ]]; then
             return 0
         fi
         if [[ ! -r /dev/tty || ! -w /dev/tty ]]; then
@@ -1574,10 +1671,11 @@ IMEOF
             "Instalar tema de boot Plymouth (logo Arch — requer sudo)"
             "Corrigir cedilha (ç) — para teclados internacionais (fcitx5)"
             "Pastas coloridas no Nemo: folder-color-nemo (AUR)"
+            "Instalar e ativar Bluetooth: bluez + bluez-utils (requer sudo)"
         )
-        local selected=(0 0 0 0 0)
+        local selected=(0 0 0 0 0 0)
         local cursor=0
-        local total_rows=6   # 5 opções + 1 botão Finalizar/Aplicar
+        local total_rows=7   # 6 opções + 1 botão Finalizar/Aplicar
         local drawn=0
 
         # Garante restauração do cursor se usuário cancelar com Ctrl+C
@@ -1588,18 +1686,18 @@ IMEOF
 
         draw_menu() {
             if [[ "$drawn" -eq 1 ]]; then
-                # Volta para o início do bloco do menu (3 cabeçalho + 6 linhas + 1 rodapé = 10 linhas)
-                printf '\033[10A' >/dev/tty
+                # Volta para o início do bloco do menu (3 cabeçalho + 7 linhas + 1 rodapé = 11 linhas)
+                printf '\033[11A' >/dev/tty
             fi
             drawn=1
 
-            local sel_count=$(( selected[0] + selected[1] + selected[2] + selected[3] + selected[4] ))
+            local sel_count=$(( selected[0] + selected[1] + selected[2] + selected[3] + selected[4] + selected[5] ))
             printf '\r\033[2K\033[1;36m┌────────────────────────────────────────────────────────────────────┐\033[0m\n' >/dev/tty
             printf '\r\033[2K\033[1;36m│  Extras opcionais pós-instalação                                   │\033[0m\n' >/dev/tty
             printf '\r\033[2K\033[1;36m└────────────────────────────────────────────────────────────────────┘\033[0m\n' >/dev/tty
 
             local i mark prefix color_on color_off
-            for i in 0 1 2 3 4; do
+            for i in 0 1 2 3 4 5; do
                 if [[ "${selected[$i]}" -eq 1 ]]; then
                     mark="\033[1;32m[x]\033[0m"
                 else
@@ -1626,7 +1724,7 @@ IMEOF
                 action_label="Aplicar ${sel_count} extras selecionados e finalizar"
             fi
 
-            if [[ "$cursor" -eq 5 ]]; then
+            if [[ "$cursor" -eq 6 ]]; then
                 printf '\r\033[2K  \033[1;34m❯\033[0m \033[1;32m→ %s\033[0m\n' "$action_label" >/dev/tty
             else
                 printf '\r\033[2K    \033[2m→ %s\033[0m\n' "$action_label" >/dev/tty
@@ -1650,7 +1748,7 @@ IMEOF
                     cursor=$(( (cursor - 1 + total_rows) % total_rows ))
                     ;;
                 ' ')
-                    if [[ "$cursor" -lt 5 ]]; then
+                    if [[ "$cursor" -lt 6 ]]; then
                         selected[$cursor]=$(( 1 - selected[$cursor] ))
                     fi
                     ;;
@@ -1659,7 +1757,7 @@ IMEOF
                     break
                     ;;
                 'q'|'Q')
-                    selected=(0 0 0 0 0)
+                    selected=(0 0 0 0 0 0)
                     break
                     ;;
                 $'\x1b')
@@ -1675,7 +1773,7 @@ IMEOF
                         fi
                     else
                         # Esc puro -> pular
-                        selected=(0 0 0 0 0)
+                        selected=(0 0 0 0 0 0)
                         break
                     fi
                     ;;
@@ -1690,6 +1788,7 @@ IMEOF
         WITH_BOOT="${selected[2]}"
         WITH_CEDILLA="${selected[3]}"
         WITH_NEMO_EXTRAS="${selected[4]}"
+        WITH_BLUETOOTH="${selected[5]}"
     }
 
     show_post_install_menu
@@ -1752,6 +1851,15 @@ IMEOF
         fi
     fi
 
+    if [[ "$WITH_BLUETOOTH" -eq 1 ]]; then
+        log "Instalando e ativando suporte a Bluetooth (requer sudo)..."
+        if [[ "$DRY_RUN" -eq 0 && ! -t 0 && -r /dev/tty ]]; then
+            sudo "${HOME}/.local/bin/snowleopard-install-bluetooth" </dev/tty
+        else
+            run_cmd sudo "${HOME}/.local/bin/snowleopard-install-bluetooth"
+        fi
+    fi
+
     echo ""
     if [[ "$IS_UPDATE" -eq 1 ]]; then
         log "Atualização concluída (${INSTALLED_VERSION:-anterior} → ${RESOLVED_TAG})!"
@@ -1765,6 +1873,7 @@ IMEOF
         echo "  • Opcionais (requerem sudo):"
         echo "      sudo ~/.local/bin/snowleopard-install-sddm"
         echo "      sudo ~/.local/bin/snowleopard-install-boot"
+        echo "      sudo ~/.local/bin/snowleopard-install-bluetooth"
         echo "      ~/.local/bin/snowleopard-install-safe-session"
     fi
 }

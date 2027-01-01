@@ -111,6 +111,7 @@ if should_build "shell"; then
         "mod_osd:$REPO_ROOT/src/snowleopard-shell/mod_osd.cpp:"
         "mod_barmenu:$REPO_ROOT/src/snowleopard-shell/mod_barmenu.cpp:"
         "mod_clipboard:$REPO_ROOT/src/snowleopard-shell/mod_clipboard.cpp:"
+        "mod_battery:$REPO_ROOT/src/snowleopard-shell/mod_battery.cpp:"
         "mod_audio_guard:$REPO_ROOT/src/snowleopard-shell/mod_audio_guard.cpp:"
         "mod_dock:$REPO_ROOT/src/snowleopard-dock/main.cpp:-DSNOWLEOPARD_SHELL_MODULE"
         "mod_launchpad:$REPO_ROOT/src/snowleopard-launchpad/main.cpp:-DSNOWLEOPARD_SHELL_MODULE"
@@ -178,7 +179,8 @@ if should_build "shell"; then
         snowleopard-desktop \
         snowleopard-scale-spaces \
         snowleopard-barmenu \
-        snowleopard-clipboard; do
+        snowleopard-clipboard \
+        snowleopard-battery; do
         ln -sf snowleopard-shell "$OUT_DIR/bin/${link_name}"
     done
     rm -rf "$OBJ_DIR"

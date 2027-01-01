@@ -78,19 +78,24 @@ projeto-interface/
 
 ### 1. Dependências de runtime (para usar a interface)
 
+> **Arch Linux:** o `./install.sh` (inclusive via `curl | bash`) já verifica e **instala automaticamente** as dependências ausentes via `sudo pacman -S --needed` — incluindo `cliphist`, driver de decodificação de vídeo por hardware (VA-API) conforme a GPU detectada e, em notebooks, `brightnessctl`, `swayidle` e `power-profiles-daemon`.
+
+Caso prefira instalar manualmente antes:
+
 ```bash
 sudo pacman -S --needed \
   wayfire waybar hyprlock kitty nemo nemo-fileroller ffmpegthumbnailer playerctl wofi \
   gtk4 gtk4-layer-shell cairo gdk-pixbuf2 pango \
   python python-gobject python-cairo \
-  wireplumber pipewire ffmpeg wlr-randr grim slurp swappy wl-clipboard \
+  wireplumber pipewire ffmpeg wlr-randr grim slurp swappy wl-clipboard cliphist \
   xdg-desktop-portal inter-font ttf-jetbrains-mono-nerd curl git tar xz
 ```
 
 **Fontes e extras recomendados (repositórios oficiais / AUR):**
 - Fontes: `inter-font`, `ttf-jetbrains-mono-nerd`
 - Ícones (`WhiteSur`) e cursores (`macOS`): instalados automaticamente pelo `./install.sh` a partir da tag `assets-v1` (opcionalmente também disponíveis no AUR como `whitesur-icon-theme` e `apple_cursor`)
-- Opcionais: `sddm` (para o tema de login) e `plymouth` (para o boot splash)
+- Notebooks (instalados automaticamente pelo `install.sh` ao detectar bateria): `brightnessctl`, `swayidle` e `power-profiles-daemon`
+- Opcionais: `sddm` (para o tema de login), `plymouth` (para o boot splash) e `bluez` / `bluez-utils` (Bluetooth via `snowleopard-install-bluetooth`)
 
 ### 2. Dependências adicionais para compilar do código-fonte
 
@@ -338,22 +343,23 @@ Se preferir compilar localmente em vez de baixar os binários do GitHub:
 ./install.sh --skip-assets              # Pula o download/instalação dos ícones e cursores
 ./install.sh --configs-only             # Instala apenas configs/scripts/temas (sem mexer nos binários)
 ./install.sh --skip-backup              # Pula o backup automático
-./install.sh --local ./dist --with-sddm --with-boot --with-safe-session
+./install.sh --local ./dist --with-sddm --with-boot --with-bluetooth --with-safe-session
 ```
 
-> Ao finalizar a instalação num terminal interativo (inclusive via `curl | bash`), o `install.sh` exibe um menu onde você pode navegar com **Tab** / **↑↓**, marcar/desmarcar com **Espaço** e confirmar com **Enter** para instalar o tema **SDDM**, registrar a sessão **Wayfire Segurança**, instalar o **Plymouth** ou apenas finalizar.
+> Ao finalizar a instalação num terminal interativo (inclusive via `curl | bash`), o `install.sh` exibe um menu onde você pode navegar com **Tab** / **↑↓**, marcar/desmarcar com **Espaço** e confirmar com **Enter** para instalar o tema **SDDM**, registrar a sessão **Wayfire Segurança**, instalar o **Plymouth**, ativar o **Bluetooth** ou apenas finalizar.
 
 ---
 
 ## Pós-instalação
 
 1. Garanta que `~/.local/bin` esteja no seu `PATH`.
-2. Ajuste os monitores e taxas de atualização na seção `[output:...]` de `~/.config/wayfire.ini` (use `wlr-randr` para ver os nomes exatos das suas saídas).
+2. Ajuste os monitores e taxas de atualização na seção `[output:...]` de `~/.config/wayfire.ini` (ou pela aba **Telas** nos Ajustes).
 3. Opcionalmente, instale os extras de sistema (requerem `sudo`):
    ```bash
    ~/.local/bin/snowleopard-install-safe-session   # Registra sessão "Wayfire Segurança"
    sudo ~/.local/bin/snowleopard-install-sddm      # Instala o tema SDDM Snow Leopard
    sudo ~/.local/bin/snowleopard-install-boot      # Instala o tema Plymouth de boot silencioso
+   sudo ~/.local/bin/snowleopard-install-bluetooth # Instala bluez/bluez-utils e ativa bluetooth.service
    ```
 
 ---

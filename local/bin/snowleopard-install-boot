@@ -1,6 +1,6 @@
 #!/bin/bash
 # Instala o boot silencioso estilo macOS (logo do Arch Linux + barra de carregamento via Plymouth)
-# + cria entrada "Arch Linux (Verbose)" no systemd-boot (equivalente ao -v do Hackintosh).
+# Suporta detecção automática de GPU (Early KMS) e bootloaders: systemd-boot, GRUB e Limine.
 set -euo pipefail
 
 if [ "$EUID" -ne 0 ]; then
@@ -23,6 +23,11 @@ USER_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
 SRC_DIR="${USER_HOME}/.local/share/snowleopard-plymouth"
 DST_DIR="/usr/share/plymouth/themes/arch-snowleopard"
 
+if [ ! -d "$SRC_DIR" ]; then
+    echo "Erro: pasta do tema Plymouth não encontrada em $SRC_DIR" >&2
+    exit 1
+fi
+
 echo "1/4 Instalando tema Plymouth em $DST_DIR..."
 mkdir -p "$DST_DIR"
 cp -f "$SRC_DIR/arch-snowleopard.plymouth" "$DST_DIR/"
@@ -32,28 +37,65 @@ cp -f "$SRC_DIR/progress_box.png" "$DST_DIR/"
 cp -f "$SRC_DIR/progress_bar.png" "$DST_DIR/"
 chmod 644 "$DST_DIR"/*
 
-echo "2/4 Configurando /etc/mkinitcpio.conf (early KMS amdgpu + hook plymouth)..."
-if [ ! -f /etc/mkinitcpio.conf.bak-snowleopard ]; then
-    cp -a /etc/mkinitcpio.conf /etc/mkinitcpio.conf.bak-snowleopard
+# Garante ShowDelay=0 para que SSDs NVMe rápidos exibam o logo imediatamente
+mkdir -p /etc/plymouth
+if [ -f /etc/plymouth/plymouthd.conf ] && [ ! -f /etc/plymouth/plymouthd.conf.bak-snowleopard ]; then
+    cp -a /etc/plymouth/plymouthd.conf /etc/plymouth/plymouthd.conf.bak-snowleopard
 fi
-python3 - <<'EOF'
+cat > /etc/plymouth/plymouthd.conf <<'EOF'
+[Daemon]
+Theme=arch-snowleopard
+ShowDelay=0
+DeviceTimeout=8
+EOF
+
+echo "2/4 Configurando /etc/mkinitcpio.conf (Early KMS automático + hook plymouth)..."
+if [ -f /etc/mkinitcpio.conf ]; then
+    if [ ! -f /etc/mkinitcpio.conf.bak-snowleopard ]; then
+        cp -a /etc/mkinitcpio.conf /etc/mkinitcpio.conf.bak-snowleopard
+    fi
+    python3 - <<'EOF'
+import os
 import re
 from pathlib import Path
+
+# Detecta automaticamente os drivers DRM ativos para Early KMS
+gpu_mods: list[str] = []
+drm_root = Path("/sys/class/drm")
+if drm_root.is_dir():
+    for card in sorted(drm_root.glob("card[0-9]*")):
+        if "-" in card.name:
+            continue
+        drv_link = card / "device" / "driver"
+        if drv_link.exists():
+            drv = os.path.basename(os.path.realpath(drv_link))
+            if drv in ("amdgpu", "i915", "xe", "radeon", "nouveau"):
+                if drv not in gpu_mods:
+                    gpu_mods.append(drv)
+            elif drv == "nvidia":
+                for nm in ("nvidia", "nvidia_modeset", "nvidia_uvm", "nvidia_drm"):
+                    if nm not in gpu_mods:
+                        gpu_mods.append(nm)
+
+if gpu_mods:
+    print(f"  • Driver(s) de vídeo detectado(s) para Early KMS: {' '.join(gpu_mods)}")
+else:
+    print("  • Nenhum módulo DRM específico detectado; mantendo MODULES existentes.")
 
 p = Path("/etc/mkinitcpio.conf")
 txt = p.read_text(encoding="utf-8")
 
-# Add amdgpu to MODULES=(...) if absent
 def patch_modules(m):
     inner = m.group(1).strip()
     mods = inner.split() if inner else []
-    if "amdgpu" not in mods:
-        mods.insert(0, "amdgpu")
+    for gm in gpu_mods:
+        if gm not in mods:
+            mods.append(gm)
     return f"MODULES=({' '.join(mods)})"
 
 txt = re.sub(r"^MODULES=\(([^)]*)\)", patch_modules, txt, count=1, flags=re.MULTILINE)
 
-# Add plymouth right after systemd in HOOKS=(...) if absent
+# Adiciona hook plymouth logo após systemd ou udev (ou kms, se existir)
 def patch_hooks(m):
     hooks = m.group(1).split()
     if "plymouth" not in hooks:
@@ -61,70 +103,185 @@ def patch_hooks(m):
             hooks.insert(hooks.index("systemd") + 1, "plymouth")
         elif "udev" in hooks:
             hooks.insert(hooks.index("udev") + 1, "plymouth")
+        elif "base" in hooks:
+            hooks.insert(hooks.index("base") + 1, "plymouth")
         else:
-            hooks.insert(1, "plymouth")
+            hooks.insert(0, "plymouth")
     return f"HOOKS=({' '.join(hooks)})"
 
 txt = re.sub(r"^HOOKS=\(([^)]*)\)", patch_hooks, txt, count=1, flags=re.MULTILINE)
 p.write_text(txt, encoding="utf-8")
 EOF
+else
+    echo "  ! /etc/mkinitcpio.conf não encontrado (sistema pode usar dracut/booster)."
+fi
 
-echo "3/4 Configurando systemd-boot (boot silencioso + entrada Verbose estilo -v, mantendo loader.conf intacto)..."
-ARCH_ENTRY="/boot/loader/entries/arch.conf"
-VERB_ENTRY="/boot/loader/entries/arch-verbose.conf"
-
-if [ -f "$ARCH_ENTRY" ]; then
-    if [ ! -f "${ARCH_ENTRY}.bak-snowleopard" ]; then
-        cp -a "$ARCH_ENTRY" "${ARCH_ENTRY}.bak-snowleopard"
-    fi
-    python3 - <<'EOF'
+echo "3/4 Configurando bootloader (quiet splash + parâmetros silenciosos)..."
+python3 - <<'EOF'
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
-arch_p = Path("/boot/loader/entries/arch.conf")
-verb_p = Path("/boot/loader/entries/arch-verbose.conf")
-orig = arch_p.read_text(encoding="utf-8")
-
-# Clean base options (for verbose entry)
-silent_flags = [
-    "quiet", "splash", "loglevel=3",
-    "systemd.show_status=auto", "rd.udev.log_level=3",
+SILENT_FLAGS = [
+    "quiet",
+    "splash",
+    "loglevel=3",
+    "systemd.show_status=auto",
+    "rd.udev.log_level=3",
+    "udev.log_level=3",
     "vt.global_cursor_default=0",
 ]
 
-def clean_opts(line):
-    parts = line.split()
-    kept = [tok for tok in parts[1:] if tok not in silent_flags]
-    return "options " + " ".join(kept)
+configured_any = False
 
-def silent_opts(line):
-    parts = line.split()
-    kept = [tok for tok in parts[1:] if tok not in silent_flags]
-    return "options " + " ".join(kept + silent_flags)
+# --- 1) systemd-boot (/boot/loader/entries ou /efi/loader/entries) ---
+for entries_dir in (Path("/boot/loader/entries"), Path("/efi/loader/entries")):
+    if not entries_dir.is_dir():
+        continue
+    conf_files = sorted(entries_dir.glob("*.conf"))
+    target_entries = [
+        f for f in conf_files
+        if not f.name.endswith("-verbose.conf")
+        and "fallback" not in f.name.lower()
+        and not f.name.endswith(".bak-snowleopard")
+    ]
+    if not target_entries:
+        continue
 
-verb_lines = []
-silent_lines = []
-for ln in orig.splitlines():
-    if ln.startswith("title "):
-        verb_lines.append("title Arch Linux (Verbose)")
-        silent_lines.append(ln)
-    elif ln.startswith("options "):
-        verb_lines.append(clean_opts(ln))
-        silent_lines.append(silent_opts(ln))
-    else:
-        verb_lines.append(ln)
-        silent_lines.append(ln)
+    verbose_created = False
+    for entry in target_entries:
+        orig = entry.read_text(encoding="utf-8", errors="ignore")
+        if not re.search(r"^options\s+", orig, flags=re.MULTILINE):
+            continue
 
-verb_p.write_text("\n".join(verb_lines) + "\n", encoding="utf-8")
-arch_p.write_text("\n".join(silent_lines) + "\n", encoding="utf-8")
+        bak = entry.with_name(entry.name + ".bak-snowleopard")
+        if not bak.exists():
+            shutil.copy2(entry, bak)
+
+        def clean_opts(line: str) -> str:
+            parts = line.split()
+            kept = [tok for tok in parts[1:] if tok not in SILENT_FLAGS]
+            return "options " + " ".join(kept)
+
+        def silent_opts(line: str) -> str:
+            parts = line.split()
+            kept = [tok for tok in parts[1:] if tok not in SILENT_FLAGS]
+            return "options " + " ".join(kept + SILENT_FLAGS)
+
+        verb_lines = []
+        silent_lines = []
+        for ln in orig.splitlines():
+            if ln.startswith("title "):
+                base_title = ln[6:].strip()
+                verb_lines.append(f"title {base_title} (Verbose)")
+                silent_lines.append(ln)
+            elif ln.startswith("options "):
+                verb_lines.append(clean_opts(ln))
+                silent_lines.append(silent_opts(ln))
+            else:
+                verb_lines.append(ln)
+                silent_lines.append(ln)
+
+        entry.write_text("\n".join(silent_lines) + "\n", encoding="utf-8")
+        print(f"  ✓ systemd-boot atualizado: {entry}")
+        configured_any = True
+
+        if not verbose_created:
+            verb_path = entry.with_name(entry.stem + "-verbose.conf")
+            verb_path.write_text("\n".join(verb_lines) + "\n", encoding="utf-8")
+            print(f"  ✓ Entrada Verbose criada:  {verb_path}")
+            verbose_created = True
+
+# --- 2) GRUB (/etc/default/grub + grub-mkconfig) ---
+grub_def = Path("/etc/default/grub")
+if grub_def.is_file() and shutil.which("grub-mkconfig"):
+    bak = Path("/etc/default/grub.bak-snowleopard")
+    if not bak.exists():
+        shutil.copy2(grub_def, bak)
+    raw = grub_def.read_text(encoding="utf-8", errors="ignore")
+
+    def patch_grub_line(m):
+        quote = m.group(1)
+        cur = m.group(2).split()
+        kept = [tok for tok in cur if tok not in SILENT_FLAGS]
+        return f"GRUB_CMDLINE_LINUX_DEFAULT={quote}{' '.join(kept + SILENT_FLAGS)}{quote}"
+
+    new_raw, count = re.subn(
+        r'^GRUB_CMDLINE_LINUX_DEFAULT=(["\'])(.*?)\1',
+        patch_grub_line,
+        raw,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    if count == 0:
+        new_raw = raw.rstrip() + f'\nGRUB_CMDLINE_LINUX_DEFAULT="{" ".join(SILENT_FLAGS)}"\n'
+    grub_def.write_text(new_raw, encoding="utf-8")
+
+    grub_cfg = None
+    for cand in (Path("/boot/grub/grub.cfg"), Path("/efi/grub/grub.cfg"), Path("/boot/grub2/grub.cfg")):
+        if cand.parent.is_dir():
+            grub_cfg = cand
+            break
+    if grub_cfg:
+        print(f"  • Regenerando configuração do GRUB em {grub_cfg}...")
+        res = subprocess.run(["grub-mkconfig", "-o", str(grub_cfg)], check=False)
+        if res.returncode == 0:
+            print(f"  ✓ GRUB atualizado: {grub_cfg}")
+            configured_any = True
+        else:
+            print(f"  ! grub-mkconfig retornou código {res.returncode}. Verifique /etc/default/grub.")
+
+# --- 3) Limine (/boot/limine.conf ou /boot/EFI/limine/limine.conf) ---
+for limine_cfg in (
+    Path("/boot/limine.conf"),
+    Path("/boot/EFI/limine/limine.conf"),
+    Path("/efi/limine.conf"),
+    Path("/efi/EFI/limine/limine.conf"),
+):
+    if not limine_cfg.is_file():
+        continue
+    bak = limine_cfg.with_name(limine_cfg.name + ".bak-snowleopard")
+    if not bak.exists():
+        shutil.copy2(limine_cfg, bak)
+    raw = limine_cfg.read_text(encoding="utf-8", errors="ignore")
+    out_lines = []
+    changed = False
+    for ln in raw.splitlines():
+        m = re.match(r"^(\s*(?:cmdline|KERNEL_CMDLINE)\s*:\s*)(.*)$", ln, flags=re.IGNORECASE)
+        if m:
+            prefix, rest = m.group(1), m.group(2).strip()
+            toks = [t for t in rest.split() if t not in SILENT_FLAGS]
+            out_lines.append(prefix + " ".join(toks + SILENT_FLAGS))
+            changed = True
+        else:
+            out_lines.append(ln)
+    if changed:
+        limine_cfg.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+        print(f"  ✓ Limine atualizado: {limine_cfg}")
+        configured_any = True
+
+if not configured_any:
+    print("")
+    print("  ! AVISO: nenhum bootloader conhecido (systemd-boot, GRUB ou Limine) foi encontrado.")
+    print("    Se você usa UKI, rEFInd ou outro bootloader, adicione manualmente aos parâmetros do kernel:")
+    print(f"      {' '.join(SILENT_FLAGS)}")
+    print("")
 EOF
-fi
 
-echo "4/4 Ativando tema 'arch-snowleopard' e regenerando initramfs (mkinitcpio -P)..."
-plymouth-set-default-theme -R arch-snowleopard
+echo "4/4 Ativando tema 'arch-snowleopard' e regenerando initramfs..."
+if ! plymouth-set-default-theme -R arch-snowleopard; then
+    plymouth-set-default-theme arch-snowleopard || true
+    if command -v mkinitcpio >/dev/null 2>&1; then
+        mkinitcpio -P
+    elif command -v dracut >/dev/null 2>&1; then
+        dracut --regenerate-all --force
+    fi
+fi
 
 echo ""
 echo "✓ Boot silencioso estilo macOS com logo do Arch Linux instalado com sucesso!"
 echo "  • Boot normal: logo branco do Arch Linux + barra de carregamento suave (aperte Esc para ver logs)"
-echo "  • Boot Verbose (-v): selecione 'Arch Linux (Verbose)' no menu de boot"
+echo "  • systemd-boot Verbose (-v): selecione a entrada '(Verbose)' no menu de boot"
 echo "  • Backups salvos com sufixo .bak-snowleopard"

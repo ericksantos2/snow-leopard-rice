@@ -8,6 +8,7 @@ mod bluetooth;
 mod defaults;
 mod desktop;
 mod displays;
+mod input;
 mod sound;
 mod widgets;
 mod wifi;
@@ -101,6 +102,8 @@ struct Settings {
     primary_output: String,
     #[serde(default = "default_ontop_border")]
     always_on_top_border_size: i32,
+    #[serde(flatten)]
+    extra: HashMap<String, serde_json::Value>,
 }
 
 fn default_true() -> bool {
@@ -233,6 +236,7 @@ impl Default for Settings {
             dock_monitor: default_dock_monitor(),
             primary_output: String::new(),
             always_on_top_border_size: default_ontop_border(),
+            extra: HashMap::new(),
         }
     }
 }
@@ -1187,6 +1191,7 @@ fn main() {
                 false,
                 vec![
                     ("displays", tr_s(&loc, "nav.displays", "Telas"), "preferences-desktop-display"),
+                    ("input", tr_s(&loc, "nav.input", "Teclado & Mouse"), "input-mouse"),
                     ("sound", tr_s(&loc, "nav.sound", "Som"), "audio-volume-high"),
                     ("wifi", tr_s(&loc, "nav.wifi", "Wi-Fi"), "network-wireless-signal-excellent"),
                     ("bluetooth", tr_s(&loc, "nav.bluetooth", "Bluetooth"), "bluetooth-active"),
@@ -1209,6 +1214,7 @@ fn main() {
         let sound_refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let bluetooth_refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let displays_refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+        let input_refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
 
         let switch_tab: Rc<dyn Fn(&str)> = {
             let stack_c = stack.clone();
@@ -1217,6 +1223,7 @@ fn main() {
             let sref_c = sound_refresh_slot.clone();
             let bref_c = bluetooth_refresh_slot.clone();
             let dref_c = displays_refresh_slot.clone();
+            let iref_c = input_refresh_slot.clone();
             Rc::new(move |tab_id: &str| {
                 stack_c.set_visible_child_name(tab_id);
                 for (bid, b) in nav_c.borrow().iter() {
@@ -1242,6 +1249,10 @@ fn main() {
                     }
                 } else if tab_id == "displays" {
                     if let Some(rf) = dref_c.borrow().as_ref() {
+                        rf();
+                    }
+                } else if tab_id == "input" {
+                    if let Some(rf) = iref_c.borrow().as_ref() {
                         rf();
                     }
                 }
@@ -3448,6 +3459,13 @@ fn main() {
         let (displays_pane, displays_refresh) = displays::build_displays_page(&loc);
         *displays_refresh_slot.borrow_mut() = Some(displays_refresh);
         stack.add_named(&wrap_scroll(&displays_pane), Some("displays"));
+
+        // =====================================================================
+        // PAGE: INPUT (Teclado & Mouse)
+        // =====================================================================
+        let (input_pane, input_refresh) = input::build_input_page(&loc);
+        *input_refresh_slot.borrow_mut() = Some(input_refresh);
+        stack.add_named(&wrap_scroll(&input_pane), Some("input"));
 
         // =====================================================================
         // PAGE: DEFAULT APPS (Aplicativos Padrão)

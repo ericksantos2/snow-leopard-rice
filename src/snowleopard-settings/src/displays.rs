@@ -16,6 +16,7 @@ pub struct DisplayMode {
     pub refresh_hz: f64,
     pub preferred: bool,
     pub current: bool,
+    pub custom: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -61,11 +62,11 @@ impl OutputInfo {
         list
     }
 
-    pub fn refresh_rates_for(&self, w: i32, h: i32) -> Vec<f64> {
+    pub fn all_hardware_refresh_rates(&self) -> Vec<f64> {
         let mut rates: Vec<f64> = self
             .modes
             .iter()
-            .filter(|m| m.width == w && m.height == h && m.refresh_hz > 1.0)
+            .filter(|m| !m.custom && m.refresh_hz > 1.0)
             .map(|m| (m.refresh_hz * 100.0).round() / 100.0)
             .collect();
         rates.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
@@ -78,6 +79,27 @@ impl OutputInfo {
             }
         }
         rates
+    }
+
+    pub fn refresh_rates_for(&self, w: i32, h: i32) -> Vec<f64> {
+        let mut rates: Vec<f64> = self
+            .modes
+            .iter()
+            .filter(|m| !m.custom && m.width == w && m.height == h && m.refresh_hz > 1.0)
+            .map(|m| (m.refresh_hz * 100.0).round() / 100.0)
+            .collect();
+        rates.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+        rates.dedup_by(|a, b| (*a - *b).abs() < 0.05);
+        if rates.is_empty() {
+            rates = self.all_hardware_refresh_rates();
+        }
+        rates
+    }
+
+    pub fn is_native_mode(&self, w: i32, h: i32, hz: f64) -> bool {
+        self.modes.iter().any(|m| {
+            !m.custom && m.width == w && m.height == h && (m.refresh_hz - hz).abs() < 0.25
+        })
     }
 }
 
@@ -168,6 +190,7 @@ fn parse_wlr_randr_json() -> Option<Vec<OutputInfo>> {
                         refresh_hz: mhz,
                         preferred: pref,
                         current: cur,
+                        custom: false,
                     });
                 }
             }
@@ -219,6 +242,7 @@ fn read_drm_modes(connector: &str) -> Vec<DisplayMode> {
                                         refresh_hz: 60.0,
                                         preferred: first,
                                         current: first,
+                                        custom: false,
                                     });
                                     first = false;
                                 }
@@ -320,6 +344,7 @@ fn detect_outputs_fallback() -> Vec<OutputInfo> {
                         refresh_hz: hz,
                         preferred: true,
                         current: true,
+                        custom: false,
                     },
                 );
             }
@@ -356,8 +381,83 @@ fn detect_outputs_fallback() -> Vec<OutputInfo> {
     outputs
 }
 
+fn enrich_output_modes(o: &mut OutputInfo) {
+    // 1. Mescla modos adicionais do DRM (/sys/class/drm/card*-<connector>/modes)
+    let drm_modes = read_drm_modes(&o.name);
+    let hw_rates = o.all_hardware_refresh_rates();
+    let default_hz = hw_rates.first().copied().unwrap_or(60.0);
+
+    for dm in drm_modes {
+        if !o.modes.iter().any(|m| m.width == dm.width && m.height == dm.height) {
+            o.modes.push(DisplayMode {
+                width: dm.width,
+                height: dm.height,
+                refresh_hz: default_hz,
+                preferred: false,
+                current: false,
+                custom: false,
+            });
+        }
+    }
+
+    // 2. Painéis eDP de notebooks frequentemente expõem apenas 1 resolução nativa no EDID.
+    // Complementa com resoluções padrão menores (usando SOMENTE os Hz reais reportados pelo hardware).
+    let max_w = o
+        .modes
+        .iter()
+        .map(|m| m.width)
+        .max()
+        .unwrap_or(o.width)
+        .max(o.width);
+    let max_h = o
+        .modes
+        .iter()
+        .map(|m| m.height)
+        .max()
+        .unwrap_or(o.height)
+        .max(o.height);
+
+    let standard_res: &[(i32, i32)] = &[
+        (3840, 2160),
+        (2560, 1600),
+        (2560, 1440),
+        (1920, 1200),
+        (1920, 1080),
+        (1680, 1050),
+        (1600, 900),
+        (1440, 900),
+        (1366, 768),
+        (1280, 800),
+        (1280, 720),
+        (1024, 768),
+        (800, 600),
+    ];
+
+    let real_rates = o.all_hardware_refresh_rates();
+    for &(sw, sh) in standard_res {
+        if sw <= max_w && sh <= max_h && (sw < max_w || sh < max_h) {
+            if !o.modes.iter().any(|m| m.width == sw && m.height == sh) {
+                for &hz in &real_rates {
+                    o.modes.push(DisplayMode {
+                        width: sw,
+                        height: sh,
+                        refresh_hz: hz,
+                        preferred: false,
+                        current: false,
+                        custom: true,
+                    });
+                }
+            }
+        }
+    }
+}
+
 pub fn detect_outputs() -> Vec<OutputInfo> {
-    parse_wlr_randr_json().unwrap_or_else(detect_outputs_fallback)
+    let mut outs = parse_wlr_randr_json().unwrap_or_else(detect_outputs_fallback);
+    for o in &mut outs {
+        enrich_output_modes(o);
+    }
+    outs
 }
 
 fn normalize_positions(outputs: &mut [OutputInfo]) {
@@ -461,33 +561,54 @@ fn apply_outputs_live_wlr_randr(outputs: &[OutputInfo]) {
     if !has_wlr_randr() {
         return;
     }
-    let mut args: Vec<String> = Vec::new();
-    for o in outputs {
-        args.push("--output".into());
-        args.push(o.name.clone());
-        if !o.enabled {
-            args.push("--off".into());
-        } else {
-            args.push("--on".into());
-            args.push("--mode".into());
-            if o.refresh_hz > 1.0 {
-                args.push(format!("{}x{}@{:.3}Hz", o.width, o.height, o.refresh_hz));
+    let build_args = |allow_custom: bool| -> Vec<String> {
+        let mut args: Vec<String> = Vec::new();
+        for o in outputs {
+            args.push("--output".into());
+            args.push(o.name.clone());
+            if !o.enabled {
+                args.push("--off".into());
             } else {
-                args.push(format!("{}x{}", o.width, o.height));
+                args.push("--on".into());
+                let is_native = o.is_native_mode(o.width, o.height, o.refresh_hz);
+                if allow_custom && !is_native {
+                    args.push("--custom-mode".into());
+                } else {
+                    args.push("--mode".into());
+                }
+                if o.refresh_hz > 1.0 {
+                    args.push(format!("{}x{}@{:.3}Hz", o.width, o.height, o.refresh_hz));
+                } else {
+                    args.push(format!("{}x{}", o.width, o.height));
+                }
+                args.push("--pos".into());
+                args.push(format!("{},{}", o.x, o.y));
+                args.push("--transform".into());
+                args.push(o.transform.clone());
+                args.push("--scale".into());
+                args.push(format!("{:.2}", o.scale));
             }
-            args.push("--pos".into());
-            args.push(format!("{},{}", o.x, o.y));
-            args.push("--transform".into());
-            args.push(o.transform.clone());
-            args.push("--scale".into());
-            args.push(format!("{:.2}", o.scale));
         }
-    }
-    let _ = Command::new("wlr-randr")
+        args
+    };
+
+    let args = build_args(true);
+    let ok = Command::new("wlr-randr")
         .args(&args)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+
+    if !ok {
+        let fallback_args = build_args(false);
+        let _ = Command::new("wlr-randr")
+            .args(&fallback_args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 /// Computes mapping transform from logical monitor coordinates into canvas pixel coordinates.

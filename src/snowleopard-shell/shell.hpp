@@ -128,6 +128,7 @@ inline void closeOtherPopovers(const std::string& keep = "") {
         {"mc",            "snowleopard-mc.sock"},
         {"notifications", "snowleopard-nc.sock"},
         {"barmenu",       "snowleopard-barmenu.sock"},
+        {"battery",       "snowleopard-battery.sock"},
     };
     for (const auto& [tag, sock] : socks) {
         if (keep == tag) continue;
@@ -137,6 +138,8 @@ inline void closeOtherPopovers(const std::string& keep = "") {
         {"arch-menu",        "snowleopard-arch-menu.pid"},
         {"app-menu",         "snowleopard-app-menu.pid"},
         {"volume-popover",   "snowleopard-volume-popover.pid"},
+        {"bluetooth-popover","snowleopard-bluetooth-popover.pid"},
+        {"wifi-popover",     "snowleopard-wifi-popover.pid"},
         {"calendar-popover", "snowleopard-calendar-popover.pid"},
     };
     for (const auto& [tag, pf] : pids) {
@@ -383,6 +386,11 @@ void sl_clipboard_toggle();
 void sl_clipboard_close();
 void sl_clipboard_reload();
 void sl_clipboard_shutdown();
+
+int  sl_battery_cli_status();
+void sl_battery_init(GtkApplication* app);
+void sl_battery_reload();
+void sl_battery_shutdown();
 
 void sl_audio_guard_start();
 void sl_audio_guard_stop();
