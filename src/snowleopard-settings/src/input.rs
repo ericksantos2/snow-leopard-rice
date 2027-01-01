@@ -27,6 +27,7 @@ struct InputConfig {
     natural_scroll: bool,
     mouse_natural_scroll: bool,
     tap_to_click: bool,
+    mouse_accel_flat: bool,
     touchpad_scroll_speed: f64,
     mouse_scroll_speed: f64,
     xkb_layout: String,
@@ -39,6 +40,7 @@ impl Default for InputConfig {
             natural_scroll: false,
             mouse_natural_scroll: false,
             tap_to_click: true,
+            mouse_accel_flat: false,
             touchpad_scroll_speed: 1.0,
             mouse_scroll_speed: 1.0,
             xkb_layout: "us".to_string(),
@@ -73,6 +75,9 @@ fn read_wayfire_input_config() -> InputConfig {
                     cfg.mouse_natural_scroll = val.eq_ignore_ascii_case("true") || val == "1";
                 }
                 "tap_to_click" => cfg.tap_to_click = val.eq_ignore_ascii_case("true") || val == "1",
+                "mouse_accel_profile" => {
+                    cfg.mouse_accel_flat = val.eq_ignore_ascii_case("flat");
+                }
                 "touchpad_scroll_speed" => {
                     if let Ok(v) = val.parse::<f64>() {
                         cfg.touchpad_scroll_speed = v.clamp(0.02, 2.5);
@@ -273,8 +278,8 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
     sc_hdr.set_halign(gtk4::Align::Start);
     scroll_card.append(&sc_hdr);
 
-    let make_switch_row = |title_txt: &str, desc_txt: &str| -> (gtk4::Box, gtk4::Switch) {
-        let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+    let make_switch_row = |title_txt: &str, desc_txt: &str, default_val: bool| -> (gtk4::Box, gtk4::Switch, gtk4::Button) {
+        let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 10);
         let left = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
         left.set_hexpand(true);
         let l1 = gtk4::Label::new(Some(title_txt));
@@ -288,42 +293,61 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
         left.append(&l2);
         let sw = gtk4::Switch::new();
         sw.set_valign(gtk4::Align::Center);
+        let r_btn = {
+            let sw_r = sw.clone();
+            crate::make_reset_btn(true, move || sw_r.set_active(default_val))
+        };
         row.append(&left);
+        row.append(&r_btn);
         row.append(&sw);
-        (row, sw)
+        (row, sw, r_btn)
     };
 
-    let (tp_row, sw_tp_natural) = make_switch_row(
+    let (tp_row, sw_tp_natural, r_tp_natural) = make_switch_row(
         &tr_s(loc, "input.touchpad_natural", "Rolagem natural no Touchpad (estilo macOS)"),
         &tr_s(
             loc,
             "input.touchpad_natural_desc",
             "Inverte a direção da rolagem no touchpad para acompanhar o movimento dos dedos.",
         ),
+        false,
     );
     scroll_card.append(&tp_row);
 
-    let (ms_row, sw_ms_natural) = make_switch_row(
+    let (ms_row, sw_ms_natural, r_ms_natural) = make_switch_row(
         &tr_s(loc, "input.mouse_natural", "Inverter rolagem também no Mouse"),
         &tr_s(
             loc,
             "input.mouse_natural_desc",
             "Desative para manter a rolagem invertida somente no touchpad e tradicional no mouse.",
         ),
+        false,
     );
     scroll_card.append(&ms_row);
 
-    let (tap_row, sw_tap) = make_switch_row(
+    let (tap_row, sw_tap, r_tap) = make_switch_row(
         &tr_s(loc, "input.tap_to_click", "Tocar para clicar no Touchpad"),
         &tr_s(
             loc,
             "input.tap_to_click_desc",
             "Permite clicar dando um toque leve no touchpad sem pressionar o botão físico.",
         ),
+        true,
     );
     scroll_card.append(&tap_row);
 
-    let make_speed_row = |title_txt: &str, desc_txt: &str, max_v: f64| -> (gtk4::Box, gtk4::Scale, gtk4::Label) {
+    let (accel_row, sw_accel_flat, r_accel_flat) = make_switch_row(
+        &tr_s(loc, "input.mouse_accel_flat", "Desativar aceleração do mouse"),
+        &tr_s(
+            loc,
+            "input.mouse_accel_flat_desc",
+            "Usa perfil linear (flat) no libinput para resposta 1:1 sem aceleração dinâmica.",
+        ),
+        false,
+    );
+    scroll_card.append(&accel_row);
+
+    let make_speed_row = |title_txt: &str, desc_txt: &str, max_v: f64, default_val: f64| -> (gtk4::Box, gtk4::Scale, gtk4::Label, gtk4::Button) {
         let box_v = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
         let top = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
         let l1 = gtk4::Label::new(Some(title_txt));
@@ -334,8 +358,6 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
         val_lbl.add_css_class("card-desc");
         val_lbl.set_width_chars(6);
         val_lbl.set_xalign(1.0);
-        top.append(&l1);
-        top.append(&val_lbl);
 
         let l2 = gtk4::Label::new(Some(desc_txt));
         l2.add_css_class("card-desc");
@@ -346,13 +368,22 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
         sc.set_draw_value(false);
         sc.set_hexpand(true);
 
+        let r_btn = {
+            let sc_r = sc.clone();
+            crate::make_reset_btn(true, move || sc_r.set_value(default_val))
+        };
+
+        top.append(&l1);
+        top.append(&val_lbl);
+        top.append(&r_btn);
+
         box_v.append(&top);
         box_v.append(&l2);
         box_v.append(&sc);
-        (box_v, sc, val_lbl)
+        (box_v, sc, val_lbl, r_btn)
     };
 
-    let (tp_spd_row, sc_tp_speed, lbl_tp_speed) = make_speed_row(
+    let (tp_spd_row, sc_tp_speed, lbl_tp_speed, r_tp_speed) = make_speed_row(
         &tr_s(loc, "input.touchpad_scroll_speed", "Velocidade da rolagem no Touchpad"),
         &tr_s(
             loc,
@@ -360,10 +391,11 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
             "Reduza (ex.: 0.4× a 0.6×) para uma rolagem mais suave e controlada parecida com o macOS.",
         ),
         2.5,
+        1.0,
     );
     scroll_card.append(&tp_spd_row);
 
-    let (ms_spd_row, sc_ms_speed, lbl_ms_speed) = make_speed_row(
+    let (ms_spd_row, sc_ms_speed, lbl_ms_speed, r_ms_speed) = make_speed_row(
         &tr_s(loc, "input.mouse_scroll_speed", "Velocidade da rolagem no Mouse"),
         &tr_s(
             loc,
@@ -371,6 +403,7 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
             "Ajusta o multiplicador de velocidade da rodinha do mouse (padrão: 1.0×).",
         ),
         3.0,
+        1.0,
     );
     scroll_card.append(&ms_spd_row);
 
@@ -444,6 +477,13 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
         let sw_tp_natural = sw_tp_natural.clone();
         let sw_ms_natural = sw_ms_natural.clone();
         let sw_tap = sw_tap.clone();
+        let sw_accel_flat = sw_accel_flat.clone();
+        let r_tp_natural = r_tp_natural.clone();
+        let r_ms_natural = r_ms_natural.clone();
+        let r_tap = r_tap.clone();
+        let r_accel_flat = r_accel_flat.clone();
+        let r_tp_speed = r_tp_speed.clone();
+        let r_ms_speed = r_ms_speed.clone();
         let sc_tp_speed = sc_tp_speed.clone();
         let lbl_tp_speed = lbl_tp_speed.clone();
         let sc_ms_speed = sc_ms_speed.clone();
@@ -456,12 +496,19 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
             *updating.borrow_mut() = true;
             let cfg = read_wayfire_input_config();
             sw_tp_natural.set_active(cfg.natural_scroll);
+            r_tp_natural.set_visible(cfg.natural_scroll);
             sw_ms_natural.set_active(cfg.mouse_natural_scroll);
+            r_ms_natural.set_visible(cfg.mouse_natural_scroll);
             sw_tap.set_active(cfg.tap_to_click);
+            r_tap.set_visible(!cfg.tap_to_click);
+            sw_accel_flat.set_active(cfg.mouse_accel_flat);
+            r_accel_flat.set_visible(cfg.mouse_accel_flat);
             sc_tp_speed.set_value(cfg.touchpad_scroll_speed);
             lbl_tp_speed.set_text(&format!("{:.2}×", cfg.touchpad_scroll_speed));
+            r_tp_speed.set_visible((cfg.touchpad_scroll_speed - 1.0).abs() >= 0.005);
             sc_ms_speed.set_value(cfg.mouse_scroll_speed);
             lbl_ms_speed.set_text(&format!("{:.2}×", cfg.mouse_scroll_speed));
+            r_ms_speed.set_visible((cfg.mouse_scroll_speed - 1.0).abs() >= 0.005);
             e_layout.set_text(&cfg.xkb_layout);
             e_variant.set_text(&cfg.xkb_variant);
 
@@ -488,7 +535,9 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
         let updating = updating.clone();
         let status_lbl = status_lbl.clone();
         let msg = saved_msg.clone();
+        let rb = r_tp_natural.clone();
         sw_tp_natural.connect_state_set(move |_, active| {
+            rb.set_visible(active);
             if !*updating.borrow() {
                 match write_wayfire_input_keys(&[("natural_scroll", if active { "true" } else { "false" }.into())]) {
                     Ok(()) => status_lbl.set_text(&msg),
@@ -503,7 +552,9 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
         let updating = updating.clone();
         let status_lbl = status_lbl.clone();
         let msg = saved_msg.clone();
+        let rb = r_ms_natural.clone();
         sw_ms_natural.connect_state_set(move |_, active| {
+            rb.set_visible(active);
             if !*updating.borrow() {
                 match write_wayfire_input_keys(&[(
                     "mouse_natural_scroll",
@@ -521,9 +572,31 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
         let updating = updating.clone();
         let status_lbl = status_lbl.clone();
         let msg = saved_msg.clone();
+        let rb = r_tap.clone();
         sw_tap.connect_state_set(move |_, active| {
+            rb.set_visible(!active);
             if !*updating.borrow() {
                 match write_wayfire_input_keys(&[("tap_to_click", if active { "true" } else { "false" }.into())]) {
+                    Ok(()) => status_lbl.set_text(&msg),
+                    Err(e) => status_lbl.set_text(&e),
+                }
+            }
+            gtk4::glib::Propagation::Proceed
+        });
+    }
+
+    {
+        let updating = updating.clone();
+        let status_lbl = status_lbl.clone();
+        let msg = saved_msg.clone();
+        let rb = r_accel_flat.clone();
+        sw_accel_flat.connect_state_set(move |_, active| {
+            rb.set_visible(active);
+            if !*updating.borrow() {
+                match write_wayfire_input_keys(&[(
+                    "mouse_accel_profile",
+                    if active { "flat" } else { "default" }.into(),
+                )]) {
                     Ok(()) => status_lbl.set_text(&msg),
                     Err(e) => status_lbl.set_text(&e),
                 }
@@ -537,9 +610,11 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
         let lbl_tp_speed = lbl_tp_speed.clone();
         let status_lbl = status_lbl.clone();
         let msg = saved_msg.clone();
+        let rb = r_tp_speed.clone();
         sc_tp_speed.connect_value_changed(move |sc| {
             let v = (sc.value() * 50.0).round() / 50.0;
             lbl_tp_speed.set_text(&format!("{v:.2}×"));
+            rb.set_visible((v - 1.0).abs() >= 0.005);
             if !*updating.borrow() {
                 match write_wayfire_input_keys(&[("touchpad_scroll_speed", format!("{v:.2}"))]) {
                     Ok(()) => status_lbl.set_text(&msg),
@@ -554,9 +629,11 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
         let lbl_ms_speed = lbl_ms_speed.clone();
         let status_lbl = status_lbl.clone();
         let msg = saved_msg.clone();
+        let rb = r_ms_speed.clone();
         sc_ms_speed.connect_value_changed(move |sc| {
             let v = (sc.value() * 50.0).round() / 50.0;
             lbl_ms_speed.set_text(&format!("{v:.2}×"));
+            rb.set_visible((v - 1.0).abs() >= 0.005);
             if !*updating.borrow() {
                 match write_wayfire_input_keys(&[("mouse_scroll_speed", format!("{v:.2}"))]) {
                     Ok(()) => status_lbl.set_text(&msg),

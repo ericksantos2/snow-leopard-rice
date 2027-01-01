@@ -46,7 +46,7 @@
   "dock.hover_effect": "Dock icon hover magnification",
   "dock.hover_effect_desc": "Smoothly lifts and highlights Dock icons when hovering over them.",
   "dock.gap_modern": "Modern Dock gap (px)",
-  "dock.gap_classic": "Classic Dock gap (px)",
+  "dock.gap_classic": "Dock gap (px)",
   "dock.minimize_anim": "Window Minimize Animation",
   "dock.anim_genie": "Genie (macOS)",
   "dock.anim_zoom": "Scale (Zoom)",

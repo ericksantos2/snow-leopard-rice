@@ -34,7 +34,7 @@
   "dock.hover_effect": "Efeito de ampliação (hover) na Dock",
   "dock.hover_effect_desc": "Eleva e destaca suavemente os ícones da Dock ao passar o mouse por cima.",
   "dock.gap_modern": "Gap da Dock Moderna (px)",
-  "dock.gap_classic": "Gap da Dock Clássica (px)",
+  "dock.gap_classic": "Gap da Dock (px)",
   "dock.minimize_anim": "Animação ao Minimizar Janelas",
   "dock.anim_genie": "Gênio (macOS)",
   "dock.anim_zoom": "Escala (Zoom)",

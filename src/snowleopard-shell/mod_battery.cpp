@@ -432,15 +432,22 @@ static void updateWayfireIdleDpms(int dpmsSec) {
 }
 
 static void stopSwayidle() {
-    spawnDetached("pkill -f 'swayidle -w.*snowleopard-lock' 2>/dev/null || true");
+    spawnDetached("pkill -f 'swayidle.*snowleopard-lock' 2>/dev/null || true");
 }
 
 static void applyAutoSuspendMinutes(int minutes, bool isLaptop) {
     if (!isLaptop) return;
     stopSwayidle();
 
+    std::string lockCmd = homeDir() + "/.local/bin/snowleopard-lock";
+
     if (minutes <= 0) {
         updateWayfireIdleDpms(-1);
+        // Mesmo sem suspensão automática por inatividade, bloqueia ao acordar da suspensão (botão/tampa)
+        // sem bloquear antes de suspender.
+        if (hasCommand("swayidle")) {
+            spawnDetached("swayidle after-resume " + shellQuote(lockCmd));
+        }
         return;
     }
 
@@ -450,11 +457,11 @@ static void applyAutoSuspendMinutes(int minutes, bool isLaptop) {
     updateWayfireIdleDpms(dpmsSec);
 
     if (hasCommand("swayidle")) {
-        std::string lockCmd = homeDir() + "/.local/bin/snowleopard-lock";
-        std::string cmd = "swayidle -w"
+        // Suspende imediatamente ao acionar o botão/tampa e exibe o bloqueio somente ao acordar (after-resume)
+        std::string cmd = "swayidle"
                           " timeout " + std::to_string(lockSec) + " " + shellQuote(lockCmd) +
                           " timeout " + std::to_string(suspendSec) + " 'systemctl suspend'" +
-                          " before-sleep " + shellQuote(lockCmd);
+                          " after-resume " + shellQuote(lockCmd);
         spawnDetached(cmd);
     }
 }
@@ -1049,11 +1056,11 @@ extern "C" void sl_battery_init(GtkApplication* app) {
     st->isLaptop = readBatteryInfo().present;
     applyBatteryCss(st);
 
-    // Inicia suspensão automática configurada (somente notebooks)
+    // Inicia suspensão automática / bloqueio ao acordar (somente notebooks)
     if (st->isLaptop) {
         json cfg = loadSettingsJson();
         int mins = cfg.value("auto_suspend_minutes", 0);
-        if (mins > 0) applyAutoSuspendMinutes(mins, true);
+        applyAutoSuspendMinutes(mins, true);
     }
 
     GtkWidget* w = gtk_application_window_new(app);

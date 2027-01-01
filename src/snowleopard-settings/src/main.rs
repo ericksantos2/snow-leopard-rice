@@ -134,10 +134,10 @@ fn default_dock_style() -> String {
     "classic".to_string()
 }
 fn default_delay() -> i32 {
-    260
+    220
 }
 fn default_gap() -> i32 {
-    1
+    4
 }
 fn default_minimize_anim() -> String {
     "genie".to_string()
@@ -2128,13 +2128,8 @@ fn main() {
 
             let reset_btn = {
                 let sc_r = sc.clone();
-                let v_r = val_lbl.clone();
-                let cb_r = on_commit.clone();
                 make_reset_btn((init - default_val).abs() < 0.001, move || {
                     sc_r.set_value(default_val);
-                    let di = default_val.round() as i32;
-                    v_r.set_text(&format!("{di}"));
-                    cb_r(di);
                 })
             };
 
@@ -2199,7 +2194,7 @@ fn main() {
             let st = settings.clone();
             add_slider_row(
                 &ah_card,
-                &tr_s(&loc, "dock.gap_classic", "Gap da Dock Clássica (px)"),
+                &tr_s(&loc, "dock.gap_classic", "Gap da Dock (px)"),
                 0.0,
                 24.0,
                 1.0,
@@ -3044,7 +3039,8 @@ fn main() {
             let cap_c = capturing_entry.clone();
             let cap_txt = cap_lbl_txt.clone();
             win_key_ctrl.connect_key_pressed(move |_, keyval, _, state| {
-                if let Some((entry, btn)) = cap_c.borrow().clone() {
+                let active_cap = cap_c.borrow().clone();
+                if let Some((entry, btn)) = active_cap {
                     if keyval == gdk::Key::Escape {
                         btn.set_label(&cap_txt);
                         *cap_c.borrow_mut() = None;
@@ -3095,7 +3091,8 @@ fn main() {
                 let cap_t = cap_lbl_txt.clone();
                 let prs_t = press_lbl_txt.clone();
                 cap_btn.connect_clicked(move |_| {
-                    if let Some((_, old_btn)) = cap_c.borrow().clone() {
+                    let prev_cap = cap_c.borrow().clone();
+                    if let Some((_, old_btn)) = prev_cap {
                         old_btn.set_label(&cap_t);
                     }
                     btn_c.set_label(&prs_t);

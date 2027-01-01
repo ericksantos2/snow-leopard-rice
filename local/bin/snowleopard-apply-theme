@@ -1050,14 +1050,19 @@ def main() -> None:
 
     tb_css, ac_css = build_waybar_overrides(dark, pal)
     src_css = WAYBAR_DIR / "themes" / ("dark.css" if dark else "light.css")
+    wb_css_changed = False
     if src_css.exists():
         combined = src_css.read_text(encoding="utf-8") + "\n\n" + tb_css + "\n" + ac_css
-        (WAYBAR_DIR / "style.css").write_text(combined, encoding="utf-8")
+        dst_css = WAYBAR_DIR / "style.css"
+        old_css = dst_css.read_text(encoding="utf-8") if dst_css.exists() else ""
+        if old_css != combined:
+            dst_css.write_text(combined, encoding="utf-8")
+            wb_css_changed = True
 
     wb_cfg_changed = sync_waybar_locale(lang_code)
     if wb_cfg_changed or blur_rule_changed or "--restart-waybar" in sys.argv or "--apply-blur" in sys.argv:
         restart_waybar(lang_code)
-    else:
+    elif wb_css_changed:
         subprocess.Popen(["pkill", "-SIGUSR2", "-x", "waybar"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     if blur_rule_changed or "--restart-dock" in sys.argv or "--apply-blur" in sys.argv:
