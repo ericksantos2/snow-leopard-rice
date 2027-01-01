@@ -734,6 +734,20 @@ button.lp-app-btn:hover {
 button.lp-app-btn:active {
     transform: scale(0.96);
 }
+button.lp-app-btn.lp-drop-before {
+    background: rgba(255, 255, 255, 0.10);
+    box-shadow: inset 4px 0 0 )CSS" << base << R"CSS(;
+}
+button.lp-app-btn.lp-drop-after {
+    background: rgba(255, 255, 255, 0.10);
+    box-shadow: inset -4px 0 0 )CSS" << base << R"CSS(;
+}
+button.lp-app-btn.lp-drop-merge {
+    background: rgba()CSS" << r << "," << g << "," << b << R"CSS(, 0.28);
+    border: 2px solid )CSS" << base << R"CSS(;
+    box-shadow: 0 0 0 4px rgba()CSS" << r << "," << g << "," << b << R"CSS(, 0.22);
+    transform: scale(1.08);
+}
 label.lp-app-lbl {
     color: #ffffff;
     font-size: 12.5px;
@@ -830,6 +844,9 @@ struct LaunchpadState {
     std::vector<DesktopApp> apps;
     std::map<std::string, size_t> stemToIdx;
     std::vector<AppGroup>   groups;
+    std::vector<std::string> gridOrder; // "group:<name>" ou "app:<stem>"
+    int             draggingKind = 0;   // 0=none, 1=app, 2=group
+    std::string     draggingKey;
     int             openGroupIdx = -1;
     bool            modalClosing = false;
     guint           modalAnimTickId = 0;
@@ -918,9 +935,20 @@ static void reloadIconsAndApps(LaunchpadState* st) {
             }
         }
         if (!order.empty()) {
+            st->gridOrder.clear();
             std::map<std::string, size_t> rank;
             for (size_t i = 0; i < order.size(); ++i) {
-                if (!rank.count(order[i])) rank[order[i]] = i;
+                const std::string& tok = order[i];
+                if (tok.rfind("group:", 0) == 0 || tok.rfind("app:", 0) == 0) {
+                    st->gridOrder.push_back(tok);
+                    if (tok.rfind("app:", 0) == 0) {
+                        std::string stem = tok.substr(4);
+                        if (!rank.count(stem)) rank[stem] = i;
+                    }
+                } else {
+                    st->gridOrder.push_back("app:" + tok);
+                    if (!rank.count(tok)) rank[tok] = i;
+                }
             }
             std::stable_sort(st->apps.begin(), st->apps.end(), [&](const DesktopApp& a, const DesktopApp& b) {
                 auto ia = rank.find(a.stem);
@@ -1098,61 +1126,136 @@ static void addAppToGroup(LaunchpadState* st, const std::string& stem, int group
     rebuildGrid(st, gtk_editable_get_text(GTK_EDITABLE(st->searchEntry)));
 }
 
-static void createGroupWith(LaunchpadState* st, const std::string& stemA, const std::string& stemB) {
-    removeAppFromAllGroups(st, stemA);
-    if (!stemB.empty() && stemB != stemA) removeAppFromAllGroups(st, stemB);
-    AppGroup g;
-    g.name = st->cfg.isPt ? "Nova Pasta" : "New Folder";
-    g.apps.push_back(stemA);
-    if (!stemB.empty() && stemB != stemA) g.apps.push_back(stemB);
-    st->groups.push_back(g);
-    saveGroups(st->groups);
-    rebuildGrid(st, gtk_editable_get_text(GTK_EDITABLE(st->searchEntry)));
-}
-
 static std::string launchpadOrderPath() {
     const char* home = std::getenv("HOME");
     return std::string(home ? home : "") + "/.config/snowleopard/launchpad-order.json";
 }
 
-static void saveLaunchpadOrder(const std::vector<DesktopApp>& apps) {
+static void saveGridOrder(const std::vector<std::string>& order) {
     std::error_code ec;
     fs::create_directories(fs::path(launchpadOrderPath()).parent_path(), ec);
     std::ofstream out(launchpadOrderPath());
     if (!out) return;
     out << "[\n";
-    for (size_t i = 0; i < apps.size(); ++i) {
-        out << "  \"" << jsonEscape(apps[i].stem) << "\"" << (i + 1 < apps.size() ? "," : "") << "\n";
+    for (size_t i = 0; i < order.size(); ++i) {
+        out << "  \"" << jsonEscape(order[i]) << "\"" << (i + 1 < order.size() ? "," : "") << "\n";
     }
     out << "]\n";
 }
 
-static void reorderAppInLaunchpad(LaunchpadState* st, const std::string& srcStem, const std::string& dstStem, bool after) {
-    if (srcStem.empty() || dstStem.empty() || srcStem == dstStem) return;
-    auto itSrc = st->stemToIdx.find(srcStem);
-    auto itDst = st->stemToIdx.find(dstStem);
-    if (itSrc == st->stemToIdx.end() || itDst == st->stemToIdx.end()) return;
-    size_t srcIdx = itSrc->second;
-    size_t dstIdx = itDst->second;
+static void syncGridOrder(LaunchpadState* st) {
+    std::set<std::string> groupedStems;
+    std::vector<std::string> validGroups;
+    std::set<std::string> validGroupSet;
+    for (const auto& g : st->groups) {
+        bool hasAny = false;
+        for (const auto& s : g.apps) {
+            if (st->stemToIdx.count(s)) {
+                groupedStems.insert(s);
+                hasAny = true;
+            }
+        }
+        if (hasAny) {
+            std::string gk = "group:" + g.name;
+            if (validGroupSet.insert(gk).second) validGroups.push_back(gk);
+        }
+    }
+
+    std::vector<std::string> validApps;
+    std::set<std::string> validAppSet;
+    for (const auto& a : st->apps) {
+        if (groupedStems.count(a.stem)) continue;
+        std::string ak = "app:" + a.stem;
+        if (validAppSet.insert(ak).second) validApps.push_back(ak);
+    }
+
+    bool hadAnyGroupInOrder = false;
+    for (const auto& k : st->gridOrder) {
+        if (k.rfind("group:", 0) == 0) { hadAnyGroupInOrder = true; break; }
+    }
+
+    std::vector<std::string> next;
+    std::set<std::string> seen;
+
+    if (!hadAnyGroupInOrder) {
+        for (const auto& gk : validGroups) {
+            if (seen.insert(gk).second) next.push_back(gk);
+        }
+    }
+    for (const auto& k : st->gridOrder) {
+        if ((validGroupSet.count(k) || validAppSet.count(k)) && seen.insert(k).second) {
+            next.push_back(k);
+        }
+    }
+    for (const auto& gk : validGroups) {
+        if (seen.insert(gk).second) next.push_back(gk);
+    }
+    for (const auto& ak : validApps) {
+        if (seen.insert(ak).second) next.push_back(ak);
+    }
+    st->gridOrder = std::move(next);
+}
+
+static void reorderGridEntry(LaunchpadState* st, const std::string& srcKey, const std::string& dstKey, bool after) {
+    if (srcKey.empty() || dstKey.empty() || srcKey == dstKey) return;
+    syncGridOrder(st);
+    auto itSrc = std::find(st->gridOrder.begin(), st->gridOrder.end(), srcKey);
+    auto itDst = std::find(st->gridOrder.begin(), st->gridOrder.end(), dstKey);
+    if (itSrc == st->gridOrder.end() || itDst == st->gridOrder.end()) return;
+    size_t srcIdx = static_cast<size_t>(std::distance(st->gridOrder.begin(), itSrc));
+    size_t dstIdx = static_cast<size_t>(std::distance(st->gridOrder.begin(), itDst));
     if (srcIdx == dstIdx) return;
 
-    DesktopApp moved = std::move(st->apps[srcIdx]);
-    st->apps.erase(st->apps.begin() + static_cast<long>(srcIdx));
+    std::string moved = std::move(st->gridOrder[srcIdx]);
+    st->gridOrder.erase(st->gridOrder.begin() + static_cast<long>(srcIdx));
     if (srcIdx < dstIdx) dstIdx -= 1;
-    size_t insertPos = after ? std::min(st->apps.size(), dstIdx + 1) : dstIdx;
-    st->apps.insert(st->apps.begin() + static_cast<long>(insertPos), std::move(moved));
+    size_t insertPos = after ? std::min(st->gridOrder.size(), dstIdx + 1) : dstIdx;
+    st->gridOrder.insert(st->gridOrder.begin() + static_cast<long>(insertPos), std::move(moved));
 
-    st->stemToIdx.clear();
-    for (size_t i = 0; i < st->apps.size(); ++i) {
-        st->stemToIdx[st->apps[i].stem] = i;
-    }
-    saveLaunchpadOrder(st->apps);
+    saveGridOrder(st->gridOrder);
     rebuildGrid(st, gtk_editable_get_text(GTK_EDITABLE(st->searchEntry)));
+}
+
+static void createGroupWith(LaunchpadState* st, const std::string& stemA, const std::string& stemB) {
+    syncGridOrder(st);
+    std::string targetKey = "app:" + stemA;
+    auto itPos = std::find(st->gridOrder.begin(), st->gridOrder.end(), targetKey);
+    size_t insertAt = (itPos != st->gridOrder.end())
+        ? static_cast<size_t>(std::distance(st->gridOrder.begin(), itPos))
+        : st->gridOrder.size();
+
+    removeAppFromAllGroups(st, stemA);
+    if (!stemB.empty() && stemB != stemA) removeAppFromAllGroups(st, stemB);
+    AppGroup g;
+    std::string baseName = st->cfg.isPt ? "Nova Pasta" : "New Folder";
+    std::string cand = baseName;
+    int suffix = 2;
+    auto nameExists = [&](const std::string& nm) {
+        for (const auto& ex : st->groups) if (ex.name == nm) return true;
+        return false;
+    };
+    while (nameExists(cand)) cand = baseName + " " + std::to_string(suffix++);
+    g.name = cand;
+    g.apps.push_back(stemA);
+    if (!stemB.empty() && stemB != stemA) g.apps.push_back(stemB);
+    st->groups.push_back(g);
+
+    std::string gk = "group:" + g.name;
+    st->gridOrder.insert(st->gridOrder.begin() + static_cast<long>(std::min(insertAt, st->gridOrder.size())), gk);
+    syncGridOrder(st);
+    saveGroups(st->groups);
+    saveGridOrder(st->gridOrder);
+    rebuildGrid(st, gtk_editable_get_text(GTK_EDITABLE(st->searchEntry)));
+}
+
+static void reorderAppInLaunchpad(LaunchpadState* st, const std::string& srcStem, const std::string& dstStem, bool after) {
+    reorderGridEntry(st, "app:" + srcStem, "app:" + dstStem, after);
 }
 
 static void sortLaunchpadAlphabetically(LaunchpadState* st) {
     std::error_code ec;
     fs::remove(launchpadOrderPath(), ec);
+    st->gridOrder.clear();
     std::sort(st->apps.begin(), st->apps.end(), [](const DesktopApp& a, const DesktopApp& b) {
         return toLower(a.name) < toLower(b.name);
     });
@@ -1291,7 +1394,7 @@ static GtkWidget* makeAppTile(LaunchpadState* st, size_t appIdx, int inGroupIdx)
         static_cast<GConnectFlags>(0));
     gtk_widget_add_controller(btn, GTK_EVENT_CONTROLLER(rc));
 
-    // DragSource (Drag-to-Dock via SL_APP_PIN:{...} AND Drag-onto-App to create Group!)
+    // DragSource (Drag-to-Dock via SL_APP_PIN:{...} AND Drag-onto-App/Group to reorder or create Group!)
     GtkDragSource* ds = gtk_drag_source_new();
     gtk_drag_source_set_actions(ds, static_cast<GdkDragAction>(GDK_ACTION_COPY | GDK_ACTION_MOVE));
     auto* dCtx = new ClickCtx{st, appIdx, inGroupIdx};
@@ -1317,23 +1420,95 @@ static GtkWidget* makeAppTile(LaunchpadState* st, size_t appIdx, int inGroupIdx)
         dCtx,
         +[](gpointer d, GClosure*) { delete static_cast<ClickCtx*>(d); },
         static_cast<GConnectFlags>(0));
-    if (app.texture) {
-        g_signal_connect(ds, "drag-begin", G_CALLBACK(+[](GtkDragSource* s, GdkDrag*, gpointer tex) {
-            gtk_drag_source_set_icon(s, GDK_PAINTABLE(tex), 34, 34);
-        }), app.texture);
-    }
+    auto* dbCtx = new ClickCtx{st, appIdx, inGroupIdx};
+    g_signal_connect_data(
+        ds, "drag-begin",
+        G_CALLBACK(+[](GtkDragSource* s, GdkDrag*, gpointer d) {
+            auto* c = static_cast<ClickCtx*>(d);
+            const auto& a = c->st->apps[c->idx];
+            c->st->draggingKind = 1;
+            c->st->draggingKey = "app:" + a.stem;
+            if (a.texture) gtk_drag_source_set_icon(s, GDK_PAINTABLE(a.texture), 34, 34);
+        }),
+        dbCtx,
+        +[](gpointer d, GClosure*) { delete static_cast<ClickCtx*>(d); },
+        static_cast<GConnectFlags>(0));
+    g_signal_connect(ds, "drag-end", G_CALLBACK(+[](GtkDragSource*, GdkDrag*, gboolean, gpointer d) {
+        auto* s = static_cast<LaunchpadState*>(d);
+        s->draggingKind = 0;
+        s->draggingKey.clear();
+    }), st);
     gtk_widget_add_controller(btn, GTK_EVENT_CONTROLLER(ds));
 
-    // DropTarget on main-grid app tiles -> drop another app to create a Group!
+    auto clearDropPreview = [](GtkWidget* w) {
+        if (!w) return;
+        gtk_widget_remove_css_class(w, "lp-drop-before");
+        gtk_widget_remove_css_class(w, "lp-drop-after");
+        gtk_widget_remove_css_class(w, "lp-drop-merge");
+    };
+
+    // DropTarget on main-grid app tiles -> preview reorder (left/right) vs merge into group (center)
     if (inGroupIdx < 0) {
         GtkDropTarget* dt = gtk_drop_target_new(G_TYPE_STRING, static_cast<GdkDragAction>(GDK_ACTION_COPY | GDK_ACTION_MOVE));
         auto* dtCtx = new ClickCtx{st, appIdx, inGroupIdx};
+        auto* motCtx = new ClickCtx{st, appIdx, inGroupIdx};
+        g_signal_connect_data(
+            dt, "motion",
+            G_CALLBACK(+[](GtkDropTarget* self, double x, double, gpointer d) -> GdkDragAction {
+                auto* c = static_cast<ClickCtx*>(d);
+                GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
+                if (!w) return static_cast<GdkDragAction>(0);
+                std::string myKey = "app:" + c->st->apps[c->idx].stem;
+                gtk_widget_remove_css_class(w, "lp-drop-before");
+                gtk_widget_remove_css_class(w, "lp-drop-after");
+                gtk_widget_remove_css_class(w, "lp-drop-merge");
+                if (c->st->draggingKey == myKey) return static_cast<GdkDragAction>(0);
+                int width = gtk_widget_get_width(w);
+                if (c->st->draggingKind == 2) {
+                    gtk_widget_add_css_class(w, (x <= width * 0.5) ? "lp-drop-before" : "lp-drop-after");
+                } else if (width > 0 && x < width * 0.28) {
+                    gtk_widget_add_css_class(w, "lp-drop-before");
+                } else if (width > 0 && x > width * 0.72) {
+                    gtk_widget_add_css_class(w, "lp-drop-after");
+                } else {
+                    gtk_widget_add_css_class(w, "lp-drop-merge");
+                }
+                return GDK_ACTION_MOVE;
+            }),
+            motCtx,
+            +[](gpointer d, GClosure*) { delete static_cast<ClickCtx*>(d); },
+            static_cast<GConnectFlags>(0));
+        g_signal_connect(dt, "leave", G_CALLBACK(+[](GtkDropTarget* self, gpointer) {
+            GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
+            if (!w) return;
+            gtk_widget_remove_css_class(w, "lp-drop-before");
+            gtk_widget_remove_css_class(w, "lp-drop-after");
+            gtk_widget_remove_css_class(w, "lp-drop-merge");
+        }), nullptr);
         g_signal_connect_data(
             dt, "drop",
             G_CALLBACK(+[](GtkDropTarget* self, const GValue* v, double x, double, gpointer d) -> gboolean {
                 auto* c = static_cast<ClickCtx*>(d);
+                GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
+                if (w) {
+                    gtk_widget_remove_css_class(w, "lp-drop-before");
+                    gtk_widget_remove_css_class(w, "lp-drop-after");
+                    gtk_widget_remove_css_class(w, "lp-drop-merge");
+                }
                 if (!G_VALUE_HOLDS_STRING(v)) return FALSE;
                 std::string s = g_value_get_string(v);
+                std::string targetStem = c->st->apps[c->idx].stem;
+                int width = w ? gtk_widget_get_width(w) : 100;
+
+                if (s.rfind("SL_GROUP_IDX:", 0) == 0) {
+                    int fromIdx = -1;
+                    try { fromIdx = std::stoi(s.substr(13)); } catch (...) { return FALSE; }
+                    if (fromIdx < 0 || fromIdx >= static_cast<int>(c->st->groups.size())) return FALSE;
+                    std::string srcKey = "group:" + c->st->groups[fromIdx].name;
+                    reorderGridEntry(c->st, srcKey, "app:" + targetStem, x > width * 0.5);
+                    return TRUE;
+                }
+
                 std::string stem;
                 bool forceReorder = false;
                 if (s.rfind("SL_LP_REORDER:", 0) == 0) {
@@ -1344,12 +1519,9 @@ static GtkWidget* makeAppTile(LaunchpadState* st, size_t appIdx, int inGroupIdx)
                 } else {
                     return FALSE;
                 }
-                std::string targetStem = c->st->apps[c->idx].stem;
                 if (stem.empty() || stem == targetStem) return FALSE;
-                GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
-                int width = w ? gtk_widget_get_width(w) : 100;
                 if (forceReorder || (width > 0 && (x < width * 0.28 || x > width * 0.72))) {
-                    reorderAppInLaunchpad(c->st, stem, targetStem, x > width * 0.5);
+                    reorderGridEntry(c->st, "app:" + stem, "app:" + targetStem, x > width * 0.5);
                 } else {
                     createGroupWith(c->st, targetStem, stem);
                 }
@@ -1360,6 +1532,7 @@ static GtkWidget* makeAppTile(LaunchpadState* st, size_t appIdx, int inGroupIdx)
             static_cast<GConnectFlags>(0));
         gtk_widget_add_controller(btn, GTK_EVENT_CONTROLLER(dt));
     }
+    (void)clearDropPreview;
 
     return btn;
 }
@@ -1417,12 +1590,12 @@ static GtkWidget* makeGroupTile(LaunchpadState* st, int groupIdx) {
         +[](gpointer d, GClosure*) { delete static_cast<GrpClickCtx*>(d); },
         static_cast<GConnectFlags>(0));
 
-    struct GrpCtx { LaunchpadState* st; int idx; };
+    struct GrpCtx { LaunchpadState* st; int idx; GtkWidget* plate; };
 
-    // DragSource to reorder groups by dragging onto another group
+    // DragSource to reorder groups with live thumbnail of the group plate
     GtkDragSource* ds = gtk_drag_source_new();
     gtk_drag_source_set_actions(ds, static_cast<GdkDragAction>(GDK_ACTION_MOVE | GDK_ACTION_COPY));
-    auto* dsc = new GrpCtx{st, groupIdx};
+    auto* dsc = new GrpCtx{st, groupIdx, plate};
     g_signal_connect_data(
         ds, "prepare",
         G_CALLBACK(+[](GtkDragSource*, double, double, gpointer d) -> GdkContentProvider* {
@@ -1438,32 +1611,101 @@ static GtkWidget* makeGroupTile(LaunchpadState* st, int groupIdx) {
         dsc,
         +[](gpointer d, GClosure*) { delete static_cast<GrpCtx*>(d); },
         static_cast<GConnectFlags>(0));
+    auto* dbGrp = new GrpCtx{st, groupIdx, plate};
+    g_signal_connect_data(
+        ds, "drag-begin",
+        G_CALLBACK(+[](GtkDragSource* s, GdkDrag*, gpointer d) {
+            auto* c = static_cast<GrpCtx*>(d);
+            c->st->draggingKind = 2;
+            if (c->idx >= 0 && c->idx < static_cast<int>(c->st->groups.size())) {
+                c->st->draggingKey = "group:" + c->st->groups[c->idx].name;
+            }
+            if (c->plate) {
+                GdkPaintable* paint = gtk_widget_paintable_new(c->plate);
+                if (paint) {
+                    gtk_drag_source_set_icon(s, paint, 29, 29);
+                    g_object_unref(paint);
+                }
+            }
+        }),
+        dbGrp,
+        +[](gpointer d, GClosure*) { delete static_cast<GrpCtx*>(d); },
+        static_cast<GConnectFlags>(0));
+    g_signal_connect(ds, "drag-end", G_CALLBACK(+[](GtkDragSource*, GdkDrag*, gboolean, gpointer d) {
+        auto* s = static_cast<LaunchpadState*>(d);
+        s->draggingKind = 0;
+        s->draggingKey.clear();
+    }), st);
     gtk_widget_add_controller(btn, GTK_EVENT_CONTROLLER(ds));
 
     GtkDropTarget* dt = gtk_drop_target_new(G_TYPE_STRING, static_cast<GdkDragAction>(GDK_ACTION_COPY | GDK_ACTION_MOVE));
-    auto* dtc = new GrpCtx{st, groupIdx};
+    auto* motGrp = new GrpCtx{st, groupIdx, plate};
+    g_signal_connect_data(
+        dt, "motion",
+        G_CALLBACK(+[](GtkDropTarget* self, double x, double, gpointer d) -> GdkDragAction {
+            auto* c = static_cast<GrpCtx*>(d);
+            GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
+            if (!w || c->idx < 0 || c->idx >= static_cast<int>(c->st->groups.size())) return static_cast<GdkDragAction>(0);
+            std::string myKey = "group:" + c->st->groups[c->idx].name;
+            gtk_widget_remove_css_class(w, "lp-drop-before");
+            gtk_widget_remove_css_class(w, "lp-drop-after");
+            gtk_widget_remove_css_class(w, "lp-drop-merge");
+            if (c->st->draggingKey == myKey) return static_cast<GdkDragAction>(0);
+            int width = gtk_widget_get_width(w);
+            if (c->st->draggingKind == 2) {
+                gtk_widget_add_css_class(w, (x <= width * 0.5) ? "lp-drop-before" : "lp-drop-after");
+            } else if (width > 0 && x < width * 0.28) {
+                gtk_widget_add_css_class(w, "lp-drop-before");
+            } else if (width > 0 && x > width * 0.72) {
+                gtk_widget_add_css_class(w, "lp-drop-after");
+            } else {
+                gtk_widget_add_css_class(w, "lp-drop-merge");
+            }
+            return GDK_ACTION_MOVE;
+        }),
+        motGrp,
+        +[](gpointer d, GClosure*) { delete static_cast<GrpCtx*>(d); },
+        static_cast<GConnectFlags>(0));
+    g_signal_connect(dt, "leave", G_CALLBACK(+[](GtkDropTarget* self, gpointer) {
+        GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
+        if (!w) return;
+        gtk_widget_remove_css_class(w, "lp-drop-before");
+        gtk_widget_remove_css_class(w, "lp-drop-after");
+        gtk_widget_remove_css_class(w, "lp-drop-merge");
+    }), nullptr);
+    auto* dtc = new GrpCtx{st, groupIdx, plate};
     g_signal_connect_data(
         dt, "drop",
-        G_CALLBACK(+[](GtkDropTarget*, const GValue* v, double, double, gpointer d) -> gboolean {
+        G_CALLBACK(+[](GtkDropTarget* self, const GValue* v, double x, double, gpointer d) -> gboolean {
             auto* c = static_cast<GrpCtx*>(d);
-            if (!G_VALUE_HOLDS_STRING(v)) return FALSE;
+            GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(self));
+            if (w) {
+                gtk_widget_remove_css_class(w, "lp-drop-before");
+                gtk_widget_remove_css_class(w, "lp-drop-after");
+                gtk_widget_remove_css_class(w, "lp-drop-merge");
+            }
+            if (!G_VALUE_HOLDS_STRING(v) || c->idx < 0 || c->idx >= static_cast<int>(c->st->groups.size())) return FALSE;
             std::string s = g_value_get_string(v);
+            std::string targetKey = "group:" + c->st->groups[c->idx].name;
+            int width = w ? gtk_widget_get_width(w) : 100;
+
             if (s.rfind("SL_GROUP_IDX:", 0) == 0) {
                 int fromIdx = -1;
                 try { fromIdx = std::stoi(s.substr(13)); } catch (...) { return FALSE; }
                 int n = static_cast<int>(c->st->groups.size());
-                if (fromIdx < 0 || fromIdx >= n || c->idx < 0 || c->idx >= n || fromIdx == c->idx) return FALSE;
-                AppGroup moved = std::move(c->st->groups[fromIdx]);
-                c->st->groups.erase(c->st->groups.begin() + fromIdx);
-                c->st->groups.insert(c->st->groups.begin() + c->idx, std::move(moved));
-                saveGroups(c->st->groups);
-                rebuildGrid(c->st, gtk_editable_get_text(GTK_EDITABLE(c->st->searchEntry)));
+                if (fromIdx < 0 || fromIdx >= n || fromIdx == c->idx) return FALSE;
+                std::string srcKey = "group:" + c->st->groups[fromIdx].name;
+                reorderGridEntry(c->st, srcKey, targetKey, x > width * 0.5);
                 return TRUE;
             }
             if (s.rfind("SL_APP_PIN:", 0) != 0) return FALSE;
             std::string stem = extractJsonStr(s, "stem", "");
             if (stem.empty()) return FALSE;
-            addAppToGroup(c->st, stem, c->idx);
+            if (width > 0 && (x < width * 0.28 || x > width * 0.72)) {
+                reorderGridEntry(c->st, "app:" + stem, targetKey, x > width * 0.5);
+            } else {
+                addAppToGroup(c->st, stem, c->idx);
+            }
             return TRUE;
         }),
         dtc,
@@ -1590,8 +1832,14 @@ static void openGroupModal(LaunchpadState* st, int groupIdx, GtkWidget* /*origin
             auto* c = static_cast<RenameCtx*>(d);
             const char* t = gtk_editable_get_text(ed);
             if (t && *t && c->idx >= 0 && c->idx < static_cast<int>(c->st->groups.size())) {
+                std::string oldKey = "group:" + c->st->groups[c->idx].name;
+                std::string newKey = std::string("group:") + t;
                 c->st->groups[c->idx].name = t;
+                for (auto& k : c->st->gridOrder) {
+                    if (k == oldKey) { k = newKey; break; }
+                }
                 saveGroups(c->st->groups);
+                saveGridOrder(c->st->gridOrder);
                 rebuildGrid(c->st, gtk_editable_get_text(GTK_EDITABLE(c->st->searchEntry)));
             }
         }),
@@ -1668,20 +1916,23 @@ static void rebuildGrid(LaunchpadState* st, const std::string& rawQuery) {
         return;
     }
 
-    std::set<std::string> groupedStems;
+    syncGridOrder(st);
+    std::map<std::string, int> groupNameToIdx;
     for (size_t gi = 0; gi < st->groups.size(); ++gi) {
-        bool hasAny = false;
-        for (const auto& s : st->groups[gi].apps) {
-            if (st->stemToIdx.count(s)) {
-                groupedStems.insert(s);
-                hasAny = true;
+        groupNameToIdx[st->groups[gi].name] = static_cast<int>(gi);
+    }
+    for (const auto& k : st->gridOrder) {
+        if (k.rfind("group:", 0) == 0) {
+            auto it = groupNameToIdx.find(k.substr(6));
+            if (it != groupNameToIdx.end()) {
+                gtk_flow_box_append(st->grid, makeGroupTile(st, it->second));
+            }
+        } else if (k.rfind("app:", 0) == 0) {
+            auto it = st->stemToIdx.find(k.substr(4));
+            if (it != st->stemToIdx.end()) {
+                gtk_flow_box_append(st->grid, makeAppTile(st, it->second, -1));
             }
         }
-        if (hasAny) gtk_flow_box_append(st->grid, makeGroupTile(st, static_cast<int>(gi)));
-    }
-    for (size_t i = 0; i < st->apps.size(); ++i) {
-        if (groupedStems.count(st->apps[i].stem)) continue;
-        gtk_flow_box_append(st->grid, makeAppTile(st, i, -1));
     }
 }
 

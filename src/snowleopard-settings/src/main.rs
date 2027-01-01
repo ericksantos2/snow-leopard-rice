@@ -774,31 +774,33 @@ struct BindSpec {
     fallback: &'static str,
     section: &'static str,
     key: &'static str,
+    default_val: &'static str,
 }
 
 const BIND_SPECS: &[BindSpec] = &[
-    BindSpec { loc_key: "kb.terminal_t", fallback: "Abrir Terminal (Kitty)", section: "command", key: "binding_terminal_t" },
-    BindSpec { loc_key: "kb.terminal_ret", fallback: "Abrir Terminal (Atalho 2)", section: "command", key: "binding_terminal_ret" },
-    BindSpec { loc_key: "kb.files", fallback: "Abrir Arquivos (Nemo)", section: "command", key: "binding_files" },
-    BindSpec { loc_key: "kb.spotlight", fallback: "Busca Spotlight", section: "command", key: "binding_spotlight" },
-    BindSpec { loc_key: "kb.launchpad", fallback: "Launchpad (Aplicativos)", section: "command", key: "binding_launchpad" },
-    BindSpec { loc_key: "kb.notifications", fallback: "Central de Notificações", section: "command", key: "binding_notifications" },
-    BindSpec { loc_key: "kb.clipboard", fallback: "Área de Transferência", section: "command", key: "binding_clipboard" },
-    BindSpec { loc_key: "kb.screenshot", fallback: "Capturar Tela (Menu)", section: "command", key: "binding_screenshot" },
-    BindSpec { loc_key: "kb.screenshot_area", fallback: "Capturar Área", section: "command", key: "binding_screenshot_area" },
-    BindSpec { loc_key: "kb.restart_waybar", fallback: "Reiniciar Painel Superior (Waybar)", section: "command", key: "binding_restart_waybar" },
-    BindSpec { loc_key: "kb.logout", fallback: "Deslogar do Wayfire", section: "command", key: "binding_logout" },
-    BindSpec { loc_key: "kb.close", fallback: "Fechar Janela Ativa", section: "core", key: "close_top_view" },
-    BindSpec { loc_key: "kb.minimize", fallback: "Minimizar Janela", section: "wm-actions", key: "minimize" },
-    BindSpec { loc_key: "kb.maximize", fallback: "Maximizar Janela", section: "wm-actions", key: "toggle_maximize" },
-    BindSpec { loc_key: "kb.fullscreen", fallback: "Tela Cheia", section: "wm-actions", key: "toggle_fullscreen" },
-    BindSpec { loc_key: "kb.tiling", fallback: "Alternar Tiling / Flutuante", section: "simple-tile", key: "key_toggle" },
-    BindSpec { loc_key: "kb.mission_control", fallback: "Mission Control (Workspaces)", section: "command", key: "binding_mission_control" },
-    BindSpec { loc_key: "kb.expo", fallback: "Todos os Workspaces (Expo)", section: "expo", key: "toggle" },
-    BindSpec { loc_key: "kb.ws1", fallback: "Ir para Workspace 1", section: "vswitch", key: "binding_1" },
-    BindSpec { loc_key: "kb.ws2", fallback: "Ir para Workspace 2", section: "vswitch", key: "binding_2" },
-    BindSpec { loc_key: "kb.ws3", fallback: "Ir para Workspace 3", section: "vswitch", key: "binding_3" },
-    BindSpec { loc_key: "kb.ws4", fallback: "Ir para Workspace 4", section: "vswitch", key: "binding_4" },
+    BindSpec { loc_key: "kb.terminal_t", fallback: "Abrir Terminal (Kitty)", section: "command", key: "binding_terminal_t", default_val: "<super> KEY_T" },
+    BindSpec { loc_key: "kb.terminal_ret", fallback: "Abrir Terminal (Atalho 2)", section: "command", key: "binding_terminal_ret", default_val: "<super> KEY_ENTER" },
+    BindSpec { loc_key: "kb.files", fallback: "Abrir Arquivos (Nemo)", section: "command", key: "binding_files", default_val: "<super> KEY_E" },
+    BindSpec { loc_key: "kb.spotlight", fallback: "Busca Spotlight", section: "command", key: "binding_spotlight", default_val: "<super> KEY_SPACE" },
+    BindSpec { loc_key: "kb.launchpad", fallback: "Launchpad (Aplicativos)", section: "command", key: "binding_launchpad", default_val: "<super> KEY_A" },
+    BindSpec { loc_key: "kb.notifications", fallback: "Central de Notificações", section: "command", key: "binding_notifications", default_val: "<super> KEY_N" },
+    BindSpec { loc_key: "kb.clipboard", fallback: "Área de Transferência", section: "command", key: "binding_clipboard", default_val: "<super> KEY_V" },
+    BindSpec { loc_key: "kb.screenshot", fallback: "Capturar Tela (Menu)", section: "command", key: "binding_screenshot", default_val: "KEY_SYSRQ | KEY_PRINT" },
+    BindSpec { loc_key: "kb.screenshot_area", fallback: "Capturar Área", section: "command", key: "binding_screenshot_area", default_val: "<shift> KEY_SYSRQ | <shift> KEY_PRINT" },
+    BindSpec { loc_key: "kb.restart_waybar", fallback: "Reiniciar Painel Superior (Waybar)", section: "command", key: "binding_restart_waybar", default_val: "<super> <shift> KEY_B" },
+    BindSpec { loc_key: "kb.logout", fallback: "Deslogar do Wayfire", section: "command", key: "binding_logout", default_val: "<super> KEY_M" },
+    BindSpec { loc_key: "kb.close", fallback: "Fechar Janela Ativa", section: "core", key: "close_top_view", default_val: "<super> KEY_Q | <alt> KEY_F4" },
+    BindSpec { loc_key: "kb.minimize", fallback: "Minimizar Janela", section: "wm-actions", key: "minimize", default_val: "<super> KEY_H" },
+    BindSpec { loc_key: "kb.minimize_all", fallback: "Minimizar Todas as Janelas", section: "command", key: "binding_minimize_all", default_val: "<super> <shift> KEY_H" },
+    BindSpec { loc_key: "kb.maximize", fallback: "Maximizar Janela", section: "wm-actions", key: "toggle_maximize", default_val: "<super> KEY_F11" },
+    BindSpec { loc_key: "kb.fullscreen", fallback: "Tela Cheia", section: "wm-actions", key: "toggle_fullscreen", default_val: "<super> <shift> KEY_F" },
+    BindSpec { loc_key: "kb.tiling", fallback: "Alternar Tiling / Flutuante", section: "simple-tile", key: "key_toggle", default_val: "<super> KEY_W" },
+    BindSpec { loc_key: "kb.mission_control", fallback: "Mission Control (Workspaces)", section: "command", key: "binding_mission_control", default_val: "<super> <shift> KEY_TAB" },
+    BindSpec { loc_key: "kb.expo", fallback: "Todos os Workspaces (Expo)", section: "expo", key: "toggle", default_val: "<super> KEY_GRAVE" },
+    BindSpec { loc_key: "kb.ws1", fallback: "Ir para Workspace 1", section: "vswitch", key: "binding_1", default_val: "<super> KEY_1" },
+    BindSpec { loc_key: "kb.ws2", fallback: "Ir para Workspace 2", section: "vswitch", key: "binding_2", default_val: "<super> KEY_2" },
+    BindSpec { loc_key: "kb.ws3", fallback: "Ir para Workspace 3", section: "vswitch", key: "binding_3", default_val: "<super> KEY_3" },
+    BindSpec { loc_key: "kb.ws4", fallback: "Ir para Workspace 4", section: "vswitch", key: "binding_4", default_val: "<super> KEY_4" },
 ];
 
 fn read_wayfire_bindings() -> HashMap<(String, String), String> {
@@ -3073,13 +3075,29 @@ fn main() {
             let cur_val = current_binds
                 .get(&(spec.section.to_string(), spec.key.to_string()))
                 .cloned()
-                .unwrap_or_default();
+                .unwrap_or_else(|| spec.default_val.to_string());
 
             let entry = gtk4::Entry::new();
             entry.add_css_class("bind-entry");
             entry.set_text(&cur_val);
             entry.set_width_chars(14);
             entry.set_max_width_chars(20);
+
+            let def_s = spec.default_val;
+            let r_kb = {
+                let ent_r = entry.clone();
+                make_reset_btn(cur_val.trim() == def_s, move || {
+                    ent_r.set_text(def_s);
+                })
+            };
+            {
+                let rb = r_kb.clone();
+                entry.connect_changed(move |e| {
+                    rb.set_visible(e.text().trim() != def_s);
+                });
+            }
+
+            row_card.append(&r_kb);
             row_card.append(&entry);
 
             let cap_btn = gtk4::Button::with_label(&cap_lbl_txt);
