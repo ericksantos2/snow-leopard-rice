@@ -38,7 +38,8 @@ Este arquivo define as convenções deste monorepo (**Snow Leopard Modernized �
 | --- | --- | --- |
 | Fundo profundo / Backdrop / Scrim | `#121212` | `rgba(12, 12, 12, 0.72)` / `rgba(16, 16, 16, 0.86)` |
 | Barra superior / Fundo principal | `#1c1c1c` | `rgba(28, 28, 28, 0.84)` → `rgba(20, 20, 20, 0.82)` |
-| Painel lateral / Janela / Popover | `#242424` → `#181818` | `rgba(36, 36, 36, 0.86)` → `rgba(22, 22, 22, 0.84)` |
+| Popover da barra (padrão único) | `#2c2c2c` → `#202020` (`blur_mode == "off"`) | `rgba(44, 44, 44, 0.72)` → `rgba(30, 30, 30, 0.68)` (borda `rgba(255, 255, 255, 0.14)`) |
+| Painel lateral / Janela elevada | `#242424` → `#181818` | `rgba(36, 36, 36, 0.86)` → `rgba(22, 22, 22, 0.84)` |
 | Card / Container elevado | `#2a2a2a` | `rgba(42, 42, 42, 0.78)` |
 | Header de Card / Botão secundário | `#343434` → `#2a2a2a` | `rgba(54, 54, 54, 0.72)` → `rgba(42, 42, 42, 0.72)` |
 | Hover de item / botão secundário | `#3e3e3e` | `rgba(64, 64, 64, 0.88)` |
@@ -50,3 +51,20 @@ Este arquivo define as convenções deste monorepo (**Snow Leopard Modernized �
 ### Modo Claro
 
 * O **Modo Claro** está finalizado (estilo Snow Leopard Aqua prateado/gelado) e **não deve ser alterado** sem pedido explícito.
+
+## Arquitetura da Interface e Consistência (Regra Obrigatória)
+
+* **Tudo que é interface residente/interativa pertence ao `snowleopard-shell` (C++17 / GTK4):**
+  * Novos popovers, menus, OSDs ou overlays da barra **DEVEM** ser implementados como módulos `mod_*.cpp` em `src/snowleopard-shell/` (despachados por symlink multi-call em `main.cpp` e registrados em `scripts/build-all.sh`, `install.sh` e `scripts/package-release.sh`).
+  * **PROIBIDO** criar novos popovers ou scripts de status em Python/GTK isolados em `.config/waybar/scripts/`.
+* **Fonte única de estilo para popovers (`src/snowleopard-shell/popover_style.hpp`):**
+  * Todo popover **DEVE** usar `sl::popoverCardBg(dark, blurOff)`, `sl::popoverCardBorder(dark, blurOff)`, `sl::popoverCardShadow(dark)` e `sl::isBlurOff(cfg)`.
+  * **Nunca** hardcode fundos/opacidades diferentes por popover, nem leia a chave inexistente `disable_blur` — a chave oficial em `settings.json` é sempre `blur_mode` (`"static" | "dynamic" | "off"`).
+  * Como todos os módulos compartilham o mesmo `GtkApplication` / `GdkDisplay`, **sempre escope seletores CSS** pela classe da janela do módulo (ex.: `window.sl-wifi-win switch`, `.sl-wifi-card`) para evitar vazamento de estilo entre módulos.
+  * Todo popover deve usar `sl::initPopoverOverlayWindow(...)` (namespace `"snowleopard-popover"` para blur do Wayfire) e registrar seu socket em `sl::closeOtherPopovers(...)`.
+* **O que permanece fora do `snowleopard-shell` (e por quê):**
+  * `src/snowleopard-settings` (Rust / GTK4): app de ajustes aberto sob demanda.
+  * `waybar` + `src/wf-bar-tools/` (`wf-menubar`, `wf-ws`) + `src/waybar-tooltip-guard/`: barra superior e seus utilitários de IPC/`LD_PRELOAD`.
+  * `wayfire-plugins/`: módulos compartilhados do compositor Wayfire (`libdecoration`, `libanimate`, `libscale`, `libsimple-tile`).
+  * `snowleopard-widgets` (repo separado): widgets opcionais da Central de Notificações (`-DSNOWLEOPARD_WITH_WIDGETS`).
+  * `local/bin/snowleopard-apply-theme`, `.config/snowleopard/theme_lib.py` e `local/bin/snowleopard-autostart`: scripts CLI pontuais (não-residentes) em Python que podem ser migrados no futuro.

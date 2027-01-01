@@ -113,6 +113,10 @@ if should_build "shell"; then
         "mod_clipboard:$REPO_ROOT/src/snowleopard-shell/mod_clipboard.cpp:"
         "mod_battery:$REPO_ROOT/src/snowleopard-shell/mod_battery.cpp:"
         "mod_spotlight:$REPO_ROOT/src/snowleopard-shell/mod_spotlight.cpp:"
+        "mod_wifi:$REPO_ROOT/src/snowleopard-shell/mod_wifi.cpp:"
+        "mod_bluetooth:$REPO_ROOT/src/snowleopard-shell/mod_bluetooth.cpp:"
+        "mod_calendar:$REPO_ROOT/src/snowleopard-shell/mod_calendar.cpp:"
+        "mod_volume:$REPO_ROOT/src/snowleopard-shell/mod_volume.cpp:"
         "mod_audio_guard:$REPO_ROOT/src/snowleopard-shell/mod_audio_guard.cpp:"
         "mod_dock:$REPO_ROOT/src/snowleopard-dock/main.cpp:-DSNOWLEOPARD_SHELL_MODULE"
         "mod_launchpad:$REPO_ROOT/src/snowleopard-launchpad/main.cpp:-DSNOWLEOPARD_SHELL_MODULE"
@@ -182,7 +186,11 @@ if should_build "shell"; then
         snowleopard-barmenu \
         snowleopard-clipboard \
         snowleopard-battery \
-        snowleopard-spotlight; do
+        snowleopard-spotlight \
+        snowleopard-wifi \
+        snowleopard-bluetooth \
+        snowleopard-calendar \
+        snowleopard-volume; do
         ln -sf snowleopard-shell "$OUT_DIR/bin/${link_name}"
     done
     rm -rf "$OBJ_DIR"

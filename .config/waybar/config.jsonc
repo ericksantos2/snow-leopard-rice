@@ -113,22 +113,22 @@
         "tooltip": false
     },
     "custom/wifi": {
-        "exec": "__HOME__/.config/waybar/scripts/wifi-status.py",
+        "exec": "__HOME__/.local/bin/snowleopard-wifi status",
         "return-type": "json",
         "interval": 4,
         "signal": 10,
         "tooltip": false,
         "cursor": false,
-        "on-click": "__HOME__/.config/waybar/scripts/wifi-popover.py"
+        "on-click": "__HOME__/.local/bin/snowleopard-wifi --toggle"
     },
     "custom/bluetooth": {
-        "exec": "__HOME__/.config/waybar/scripts/bluetooth-status.py",
+        "exec": "__HOME__/.local/bin/snowleopard-bluetooth status",
         "return-type": "json",
         "interval": 3,
         "signal": 9,
         "tooltip": false,
         "cursor": false,
-        "on-click": "__HOME__/.config/waybar/scripts/bluetooth-popover.py"
+        "on-click": "__HOME__/.local/bin/snowleopard-bluetooth --toggle"
     },
     "custom/battery": {
         "exec": "__HOME__/.local/bin/snowleopard-battery status",
@@ -152,7 +152,7 @@
         "scroll-step": 5,
         "cursor": false,
         "tooltip": false,
-        "on-click": "__HOME__/.config/waybar/scripts/volume-popover.py",
+        "on-click": "__HOME__/.local/bin/snowleopard-volume --toggle",
         "on-click-right": "sh -c 'wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle 2>/dev/null || pactl set-sink-mute @DEFAULT_SINK@ toggle'",
         "on-scroll-up": "sh -c 'wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+ 2>/dev/null || pactl set-sink-volume @DEFAULT_SINK@ +5%'",
         "on-scroll-down": "sh -c 'wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- 2>/dev/null || pactl set-sink-volume @DEFAULT_SINK@ -5%'"
@@ -162,7 +162,7 @@
         "format": "{:L%a %H:%M}",
         "tooltip": false,
         "cursor": false,
-        "on-click": "__HOME__/.config/waybar/scripts/calendar-popover.py"
+        "on-click": "__HOME__/.local/bin/snowleopard-calendar --toggle"
     },
     "custom/search": {
         "format": "󰍉",

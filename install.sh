@@ -740,6 +740,10 @@ EOF
             "bin/snowleopard-barmenu"
             "bin/snowleopard-clipboard"
             "bin/snowleopard-battery"
+            "bin/snowleopard-wifi"
+            "bin/snowleopard-bluetooth"
+            "bin/snowleopard-calendar"
+            "bin/snowleopard-volume"
             "bin/snowleopard-settings"
             "bin/snowleopard-spotlight"
             "bin/snowleopard-wallpaper"
@@ -1556,11 +1560,17 @@ EOF
     run_cmd cp -af --remove-destination "${REPO_DIR}/local/bin/." "${HOME}/.local/bin/"
     run_cmd cp -a "${REPO_DIR}/local/share/." "${HOME}/.local/share/"
     run_cmd cp -a "${REPO_DIR}/local/icons/default/index.theme" "${HOME}/.icons/default/index.theme"
-    # Remove scripts residentes obsoletos de versões anteriores (agora integrados ao snowleopard-shell em C++)
+    # Remove scripts residentes/popovers obsoletos de versões anteriores (agora integrados ao snowleopard-shell em C++)
     run_cmd rm -f \
         "${HOME}/.local/bin/snowleopard-audio-mixer-guard" \
         "${HOME}/.config/hypr/scripts/snowleopard-notifications.py" \
-        "${HOME}/.config/hypr/scripts/snowleopard-desktop.py"
+        "${HOME}/.config/hypr/scripts/snowleopard-desktop.py" \
+        "${HOME}/.config/waybar/scripts/wifi-popover.py" \
+        "${HOME}/.config/waybar/scripts/wifi-status.py" \
+        "${HOME}/.config/waybar/scripts/bluetooth-popover.py" \
+        "${HOME}/.config/waybar/scripts/bluetooth-status.py" \
+        "${HOME}/.config/waybar/scripts/calendar-popover.py" \
+        "${HOME}/.config/waybar/scripts/volume-popover.py"
     ok "Scripts e ativos copiados."
 
     if [[ "$MODE" != "configs-only" ]]; then

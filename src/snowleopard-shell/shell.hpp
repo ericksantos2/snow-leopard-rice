@@ -130,6 +130,10 @@ inline void closeOtherPopovers(const std::string& keep = "") {
         {"barmenu",       "snowleopard-barmenu.sock"},
         {"battery",       "snowleopard-battery.sock"},
         {"spotlight",     "snowleopard-spotlight.sock"},
+        {"wifi",          "snowleopard-wifi.sock"},
+        {"bluetooth",     "snowleopard-bluetooth.sock"},
+        {"calendar",      "snowleopard-calendar.sock"},
+        {"volume",        "snowleopard-volume.sock"},
     };
     for (const auto& [tag, sock] : socks) {
         if (keep == tag) continue;
@@ -396,6 +400,24 @@ void sl_battery_shutdown();
 void sl_spotlight_init(GtkApplication* app);
 void sl_spotlight_reload();
 void sl_spotlight_shutdown();
+
+int  sl_wifi_cli_status();
+void sl_wifi_init(GtkApplication* app);
+void sl_wifi_reload();
+void sl_wifi_shutdown();
+
+int  sl_bluetooth_cli_status();
+void sl_bluetooth_init(GtkApplication* app);
+void sl_bluetooth_reload();
+void sl_bluetooth_shutdown();
+
+void sl_calendar_init(GtkApplication* app);
+void sl_calendar_reload();
+void sl_calendar_shutdown();
+
+void sl_volume_init(GtkApplication* app);
+void sl_volume_reload();
+void sl_volume_shutdown();
 
 void sl_audio_guard_start();
 void sl_audio_guard_stop();

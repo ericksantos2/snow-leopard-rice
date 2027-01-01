@@ -72,6 +72,10 @@ static void reloadAllModules() {
     sl_clipboard_reload();
     sl_battery_reload();
     sl_spotlight_reload();
+    sl_wifi_reload();
+    sl_bluetooth_reload();
+    sl_calendar_reload();
+    sl_volume_reload();
 }
 
 static gboolean onSigusr1(gpointer) {
@@ -148,6 +152,10 @@ static void onActivate(GtkApplication* app, gpointer) {
     sl_clipboard_init(app);
     sl_battery_init(app);
     sl_spotlight_init(app);
+    sl_wifi_init(app);
+    sl_bluetooth_init(app);
+    sl_calendar_init(app);
+    sl_volume_init(app);
     sl_audio_guard_start();
 }
 
@@ -237,6 +245,34 @@ static int tryFastClientDispatch(int argc, char** argv) {
         sendDgram(rt + "/snowleopard-spotlight.sock", "toggle");
         return 0;
     }
+    if (prog == "snowleopard-wifi") {
+        if (argc >= 2 && std::strcmp(argv[1], "status") == 0) return sl_wifi_cli_status();
+        if (hasFlag("--status")) return sl_wifi_cli_status();
+        if (hasFlag("--close"))  { sendDgram(rt + "/snowleopard-wifi.sock", "close");  return 0; }
+        if (hasFlag("--reload")) { sendDgram(rt + "/snowleopard-wifi.sock", "reload"); return 0; }
+        sendDgram(rt + "/snowleopard-wifi.sock", "toggle");
+        return 0;
+    }
+    if (prog == "snowleopard-bluetooth") {
+        if (argc >= 2 && std::strcmp(argv[1], "status") == 0) return sl_bluetooth_cli_status();
+        if (hasFlag("--status")) return sl_bluetooth_cli_status();
+        if (hasFlag("--close"))  { sendDgram(rt + "/snowleopard-bluetooth.sock", "close");  return 0; }
+        if (hasFlag("--reload")) { sendDgram(rt + "/snowleopard-bluetooth.sock", "reload"); return 0; }
+        sendDgram(rt + "/snowleopard-bluetooth.sock", "toggle");
+        return 0;
+    }
+    if (prog == "snowleopard-calendar") {
+        if (hasFlag("--close"))  { sendDgram(rt + "/snowleopard-calendar.sock", "close");  return 0; }
+        if (hasFlag("--reload")) { sendDgram(rt + "/snowleopard-calendar.sock", "reload"); return 0; }
+        sendDgram(rt + "/snowleopard-calendar.sock", "toggle");
+        return 0;
+    }
+    if (prog == "snowleopard-volume") {
+        if (hasFlag("--close"))  { sendDgram(rt + "/snowleopard-volume.sock", "close");  return 0; }
+        if (hasFlag("--reload")) { sendDgram(rt + "/snowleopard-volume.sock", "reload"); return 0; }
+        sendDgram(rt + "/snowleopard-volume.sock", "toggle");
+        return 0;
+    }
 
     // 2. Direct snowleopard-shell CLI flags
     for (int i = 1; i < argc; ++i) {
@@ -286,6 +322,10 @@ int main(int argc, char** argv) {
     int status = g_application_run(G_APPLICATION(app), 0, nullptr);
 
     sl_audio_guard_stop();
+    sl_volume_shutdown();
+    sl_calendar_shutdown();
+    sl_bluetooth_shutdown();
+    sl_wifi_shutdown();
     sl_spotlight_shutdown();
     sl_battery_shutdown();
     sl_clipboard_shutdown();

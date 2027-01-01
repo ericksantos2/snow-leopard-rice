@@ -2,9 +2,8 @@
 // Hosted inside snowleopard-shell (0 Python processes, < 1ms Waybar CLI status, instant popover).
 // Automatically stays hidden on desktops without a battery (/sys/class/power_supply/BAT*).
 
-#include "shell.hpp"
+#include "popover_style.hpp"
 
-#include <gtk4-layer-shell.h>
 #include <iostream>
 #include <pango/pango.h>
 
@@ -519,15 +518,13 @@ static void applyBatteryCss(BatteryPopoverState* st) {
 
     std::ostringstream css;
     if (st->dark) {
-        // Grafite Neutro Puro obrigatório (R == G == B) — AGENTS.md
-        const char* cardBg = st->blurOff
-            ? "linear-gradient(to bottom, #2c2c2c 0%, #202020 100%)"
-            : "linear-gradient(to bottom, rgba(38, 38, 38, 0.86) 0%, rgba(24, 24, 24, 0.84) 100%)";
+        // Grafite Neutro Puro obrigatório (R == G == B) — fonte única em popover_style.hpp
+        const char* cardBg = popoverCardBg(true, st->blurOff);
         css << "window.sl-bat-win { background: transparent; color: #f0f0f0; "
             << "font-family: \"Inter\", \"SF Pro Text\", \"JetBrainsMono Nerd Font Propo\", sans-serif; font-size: 13px; }\n"
             << ".sl-bat-card { background: " << cardBg << "; border-radius: 14px; "
-            << "border: 1px solid rgba(255, 255, 255, 0.16); "
-            << "box-shadow: 0 16px 38px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.12); "
+            << "border: 1px solid " << popoverCardBorder(true) << "; "
+            << "box-shadow: " << popoverCardShadow(true) << "; "
             << "padding: 14px 16px; min-width: 318px; }\n"
             << ".sl-bat-title { font-size: 14px; font-weight: 700; color: #f0f0f0; }\n"
             << ".sl-bat-pct { font-size: 20px; font-weight: 700; color: #f0f0f0; }\n"
@@ -635,38 +632,6 @@ static void closeBatteryPopover(BatteryPopoverState* st) {
 }
 
 static void rebuildBatteryPopover(BatteryPopoverState* st);
-
-static GdkMonitor* activeMonitorForPopover() {
-    GdkDisplay* disp = gdk_display_get_default();
-    if (!disp) return nullptr;
-    GListModel* mons = gdk_display_get_monitors(disp);
-    if (!mons || g_list_model_get_n_items(mons) == 0) return nullptr;
-
-    json cp = wfIpcCall("window-rules/get_cursor_position");
-    json outs = wfIpcCall("window-rules/list-outputs");
-    if (cp.is_object() && cp.contains("pos") && cp["pos"].is_object() && outs.is_array()) {
-        double cx = cp["pos"].value("x", -1.0);
-        double cy = cp["pos"].value("y", -1.0);
-        for (const auto& o : outs) {
-            if (!o.is_object() || !o.contains("geometry")) continue;
-            const auto& g = o["geometry"];
-            double ox = g.value("x", 0.0), oy = g.value("y", 0.0);
-            double ow = g.value("width", 0.0), oh = g.value("height", 0.0);
-            if (cx >= ox && cx < ox + ow && cy >= oy && cy < oy + oh) {
-                std::string name = o.value("name", "");
-                guint n = g_list_model_get_n_items(mons);
-                for (guint i = 0; i < n; ++i) {
-                    GdkMonitor* m = GDK_MONITOR(g_list_model_get_item(mons, i));
-                    if (!m) continue;
-                    const char* conn = gdk_monitor_get_connector(m);
-                    if (conn && name == conn) return m;
-                    g_object_unref(m);
-                }
-            }
-        }
-    }
-    return GDK_MONITOR(g_list_model_get_item(mons, 0));
-}
 
 static void rebuildBatteryPopover(BatteryPopoverState* st) {
     if (!st || !st->content) return;

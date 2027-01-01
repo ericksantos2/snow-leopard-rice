@@ -2,7 +2,7 @@
 // Replaces arch-menu.py & app-menu.py with a single pre-allocated GTK4 LayerShell window inside
 // snowleopard-shell (< 0.3ms toggle via snowleopard-barmenu.sock, zero Python startup lag!).
 
-#include "shell.hpp"
+#include "popover_style.hpp"
 
 #include <gtk4-layer-shell.h>
 #include <pango/pango.h>
@@ -63,17 +63,9 @@ static void applyBarMenuCss(BarMenuState* st) {
     st->langCode = getLocaleCode(cfg);
     st->loc = loadLocaleMap(st->langCode);
 
-    const std::string cardBg = st->dark
-        ? (st->blurOff
-            ? "linear-gradient(to bottom, #2c2c2c 0%, #202020 100%)"
-            : "linear-gradient(to bottom, rgba(44, 44, 44, 0.74) 0%, rgba(30, 30, 30, 0.70) 100%)")
-        : (st->blurOff
-            ? "linear-gradient(to bottom, #f7f7f9 0%, #eceef2 100%)"
-            : "linear-gradient(to bottom, rgba(246, 248, 252, 0.68) 0%, rgba(238, 242, 248, 0.62) 100%)");
-    const char* cardBorder = st->dark ? "rgba(255, 255, 255, 0.14)" : "rgba(255, 255, 255, 0.70)";
-    const char* cardShadow = st->dark
-        ? "0 16px 40px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.10)"
-        : "0 10px 28px rgba(0, 0, 0, 0.20), inset 0 1px 0 rgba(255, 255, 255, 0.75)";
+    const std::string cardBg = popoverCardBg(st->dark, st->blurOff);
+    const char* cardBorder = popoverCardBorder(st->dark, st->blurOff);
+    const char* cardShadow = popoverCardShadow(st->dark);
     const char* fg         = st->dark ? "#f0f0f0" : "#141820";
     const char* muted      = st->dark ? "#9e9e9e" : "rgba(20, 24, 32, 0.58)";
     const char* icoCol     = st->dark ? "#b8b8b8" : "rgba(20, 24, 32, 0.78)";
