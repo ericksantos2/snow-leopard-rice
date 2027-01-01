@@ -9,6 +9,7 @@ mod defaults;
 mod desktop;
 mod displays;
 mod input;
+mod power;
 mod sound;
 mod widgets;
 mod wifi;
@@ -1222,6 +1223,7 @@ fn main() {
                 vec![
                     ("displays", tr_s(&loc, "nav.displays", "Telas"), "preferences-desktop-display"),
                     ("input", tr_s(&loc, "nav.input", "Teclado & Mouse"), "input-mouse"),
+                    ("power", tr_s(&loc, "nav.power", "Energia"), "preferences-system-power"),
                     ("sound", tr_s(&loc, "nav.sound", "Som"), "audio-volume-high"),
                     ("wifi", tr_s(&loc, "nav.wifi", "Wi-Fi"), "network-wireless-signal-excellent"),
                     ("bluetooth", tr_s(&loc, "nav.bluetooth", "Bluetooth"), "bluetooth-active"),
@@ -1245,6 +1247,7 @@ fn main() {
         let bluetooth_refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let displays_refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
         let input_refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
+        let power_refresh_slot: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
 
         let switch_tab: Rc<dyn Fn(&str)> = {
             let stack_c = stack.clone();
@@ -1254,6 +1257,7 @@ fn main() {
             let bref_c = bluetooth_refresh_slot.clone();
             let dref_c = displays_refresh_slot.clone();
             let iref_c = input_refresh_slot.clone();
+            let pref_c = power_refresh_slot.clone();
             Rc::new(move |tab_id: &str| {
                 stack_c.set_visible_child_name(tab_id);
                 for (bid, b) in nav_c.borrow().iter() {
@@ -1283,6 +1287,10 @@ fn main() {
                     }
                 } else if tab_id == "input" {
                     if let Some(rf) = iref_c.borrow().as_ref() {
+                        rf();
+                    }
+                } else if tab_id == "power" {
+                    if let Some(rf) = pref_c.borrow().as_ref() {
                         rf();
                     }
                 }
@@ -3577,6 +3585,37 @@ fn main() {
         let (input_pane, input_refresh) = input::build_input_page(&loc);
         *input_refresh_slot.borrow_mut() = Some(input_refresh);
         stack.add_named(&wrap_scroll(&input_pane), Some("input"));
+
+        // =====================================================================
+        // PAGE: POWER (Energia e Planos de Energia)
+        // =====================================================================
+        {
+            let st_pow = settings.clone();
+            let (power_pane, power_refresh) = power::build_power_page(&loc, move |fresh_map| {
+                let mut s = st_pow.borrow_mut();
+                if let Some(bm) = fresh_map.get("blur_mode").and_then(|v| v.as_str()) {
+                    s.blur_mode = bm.to_string();
+                }
+                for key in [
+                    "power_profile_preference",
+                    "power_saver_blur_action",
+                    "power_saver_prev_blur",
+                    "power_profile_on_ac",
+                    "power_profile_on_battery",
+                    "auto_suspend_minutes",
+                    "show_battery_menubar",
+                    "show_battery_percentage",
+                ] {
+                    if let Some(v) = fresh_map.get(key) {
+                        s.extra.insert(key.to_string(), v.clone());
+                    } else {
+                        s.extra.remove(key);
+                    }
+                }
+            });
+            *power_refresh_slot.borrow_mut() = Some(power_refresh);
+            stack.add_named(&wrap_scroll(&power_pane), Some("power"));
+        }
 
         // =====================================================================
         // PAGE: DEFAULT APPS (Aplicativos Padrão)

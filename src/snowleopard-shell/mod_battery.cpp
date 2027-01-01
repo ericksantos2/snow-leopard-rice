@@ -29,8 +29,11 @@ struct BacklightInfo {
 };
 
 struct PowerBackend {
-    std::string kind; // "ppd" | "tuned" | "acpi" | "none"
+    std::string kind; // "ppd" | "tuned" | "acpi" | "cpufreq" | "none"
     std::string current = "balanced"; // "power-saver" | "balanced" | "performance"
+    std::string driver;
+    std::string governor;
+    std::string epp;
     std::vector<std::string> available;
 };
 
@@ -262,6 +265,23 @@ static std::string batteryIconFor(int pct, const std::string& status) {
     return "󰂎";
 }
 
+static bool hasToken(const std::string& listStr, const std::string& tok) {
+    std::stringstream ss(listStr);
+    std::string item;
+    while (ss >> item) {
+        if (item == tok) return true;
+    }
+    return false;
+}
+
+static bool isSafeSysfsToken(const std::string& s) {
+    if (s.empty() || s.size() > 48) return false;
+    for (char c : s) {
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') return false;
+    }
+    return true;
+}
+
 static PowerBackend readPowerBackend() {
     PowerBackend pb;
     if (hasCommand("powerprofilesctl")) {
@@ -302,6 +322,25 @@ static PowerBackend readPowerBackend() {
         }
     }
 
+    fs::path cpu0Gov("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor");
+    if (fs::exists(cpu0Gov)) {
+        pb.kind = "cpufreq";
+        pb.governor = readTrimmedFile(cpu0Gov);
+        pb.driver   = readTrimmedFile("/sys/devices/system/cpu/cpu0/cpufreq/scaling_driver");
+        pb.epp      = readTrimmedFile("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference");
+        if (pb.governor == "performance" || pb.epp == "performance") {
+            pb.current = "performance";
+        } else if (!pb.epp.empty()) {
+            if (pb.epp == "power" || pb.epp == "balance_power") pb.current = "power-saver";
+            else pb.current = "balanced";
+        } else {
+            if (pb.governor == "powersave" || pb.governor == "conservative") pb.current = "power-saver";
+            else pb.current = "balanced";
+        }
+        pb.available = {"power-saver", "balanced", "performance"};
+        return pb;
+    }
+
     pb.kind = "none";
     json cfg = loadSettingsJson();
     pb.current = cfg.value("power_profile_preference", "balanced");
@@ -321,26 +360,120 @@ static void signalWaybarBattery() {
     spawnDetached("pkill -RTMIN+11 -x waybar 2>/dev/null || true");
 }
 
-// Modo econômico inteligente no blur:
-// - Ao entrar em "power-saver": só muda blur_mode de "dynamic" -> "static" (mantendo "static" ou "off" intactos).
-// - Ao sair de "power-saver": restaura "dynamic" somente se foi rebaixado automaticamente.
+// Aplica governor/EPP no sysfs (com suporte a amd-pstate-epp, intel_pstate e acpi-cpufreq).
+static void applyCpufreqProfile(const std::string& profile, bool allowPkexec) {
+    std::string availGovs = readTrimmedFile("/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors");
+    std::string availEpps = readTrimmedFile("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_available_preferences");
+    bool hasEpp = !availEpps.empty();
+
+    std::string targetGov;
+    std::string targetEpp;
+
+    if (hasEpp) {
+        if (profile == "power-saver") {
+            targetGov = hasToken(availGovs, "powersave") ? "powersave" : "";
+            targetEpp = hasToken(availEpps, "power") ? "power"
+                      : hasToken(availEpps, "balance_power") ? "balance_power" : "";
+        } else if (profile == "performance") {
+            targetGov = hasToken(availGovs, "performance") ? "performance"
+                      : hasToken(availGovs, "powersave") ? "powersave" : "";
+            targetEpp = hasToken(availEpps, "performance") ? "performance" : "";
+        } else {
+            targetGov = hasToken(availGovs, "powersave") ? "powersave" : "";
+            targetEpp = hasToken(availEpps, "balance_performance") ? "balance_performance"
+                      : hasToken(availEpps, "default") ? "default" : "";
+        }
+    } else {
+        if (profile == "power-saver") {
+            targetGov = hasToken(availGovs, "powersave") ? "powersave"
+                      : hasToken(availGovs, "conservative") ? "conservative" : "";
+        } else if (profile == "performance") {
+            targetGov = hasToken(availGovs, "performance") ? "performance" : "";
+        } else {
+            targetGov = hasToken(availGovs, "schedutil") ? "schedutil"
+                      : hasToken(availGovs, "ondemand") ? "ondemand"
+                      : hasToken(availGovs, "powersave") ? "powersave" : "";
+        }
+    }
+
+    if (!targetGov.empty() && !isSafeSysfsToken(targetGov)) targetGov.clear();
+    if (!targetEpp.empty() && !isSafeSysfsToken(targetEpp)) targetEpp.clear();
+    if (targetGov.empty() && targetEpp.empty()) return;
+
+    bool directWritable = (access("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor", W_OK) == 0);
+    if (directWritable) {
+        std::error_code ec;
+        for (const auto& ent : fs::directory_iterator("/sys/devices/system/cpu", ec)) {
+            std::string nm = ent.path().filename().string();
+            if (nm.rfind("cpu", 0) != 0 || nm.size() <= 3 || !std::isdigit(static_cast<unsigned char>(nm[3]))) continue;
+            if (!targetGov.empty()) {
+                std::ofstream out(ent.path() / "cpufreq" / "scaling_governor");
+                if (out) out << targetGov << "\n";
+            }
+            if (!targetEpp.empty()) {
+                std::ofstream out(ent.path() / "cpufreq" / "energy_performance_preference");
+                if (out) out << targetEpp << "\n";
+            }
+        }
+        return;
+    }
+
+    if (allowPkexec && hasCommand("pkexec")) {
+        std::string cmd;
+        if (!targetGov.empty()) {
+            cmd += "for f in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do [ -w \"$f\" ] && echo "
+                + targetGov + " > \"$f\" 2>/dev/null || true; done";
+        }
+        if (!targetEpp.empty()) {
+            if (!cmd.empty()) cmd += "; ";
+            cmd += "for f in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do [ -w \"$f\" ] && echo "
+                + targetEpp + " > \"$f\" 2>/dev/null || true; done";
+        }
+        spawnArgv({"pkexec", "sh", "-c", cmd});
+    }
+}
+
+// Modo econômico inteligente no blur (configurável via power_saver_blur_action: "keep" | "static" | "off"):
+// - Ao entrar em "power-saver": aplica a ação escolhida e salva o blur_mode anterior em power_saver_prev_blur.
+// - Ao sair de "power-saver": restaura o blur_mode anterior caso tenha sido alterado automaticamente.
 static void syncEcoBlurForProfile(const std::string& profile) {
     json cfg = loadSettingsJson();
-    std::string blurMode = cfg.value("blur_mode", "static");
-    std::string prevBlur = cfg.value("power_saver_prev_blur", "");
+    std::string blurMode   = cfg.value("blur_mode", "static");
+    std::string blurAction = cfg.value("power_saver_blur_action", "static");
+    if (blurAction != "keep" && blurAction != "static" && blurAction != "off") blurAction = "static";
+    std::string prevBlur   = cfg.value("power_saver_prev_blur", "");
     bool changedBlur = false;
 
     cfg["power_profile_preference"] = profile;
 
     if (profile == "power-saver") {
-        if (blurMode == "dynamic") {
-            cfg["power_saver_prev_blur"] = "dynamic";
-            cfg["blur_mode"] = "static";
-            changedBlur = true;
+        if (blurAction == "off") {
+            if (blurMode != "off") {
+                if (prevBlur.empty()) cfg["power_saver_prev_blur"] = blurMode;
+                cfg["blur_mode"] = "off";
+                changedBlur = true;
+            }
+        } else if (blurAction == "static") {
+            if (blurMode == "dynamic") {
+                cfg["power_saver_prev_blur"] = "dynamic";
+                cfg["blur_mode"] = "static";
+                changedBlur = true;
+            } else if (blurMode == "off" && !prevBlur.empty()) {
+                cfg["blur_mode"] = "static";
+                if (prevBlur == "static") cfg.erase("power_saver_prev_blur");
+                changedBlur = true;
+            }
+        } else {
+            // "keep": restaura caso estivesse sob override anterior
+            if ((prevBlur == "dynamic" || prevBlur == "static") && blurMode != prevBlur) {
+                cfg["blur_mode"] = prevBlur;
+                changedBlur = true;
+            }
+            if (cfg.contains("power_saver_prev_blur")) cfg.erase("power_saver_prev_blur");
         }
     } else {
-        if (prevBlur == "dynamic" && blurMode == "static") {
-            cfg["blur_mode"] = "dynamic";
+        if ((prevBlur == "dynamic" || prevBlur == "static") && blurMode != prevBlur) {
+            cfg["blur_mode"] = prevBlur;
             changedBlur = true;
         }
         if (cfg.contains("power_saver_prev_blur")) {
@@ -355,7 +488,7 @@ static void syncEcoBlurForProfile(const std::string& profile) {
     }
 }
 
-static void applyPowerProfile(const PowerBackend& pb, const std::string& profile) {
+static void applyPowerProfile(const PowerBackend& pb, const std::string& profile, bool allowPkexec = true) {
     if (pb.kind == "ppd") {
         spawnArgv({"powerprofilesctl", "set", profile});
     } else if (pb.kind == "tuned") {
@@ -367,8 +500,14 @@ static void applyPowerProfile(const PowerBackend& pb, const std::string& profile
         std::string val = (profile == "power-saver") ? "low-power"
                         : (profile == "performance") ? "performance"
                                                      : "balanced";
-        std::ofstream out("/sys/firmware/acpi/platform_profile");
-        if (out) out << val << "\n";
+        if (access("/sys/firmware/acpi/platform_profile", W_OK) == 0) {
+            std::ofstream out("/sys/firmware/acpi/platform_profile");
+            if (out) out << val << "\n";
+        } else if (allowPkexec && hasCommand("pkexec")) {
+            spawnArgv({"pkexec", "sh", "-c", "echo " + val + " > /sys/firmware/acpi/platform_profile"});
+        }
+    } else if (pb.kind == "cpufreq") {
+        applyCpufreqProfile(profile, allowPkexec);
     }
     syncEcoBlurForProfile(profile);
     signalWaybarBattery();
@@ -481,9 +620,11 @@ struct BatteryPopoverState {
 
     bool            isOpen        = false;
     bool            isLaptop      = false;
+    bool            lastAcOnline  = false;
     int             sockFd        = -1;
     guint           refreshTimer  = 0;
     guint           brightTimer   = 0;
+    guint           acWatchTimer  = 0;
     int             pendingBright = -1;
     BacklightInfo   cachedBl;
 };
@@ -800,9 +941,15 @@ static void rebuildBatteryPopover(BatteryPopoverState* st) {
         std::string title;
         std::string desc;
     };
+    std::string blurAction = cfg.value("power_saver_blur_action", "static");
+    std::string saverDesc = (blurAction == "off")
+        ? trBat(st, "bat.prof.saver_desc_off", "Reduz consumo da CPU e desliga o blur")
+        : (blurAction == "keep")
+            ? trBat(st, "bat.prof.saver_desc_keep", "Reduz consumo da CPU (mantém o blur)")
+            : trBat(st, "bat.prof.saver_desc", "Reduz consumo da CPU e pausa blur dinâmico");
+
     std::vector<ProfSpec> specs = {
-        {"power-saver", "󰌪", trBat(st, "bat.prof.saver", "Economia de Energia"),
-         trBat(st, "bat.prof.saver_desc", "Reduz consumo da CPU e pausa blur dinâmico")},
+        {"power-saver", "󰌪", trBat(st, "bat.prof.saver", "Economia de Energia"), saverDesc},
         {"balanced", "󰗑", trBat(st, "bat.prof.balanced", "Equilibrado"),
          trBat(st, "bat.prof.balanced_desc", "Equilíbrio ideal entre bateria e fluidez")},
         {"performance", "󰓅", trBat(st, "bat.prof.perf", "Alto Desempenho"),
@@ -966,6 +1113,23 @@ static void rebuildBatteryPopover(BatteryPopoverState* st) {
         gtk_box_append(GTK_BOX(foot), sw);
         gtk_box_append(GTK_BOX(st->content), foot);
     }
+
+    // 6. Atalho para Ajustes de Energia
+    {
+        GtkWidget* sep5 = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+        gtk_widget_add_css_class(sep5, "sl-bat-sep");
+        gtk_box_append(GTK_BOX(st->content), sep5);
+
+        GtkWidget* cfgBtn = gtk_button_new_with_label(
+            trBat(st, "bat.open_settings", "Ajustes de Energia...").c_str());
+        gtk_widget_add_css_class(cfgBtn, "sl-bat-row");
+        g_signal_connect(cfgBtn, "clicked", G_CALLBACK(+[](GtkButton*, gpointer d) {
+            auto* s = static_cast<BatteryPopoverState*>(d);
+            closeBatteryPopover(s);
+            spawnArgv({homeDir() + "/.local/bin/snowleopard-settings", "--tab", "power"});
+        }), st);
+        gtk_box_append(GTK_BOX(st->content), cfgBtn);
+    }
 }
 
 static void toggleBatteryPopover(BatteryPopoverState* st) {
@@ -1012,8 +1176,16 @@ static gboolean onBatSocket(GIOChannel*, GIOCondition, gpointer d) {
     while (!msg.empty() && (msg.back() == '\n' || msg.back() == '\r' || msg.back() == ' ')) msg.pop_back();
 
     if (msg == "close") closeBatteryPopover(st);
-    else if (msg == "reload") applyBatteryCss(st);
-    else if (msg == "toggle") toggleBatteryPopover(st);
+    else if (msg == "reload") {
+        applyBatteryCss(st);
+        if (st->isOpen) rebuildBatteryPopover(st);
+    } else if (msg == "sync-suspend") {
+        if (st->isLaptop) {
+            json cfg = loadSettingsJson();
+            applyAutoSuspendMinutes(cfg.value("auto_suspend_minutes", 0), true);
+        }
+        if (st->isOpen) rebuildBatteryPopover(st);
+    } else if (msg == "toggle") toggleBatteryPopover(st);
     return G_SOURCE_CONTINUE;
 }
 
@@ -1048,19 +1220,50 @@ extern "C" int sl_battery_cli_status() {
     return 0;
 }
 
+static void applyAutoPowerProfileForSource(bool acOnline) {
+    json cfg = loadSettingsJson();
+    std::string target = acOnline
+        ? cfg.value("power_profile_on_ac", "none")
+        : cfg.value("power_profile_on_battery", "none");
+    if (target != "power-saver" && target != "balanced" && target != "performance") return;
+
+    PowerBackend pb = readPowerBackend();
+    if (pb.current != target) {
+        // Em background não dispara pkexec interativo; aplica se PPD/tuned/gravável + blur
+        applyPowerProfile(pb, target, false);
+    }
+}
+
 extern "C" void sl_battery_init(GtkApplication* app) {
     if (g_bat) return;
     g_bat = new BatteryPopoverState();
     auto* st = g_bat;
     st->app = app;
-    st->isLaptop = readBatteryInfo().present;
+    BatteryInfo initBat = readBatteryInfo();
+    st->isLaptop = initBat.present;
+    st->lastAcOnline = initBat.acOnline;
     applyBatteryCss(st);
 
-    // Inicia suspensão automática / bloqueio ao acordar (somente notebooks)
+    // Inicia suspensão automática / bloqueio ao acordar + monitor AC/Bateria (somente notebooks)
     if (st->isLaptop) {
         json cfg = loadSettingsJson();
         int mins = cfg.value("auto_suspend_minutes", 0);
         applyAutoSuspendMinutes(mins, true);
+
+        applyAutoPowerProfileForSource(st->lastAcOnline);
+
+        st->acWatchTimer = g_timeout_add_seconds(3, +[](gpointer d) -> gboolean {
+            auto* s = static_cast<BatteryPopoverState*>(d);
+            if (!s) return G_SOURCE_REMOVE;
+            BatteryInfo cur = readBatteryInfo();
+            if (cur.present && cur.acOnline != s->lastAcOnline) {
+                s->lastAcOnline = cur.acOnline;
+                applyAutoPowerProfileForSource(cur.acOnline);
+                signalWaybarBattery();
+                if (s->isOpen) rebuildBatteryPopover(s);
+            }
+            return G_SOURCE_CONTINUE;
+        }, st);
     }
 
     GtkWidget* w = gtk_application_window_new(app);
@@ -1141,6 +1344,7 @@ extern "C" void sl_battery_shutdown() {
     if (!g_bat) return;
     if (g_bat->refreshTimer) g_source_remove(g_bat->refreshTimer);
     if (g_bat->brightTimer) g_source_remove(g_bat->brightTimer);
+    if (g_bat->acWatchTimer) g_source_remove(g_bat->acWatchTimer);
     if (g_bat->isLaptop) stopSwayidle();
     if (g_bat->cssProv) g_object_unref(g_bat->cssProv);
     if (g_bat->sockFd >= 0) close(g_bat->sockFd);
