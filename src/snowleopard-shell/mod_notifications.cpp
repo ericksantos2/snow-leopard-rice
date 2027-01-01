@@ -2754,11 +2754,18 @@ extern "C" void sl_notifications_init(GtkApplication* app) {
     buildUi(st);
     applyNcTheme(st);
 
-    // Register org.freedesktop.Notifications on Session D-Bus
+    // Encerra daemons de notificação concorrentes (ex.: dunst ativado via D-Bus durante restart)
+    // para garantir que o snowleopard-shell assuma org.freedesktop.Notifications nesta sessão.
+    {
+        int rc = std::system("pkill -x dunst >/dev/null 2>&1; pkill -x mako >/dev/null 2>&1; pkill -x swaync >/dev/null 2>&1");
+        (void)rc;
+    }
+
+    // Register org.freedesktop.Notifications on Session D-Bus (sem ALLOW_REPLACEMENT para não perder o nome)
     st->dbusOwnerId = g_bus_own_name(
         G_BUS_TYPE_SESSION,
         "org.freedesktop.Notifications",
-        static_cast<GBusNameOwnerFlags>(G_BUS_NAME_OWNER_FLAGS_REPLACE | G_BUS_NAME_OWNER_FLAGS_ALLOW_REPLACEMENT),
+        G_BUS_NAME_OWNER_FLAGS_REPLACE,
         onBusAcquired, nullptr, nullptr, st, nullptr);
 
     // Bind control DGRAM socket
