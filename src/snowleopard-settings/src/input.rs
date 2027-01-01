@@ -75,12 +75,12 @@ fn read_wayfire_input_config() -> InputConfig {
                 "tap_to_click" => cfg.tap_to_click = val.eq_ignore_ascii_case("true") || val == "1",
                 "touchpad_scroll_speed" => {
                     if let Ok(v) = val.parse::<f64>() {
-                        cfg.touchpad_scroll_speed = v.clamp(0.1, 2.5);
+                        cfg.touchpad_scroll_speed = v.clamp(0.02, 2.5);
                     }
                 }
                 "mouse_scroll_speed" => {
                     if let Ok(v) = val.parse::<f64>() {
-                        cfg.mouse_scroll_speed = v.clamp(0.1, 3.0);
+                        cfg.mouse_scroll_speed = v.clamp(0.02, 3.0);
                     }
                 }
                 "xkb_layout" => cfg.xkb_layout = val.to_string(),
@@ -330,9 +330,9 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
         l1.add_css_class("card-label");
         l1.set_halign(gtk4::Align::Start);
         l1.set_hexpand(true);
-        let val_lbl = gtk4::Label::new(Some("1.0×"));
+        let val_lbl = gtk4::Label::new(Some("1.00×"));
         val_lbl.add_css_class("card-desc");
-        val_lbl.set_width_chars(5);
+        val_lbl.set_width_chars(6);
         val_lbl.set_xalign(1.0);
         top.append(&l1);
         top.append(&val_lbl);
@@ -342,7 +342,7 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
         l2.set_halign(gtk4::Align::Start);
         l2.set_wrap(true);
 
-        let sc = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.1, max_v, 0.1);
+        let sc = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.02, max_v, 0.02);
         sc.set_draw_value(false);
         sc.set_hexpand(true);
 
@@ -459,9 +459,9 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
             sw_ms_natural.set_active(cfg.mouse_natural_scroll);
             sw_tap.set_active(cfg.tap_to_click);
             sc_tp_speed.set_value(cfg.touchpad_scroll_speed);
-            lbl_tp_speed.set_text(&format!("{:.1}×", cfg.touchpad_scroll_speed));
+            lbl_tp_speed.set_text(&format!("{:.2}×", cfg.touchpad_scroll_speed));
             sc_ms_speed.set_value(cfg.mouse_scroll_speed);
-            lbl_ms_speed.set_text(&format!("{:.1}×", cfg.mouse_scroll_speed));
+            lbl_ms_speed.set_text(&format!("{:.2}×", cfg.mouse_scroll_speed));
             e_layout.set_text(&cfg.xkb_layout);
             e_variant.set_text(&cfg.xkb_variant);
 
@@ -538,8 +538,8 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
         let status_lbl = status_lbl.clone();
         let msg = saved_msg.clone();
         sc_tp_speed.connect_value_changed(move |sc| {
-            let v = (sc.value() * 10.0).round() / 10.0;
-            lbl_tp_speed.set_text(&format!("{v:.1}×"));
+            let v = (sc.value() * 50.0).round() / 50.0;
+            lbl_tp_speed.set_text(&format!("{v:.2}×"));
             if !*updating.borrow() {
                 match write_wayfire_input_keys(&[("touchpad_scroll_speed", format!("{v:.2}"))]) {
                     Ok(()) => status_lbl.set_text(&msg),
@@ -555,8 +555,8 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
         let status_lbl = status_lbl.clone();
         let msg = saved_msg.clone();
         sc_ms_speed.connect_value_changed(move |sc| {
-            let v = (sc.value() * 10.0).round() / 10.0;
-            lbl_ms_speed.set_text(&format!("{v:.1}×"));
+            let v = (sc.value() * 50.0).round() / 50.0;
+            lbl_ms_speed.set_text(&format!("{v:.2}×"));
             if !*updating.borrow() {
                 match write_wayfire_input_keys(&[("mouse_scroll_speed", format!("{v:.2}"))]) {
                     Ok(()) => status_lbl.set_text(&msg),

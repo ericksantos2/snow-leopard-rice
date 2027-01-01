@@ -190,4 +190,42 @@ window.thunar scrollbar slider {
 window.thunar scrollbar slider:hover {
     background-color: rgba(255, 255, 255, 0.38);
 }
+
+/* Nemo (Snow Leopard light/dark sync) */
+window.nemo-window,
+window.nemo-window .view,
+window.nemo-window iconview,
+window.nemo-window treeview.view {
+    background-color: #1e1e1e;
+    color: #e8e8e8;
+}
+window.nemo-window .nemo-places-sidebar,
+window.nemo-window .sidebar,
+window.nemo-window .sidebar treeview.view {
+    background-color: #252525;
+    color: #e8e8e8;
+}
+window.nemo-window .sidebar treeview.view:hover,
+window.nemo-window .nemo-places-sidebar .view:hover {
+    background-color: rgba(255, 255, 255, 0.08);
+}
+window.nemo-window .view:selected,
+window.nemo-window .view:selected:focus,
+window.nemo-window iconview:selected,
+window.nemo-window iconview:selected:focus,
+window.nemo-window treeview.view:selected,
+window.nemo-window treeview.view:selected:focus,
+window.nemo-window .sidebar treeview.view:selected,
+window.nemo-window .nemo-places-sidebar .view:selected,
+window.nemo-window .nemo-canvas-item:selected {
+    background-color: @accent_bg_color;
+    color: #ffffff;
+}
+window.nemo-window .rubberband,
+window.nemo-window rubberband,
+window.nemo-window .view.rubberband {
+    background-color: alpha(@accent_bg_color, 0.26);
+    border: 1px solid @accent_bg_color;
+    border-radius: 3px;
+}
 /* SNOWLEOPARD_THUNAR_END */

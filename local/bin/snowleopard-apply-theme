@@ -280,6 +280,29 @@ window.nemo-window .sidebar treeview.view {{
     background-color: {bg_side};
     color: {fg_main};
 }}
+window.nemo-window .sidebar treeview.view:hover,
+window.nemo-window .nemo-places-sidebar .view:hover {{
+    background-color: {bg_hover};
+}}
+window.nemo-window .view:selected,
+window.nemo-window .view:selected:focus,
+window.nemo-window iconview:selected,
+window.nemo-window iconview:selected:focus,
+window.nemo-window treeview.view:selected,
+window.nemo-window treeview.view:selected:focus,
+window.nemo-window .sidebar treeview.view:selected,
+window.nemo-window .nemo-places-sidebar .view:selected,
+window.nemo-window .nemo-canvas-item:selected {{
+    background-color: @accent_bg_color;
+    color: #ffffff;
+}}
+window.nemo-window .rubberband,
+window.nemo-window rubberband,
+window.nemo-window .view.rubberband {{
+    background-color: alpha(@accent_bg_color, 0.26);
+    border: 1px solid @accent_bg_color;
+    border-radius: 3px;
+}}
 window.nemo-window menubar,
 window.nemo-window toolbar,
 window.nemo-window .primary-toolbar {{
