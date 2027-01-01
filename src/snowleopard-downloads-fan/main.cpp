@@ -145,6 +145,7 @@ struct FanState {
     int             anchorX  = 1120;
     int             hoverIdx = -1; // 0..N-1 = file item, 99 = "Open Downloads" top button
     double          openBtnX0 = 0, openBtnY0 = 0, openBtnX1 = 0, openBtnY1 = 0;
+    bool            dragActive = false;
     int             sockFd   = -1;
 };
 
@@ -630,6 +631,7 @@ static void onCanvasLeave(GtkEventControllerMotion*, gpointer userData) {
 
 static void onCanvasClick(GtkGestureClick*, int, double x, double y, gpointer userData) {
     auto* st = static_cast<FanState*>(userData);
+    if (st->dragActive) return;
     int h = hitTest(st, x, y);
     if (h == 99) {
         closeFan(st);
@@ -654,6 +656,58 @@ static void onCanvasClick(GtkGestureClick*, int, double x, double y, gpointer us
         spawnDetached("xdg-open '" + escaped + "'");
         return;
     }
+    closeFan(st);
+}
+
+static GdkTexture* textureFromCairoSurface(cairo_surface_t* surf) {
+    if (!surf) return nullptr;
+    cairo_surface_flush(surf);
+    int w = cairo_image_surface_get_width(surf);
+    int h = cairo_image_surface_get_height(surf);
+    int stride = cairo_image_surface_get_stride(surf);
+    const unsigned char* data = cairo_image_surface_get_data(surf);
+    if (!data || w <= 0 || h <= 0 || stride <= 0) return nullptr;
+    GBytes* bytes = g_bytes_new(data, static_cast<gsize>(stride) * static_cast<gsize>(h));
+    GdkTexture* tex = gdk_memory_texture_new(
+        w, h,
+        (G_BYTE_ORDER == G_LITTLE_ENDIAN) ? GDK_MEMORY_B8G8R8A8_PREMULTIPLIED : GDK_MEMORY_A8R8G8B8_PREMULTIPLIED,
+        bytes, static_cast<gsize>(stride));
+    g_bytes_unref(bytes);
+    return tex;
+}
+
+static GdkContentProvider* onFanDragPrepare(GtkDragSource* src, double x, double y, gpointer userData) {
+    auto* st = static_cast<FanState*>(userData);
+    int h = hitTest(st, x, y);
+    if (h < 0 || h >= static_cast<int>(st->items.size())) return nullptr;
+    const auto& it = st->items[h];
+    std::error_code ec;
+    if (!fs::exists(it.fullPath, ec)) return nullptr;
+
+    GFile* gf = g_file_new_for_path(it.fullPath.c_str());
+    GFile* arr[1] = {gf};
+    GdkFileList* fl = gdk_file_list_new_from_array(arr, 1);
+    GdkContentProvider* cp = gdk_content_provider_new_typed(GDK_TYPE_FILE_LIST, fl);
+    g_boxed_free(GDK_TYPE_FILE_LIST, fl);
+    g_object_unref(gf);
+
+    if (it.previewSurf) {
+        if (GdkTexture* tex = textureFromCairoSurface(it.previewSurf)) {
+            gtk_drag_source_set_icon(src, GDK_PAINTABLE(tex), 32, 32);
+            g_object_unref(tex);
+        }
+    }
+    return cp;
+}
+
+static void onFanDragBegin(GtkDragSource*, GdkDrag*, gpointer userData) {
+    auto* st = static_cast<FanState*>(userData);
+    st->dragActive = true;
+}
+
+static void onFanDragEnd(GtkDragSource*, GdkDrag*, gboolean, gpointer userData) {
+    auto* st = static_cast<FanState*>(userData);
+    st->dragActive = false;
     closeFan(st);
 }
 
@@ -754,9 +808,16 @@ static void onActivate(GtkApplication* app, gpointer userData) {
     g_signal_connect(mot, "leave", G_CALLBACK(onCanvasLeave), st);
     gtk_widget_add_controller(da, mot);
 
+    GtkDragSource* dragSrc = gtk_drag_source_new();
+    gtk_drag_source_set_actions(dragSrc, GDK_ACTION_COPY);
+    g_signal_connect(dragSrc, "prepare", G_CALLBACK(onFanDragPrepare), st);
+    g_signal_connect(dragSrc, "drag-begin", G_CALLBACK(onFanDragBegin), st);
+    g_signal_connect(dragSrc, "drag-end", G_CALLBACK(onFanDragEnd), st);
+    gtk_widget_add_controller(da, GTK_EVENT_CONTROLLER(dragSrc));
+
     GtkGesture* click = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), 1);
-    g_signal_connect(click, "pressed", G_CALLBACK(onCanvasClick), st);
+    g_signal_connect(click, "released", G_CALLBACK(onCanvasClick), st);
     gtk_widget_add_controller(da, GTK_EVENT_CONTROLLER(click));
 
     gtk_box_append(GTK_BOX(backdrop), da);
