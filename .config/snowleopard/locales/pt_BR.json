@@ -52,6 +52,8 @@
   "dock.theme_whitesur_desc": "Estilo macOS Sequoia limpo com pasta Files renovada",
   "dock.theme_classic": "Snow Leopard Clássico (3D)",
   "dock.theme_classic_desc": "Ícones skeuomórficos 3D clássicos (OS X 10.6/10.7 Aqua)",
+  "dock.cycle_windows": "Percorrer janelas ao clicar na Dock",
+  "dock.cycle_windows_desc": "Quando um app tiver mais de uma janela aberta, cada clique alterna para a próxima em vez de trazer todas para frente.",
   "wp.title": "Plano de Fundo",
   "wp.current": "Atual: {name}",
   "wp.choose": "Escolher Imagem...",

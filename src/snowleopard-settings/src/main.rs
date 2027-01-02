@@ -103,6 +103,8 @@ struct Settings {
     desktop_sort_by: String,
     #[serde(default)]
     dock_search_pill: bool,
+    #[serde(default)]
+    dock_cycle_windows: bool,
     #[serde(default = "default_dock_monitor")]
     dock_monitor: String,
     #[serde(default)]
@@ -243,6 +245,7 @@ impl Default for Settings {
             desktop_show_drives: true,
             desktop_sort_by: default_desktop_sort(),
             dock_search_pill: false,
+            dock_cycle_windows: false,
             dock_monitor: default_dock_monitor(),
             primary_output: String::new(),
             always_on_top_border_size: default_ontop_border(),
@@ -1062,6 +1065,21 @@ fn apply_app_css(provider: &gtk4::CssProvider, dark: bool, accent: &str) {
     if let Some(gtk_settings) = gtk4::Settings::default() {
         gtk_settings.set_gtk_application_prefer_dark_theme(dark);
         gtk_settings.set_gtk_hint_font_metrics(true);
+    }
+}
+
+pub(crate) fn disable_scale_scroll(scale: &gtk4::Scale) {
+    let ctrls = scale.observe_controllers();
+    let mut to_rm = Vec::new();
+    for i in 0..ctrls.n_items() {
+        if let Some(obj) = ctrls.item(i) {
+            if let Ok(c) = obj.downcast::<gtk4::EventControllerScroll>() {
+                to_rm.push(c);
+            }
+        }
+    }
+    for c in to_rm {
+        scale.remove_controller(&c);
     }
 }
 
@@ -2126,20 +2144,7 @@ fn main() {
             sc.set_draw_value(false);
             sc.set_digits(0);
             sc.set_round_digits(0);
-            {
-                let ctrls = sc.observe_controllers();
-                let mut to_rm = Vec::new();
-                for i in 0..ctrls.n_items() {
-                    if let Some(obj) = ctrls.item(i) {
-                        if let Ok(c) = obj.downcast::<gtk4::EventControllerScroll>() {
-                            to_rm.push(c);
-                        }
-                    }
-                }
-                for c in to_rm {
-                    sc.remove_controller(&c);
-                }
-            }
+            disable_scale_scroll(&sc);
 
             let dirty = Rc::new(Cell::new(false));
             let snapping = Rc::new(Cell::new(false));
@@ -2271,6 +2276,52 @@ fn main() {
         sp_row.append(&r_sp);
         sp_row.append(&sw_sp);
         extra_dock_card.append(&sp_row);
+
+        // 1b. Cycle windows on Dock click
+        let cw_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        let cw_tcol = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        cw_tcol.set_hexpand(true);
+        let cw_t = gtk4::Label::new(Some(&tr_s(
+            &loc,
+            "dock.cycle_windows",
+            "Percorrer janelas ao clicar na Dock",
+        )));
+        cw_t.add_css_class("card-label");
+        cw_t.set_halign(gtk4::Align::Start);
+        let cw_d = gtk4::Label::new(Some(&tr_s(
+            &loc,
+            "dock.cycle_windows_desc",
+            "Quando um app tiver mais de uma janela aberta, cada clique alterna para a próxima em vez de trazer todas para frente.",
+        )));
+        cw_d.add_css_class("card-desc");
+        cw_d.set_halign(gtk4::Align::Start);
+        cw_d.set_wrap(true);
+        cw_tcol.append(&cw_t);
+        cw_tcol.append(&cw_d);
+        cw_row.append(&cw_tcol);
+        let sw_cw = gtk4::Switch::new();
+        sw_cw.set_active(settings.borrow().dock_cycle_windows);
+        sw_cw.set_valign(gtk4::Align::Center);
+        let r_cw = {
+            let sw_r = sw_cw.clone();
+            make_reset_btn(!settings.borrow().dock_cycle_windows, move || {
+                sw_r.set_active(false)
+            })
+        };
+        {
+            let st = settings.clone();
+            let rb = r_cw.clone();
+            sw_cw.connect_state_set(move |_, active| {
+                st.borrow_mut().dock_cycle_windows = active;
+                rb.set_visible(active);
+                save_settings(&st.borrow());
+                run_apply_theme(&[]);
+                glib::Propagation::Proceed
+            });
+        }
+        cw_row.append(&r_cw);
+        cw_row.append(&sw_cw);
+        extra_dock_card.append(&cw_row);
 
         // 2. Dock monitor selector
         let dm_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);

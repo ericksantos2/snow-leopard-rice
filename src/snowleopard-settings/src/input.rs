@@ -367,6 +367,7 @@ pub fn build_input_page(loc: &HashMap<String, String>) -> (gtk4::Box, Rc<dyn Fn(
         let sc = gtk4::Scale::with_range(gtk4::Orientation::Horizontal, 0.02, max_v, 0.02);
         sc.set_draw_value(false);
         sc.set_hexpand(true);
+        crate::disable_scale_scroll(&sc);
 
         let r_btn = {
             let sc_r = sc.clone();

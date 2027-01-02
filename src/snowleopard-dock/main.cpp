@@ -238,6 +238,7 @@ struct DockSettings {
     std::string dockRenderMode     = "mipmap";
     int         animFpsLimit       = 0;
     bool        dockSearchPill     = false;
+    bool        dockCycleWindows   = false;
     std::string dockMonitor        = "primary"; // "primary" | "cursor" | connector name (e.g. "DP-3")
     std::string primaryOutput      = "";
 };
@@ -317,6 +318,7 @@ static DockSettings loadSettings() {
         s.dockRenderMode    = j.value("dock_render_mode", std::string("mipmap"));
         s.animFpsLimit      = j.value("anim_fps_limit", 0);
         s.dockSearchPill    = j.value("dock_search_pill", false);
+        s.dockCycleWindows  = j.value("dock_cycle_windows", false);
         s.dockMonitor       = j.value("dock_monitor", std::string("primary"));
         s.primaryOutput     = j.value("primary_output", std::string(""));
     } catch (...) {}
@@ -1320,6 +1322,7 @@ public:
     std::string                        lastStructSig;
     bool                               hasBuiltOnce = false;
     std::string                        lastActiveAddr;
+    std::unordered_map<std::string, int64_t> lastFocusedByApp;
     std::vector<WayfireClient>         lastClients;
     std::vector<int64_t>               minOrder;
     bool                               hasIconKey = false;
@@ -3303,6 +3306,66 @@ public:
         if (canvas) gtk_widget_queue_draw(canvas);
     }
 
+    void activateAppWindows(const std::vector<WayfireClient>& wins,
+                            const std::vector<WayfireClient>& minWins,
+                            const std::string& execCmd,
+                            const std::string& bkey,
+                            bool isLaunchpad) {
+        if (!wins.empty()) {
+            startBounce(bkey, false);
+            if (settings.dockCycleWindows && wins.size() > 1) {
+                std::string liveActive = lastActiveAddr;
+                std::string qActive;
+                std::vector<WayfireClient> qClients;
+                if (queryWayfireClients(qActive, qClients)) {
+                    liveActive = qActive;
+                }
+                // Sort stably by wfId so Wayfire stacking changes never cause 2-window ping-pong
+                std::vector<WayfireClient> ordered = wins;
+                std::sort(ordered.begin(), ordered.end(),
+                          [](const WayfireClient& a, const WayfireClient& b) {
+                              return a.wfId < b.wfId;
+                          });
+                size_t targetIdx = 0;
+                bool foundActive = false;
+                for (size_t i = 0; i < ordered.size(); ++i) {
+                    if (ordered[i].address == liveActive) {
+                        targetIdx = (i + 1) % ordered.size();
+                        foundActive = true;
+                        break;
+                    }
+                }
+                if (!foundActive) {
+                    auto it = lastFocusedByApp.find(bkey);
+                    if (it != lastFocusedByApp.end()) {
+                        for (size_t i = 0; i < ordered.size(); ++i) {
+                            if (ordered[i].wfId == it->second) {
+                                targetIdx = i;
+                                break;
+                            }
+                        }
+                    }
+                }
+                const WayfireClient& target = ordered[targetIdx];
+                focusOrRestoreWindow(target.wfId, target.minimized);
+                lastFocusedByApp[bkey] = target.wfId;
+                updateFocusInPlace(target.address);
+                return;
+            }
+            // Bring ALL visible windows of this app to the front (keeping wins[0] focused on top)
+            for (auto wit = wins.rbegin(); wit != wins.rend(); ++wit) {
+                focusOrRestoreWindow(wit->wfId, wit->minimized);
+            }
+            lastFocusedByApp[bkey] = wins[0].wfId;
+        } else if (!minWins.empty()) {
+            startBounce(bkey, false);
+            restoreMinimizedWithTarget(minWins[0].wfId);
+        } else if (!execCmd.empty()) {
+            if (!isLaunchpad) startBounce(bkey, true);
+            runDetached(execCmd);
+        }
+    }
+
     void syncDock(bool force = false) {
         updateFullscreenState();
         std::string activeAddr;
@@ -3516,7 +3579,10 @@ public:
             if (di.running) finishBounceSmoothly(di.bounceKey);
             for (const auto& w : wins) {
                 di.addrs.push_back(w.address);
-                if (w.address == activeAddr) di.focused = true;
+                if (w.address == activeAddr) {
+                    di.focused = true;
+                    lastFocusedByApp[di.bounceKey] = w.wfId;
+                }
             }
             if (!wins.empty()) di.primaryWfId = wins[0].wfId;
             else if (!minWins.empty()) di.primaryWfId = minWins[0].wfId;
@@ -3563,19 +3629,7 @@ public:
                 di.ctxActions.push_back({t("dock.close", "Fechar"), [w0]() { closeWindow(w0.wfId); }, true});
             }
             di.onClick = [this, wins, minWins, execCmd, bkey, isLaunchpad]() {
-                if (!wins.empty()) {
-                    startBounce(bkey, false);
-                    // Bring ALL visible windows of this app to the front (keeping wins[0] focused on top)
-                    for (auto wit = wins.rbegin(); wit != wins.rend(); ++wit) {
-                        focusOrRestoreWindow(wit->wfId, wit->minimized);
-                    }
-                } else if (!minWins.empty()) {
-                    startBounce(bkey, false);
-                    restoreMinimizedWithTarget(minWins[0].wfId);
-                } else if (!execCmd.empty()) {
-                    if (!isLaunchpad) startBounce(bkey, true);
-                    runDetached(execCmd);
-                }
+                activateAppWindows(wins, minWins, execCmd, bkey, isLaunchpad);
             };
             di.onMiddleClick = [this, execCmd, bkey, isLaunchpad]() {
                 if (!execCmd.empty()) {
@@ -3619,7 +3673,10 @@ public:
             if (isNew) startBounce(di.bounceKey, false);
             for (const auto& w : wins) {
                 di.addrs.push_back(w.address);
-                if (w.address == activeAddr) di.focused = true;
+                if (w.address == activeAddr) {
+                    di.focused = true;
+                    lastFocusedByApp[di.bounceKey] = w.wfId;
+                }
             }
             for (const auto& mw : minWins) {
                 di.addrs.push_back(mw.address);
@@ -3629,14 +3686,7 @@ public:
             di.surf = getCachedIconSurf(iconName, "application-x-executable", false);
             std::string bkey = di.bounceKey;
             di.onClick = [this, wins, minWins, bkey]() {
-                startBounce(bkey, false);
-                if (!wins.empty()) {
-                    for (auto wit = wins.rbegin(); wit != wins.rend(); ++wit) {
-                        focusOrRestoreWindow(wit->wfId, wit->minimized);
-                    }
-                } else if (!minWins.empty()) {
-                    restoreMinimizedWithTarget(minWins[0].wfId);
-                }
+                activateAppWindows(wins, minWins, "", bkey, false);
             };
             di.ctxActions.push_back({t("dock.pin", "Fixar na Dock"), [this, friendly, k, iconName, realExec]() {
                 pinned.push_back(PinnedItem{friendly, k, iconName, realExec});

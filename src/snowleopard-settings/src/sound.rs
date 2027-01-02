@@ -172,20 +172,7 @@ fn clear_box(b: &gtk4::Box) {
     }
 }
 
-fn disable_scale_scroll(scale: &gtk4::Scale) {
-    let ctrls = scale.observe_controllers();
-    let mut to_rm = Vec::new();
-    for i in 0..ctrls.n_items() {
-        if let Some(obj) = ctrls.item(i) {
-            if let Ok(c) = obj.downcast::<gtk4::EventControllerScroll>() {
-                to_rm.push(c);
-            }
-        }
-    }
-    for c in to_rm {
-        scale.remove_controller(&c);
-    }
-}
+use crate::disable_scale_scroll;
 
 pub fn build_sound_pane(
     show_mixer_init: bool,

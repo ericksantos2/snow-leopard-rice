@@ -64,6 +64,8 @@
   "dock.theme_whitesur_desc": "Clean modern Sequoia look with refreshed Files icon",
   "dock.theme_classic": "Classic Snow Leopard (3D)",
   "dock.theme_classic_desc": "Classic skeuomorphic 3D Aqua icons (OS X 10.6/10.7)",
+  "dock.cycle_windows": "Cycle windows when clicking Dock icon",
+  "dock.cycle_windows_desc": "When an app has multiple open windows, each click cycles to the next one instead of raising all of them.",
   "wp.title": "Wallpaper",
   "wp.current": "Current: {name}",
   "wp.choose": "Choose Image...",
