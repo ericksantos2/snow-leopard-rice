@@ -687,8 +687,22 @@ static GdkContentProvider* onFanDragPrepare(GtkDragSource* src, double x, double
     GFile* gf = g_file_new_for_path(it.fullPath.c_str());
     GFile* arr[1] = {gf};
     GdkFileList* fl = gdk_file_list_new_from_array(arr, 1);
-    GdkContentProvider* cp = gdk_content_provider_new_typed(GDK_TYPE_FILE_LIST, fl);
+    GdkContentProvider* cpFile = gdk_content_provider_new_typed(GDK_TYPE_FILE_LIST, fl);
     g_boxed_free(GDK_TYPE_FILE_LIST, fl);
+
+    // Expõe text/uri-list explícito antes do file-list para compatibilidade com apps XWayland/Electron (ex.: Discord)
+    GdkContentProvider* cp = cpFile;
+    if (gchar* uri = g_file_get_uri(gf)) {
+        std::string uriList = std::string(uri) + "\r\n";
+        g_free(uri);
+        GBytes* uriBytes = g_bytes_new(uriList.data(), uriList.size());
+        GdkContentProvider* cpUri = gdk_content_provider_new_for_bytes("text/uri-list", uriBytes);
+        g_bytes_unref(uriBytes);
+        GdkContentProvider* providers[2] = {cpUri, cpFile};
+        cp = gdk_content_provider_new_union(providers, 2);
+        g_object_unref(cpUri);
+        g_object_unref(cpFile);
+    }
     g_object_unref(gf);
 
     if (it.previewSurf) {
@@ -708,7 +722,12 @@ static void onFanDragBegin(GtkDragSource*, GdkDrag*, gpointer userData) {
 static void onFanDragEnd(GtkDragSource*, GdkDrag*, gboolean, gpointer userData) {
     auto* st = static_cast<FanState*>(userData);
     st->dragActive = false;
-    closeFan(st);
+    // Aguarda um breve instante antes de ocultar a superfície para o destino (XWayland/Electron) concluir a leitura
+    g_timeout_add(150, +[](gpointer d) -> gboolean {
+        auto* s = static_cast<FanState*>(d);
+        if (!s->dragActive) closeFan(s);
+        return G_SOURCE_REMOVE;
+    }, st);
 }
 
 static void onBackdropClick(GtkGestureClick*, int, double x, double y, gpointer userData) {

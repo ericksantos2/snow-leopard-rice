@@ -16,7 +16,9 @@ struct ClipItem {
     std::string rawLine;   // "<id>\t<preview>" (exato para passar ao cliphist decode/delete)
     std::string preview;
     std::string imagePath; // preenchido quando o item aponta para um arquivo de imagem local (ex.: copiado pelo Nemo)
+    std::string videoPath; // preenchido quando o item aponta para um arquivo de vídeo local (ex.: copiado pelo Nemo)
     bool isImage  = false;
+    bool isVideo  = false;
     bool isPinned = false;
 };
 
@@ -306,10 +308,32 @@ static std::string mimeForImageExt(const std::string& ext) {
     return "";
 }
 
+static std::string mimeForVideoExt(const std::string& ext) {
+    if (ext == ".mp4" || ext == ".m4v") return "video/mp4";
+    if (ext == ".webm") return "video/webm";
+    if (ext == ".mkv") return "video/x-matroska";
+    if (ext == ".mov") return "video/quicktime";
+    if (ext == ".avi") return "video/x-msvideo";
+    if (ext == ".wmv") return "video/x-ms-wmv";
+    if (ext == ".flv") return "video/x-flv";
+    if (ext == ".mpg" || ext == ".mpeg") return "video/mpeg";
+    if (ext == ".ogv") return "video/ogg";
+    if (ext == ".3gp") return "video/3gpp";
+    return "";
+}
+
 static bool isSupportedImagePath(const std::string& p) {
     if (p.empty() || p[0] != '/') return false;
     std::string ext = toLowerAscii(fs::path(p).extension().string());
     if (mimeForImageExt(ext).empty()) return false;
+    std::error_code ec;
+    return fs::is_regular_file(p, ec);
+}
+
+static bool isSupportedVideoPath(const std::string& p) {
+    if (p.empty() || p[0] != '/') return false;
+    std::string ext = toLowerAscii(fs::path(p).extension().string());
+    if (mimeForVideoExt(ext).empty()) return false;
     std::error_code ec;
     return fs::is_regular_file(p, ec);
 }
@@ -323,11 +347,7 @@ static std::string uriToLocalPath(const std::string& uri) {
     return out;
 }
 
-// Extrai o caminho local de uma única imagem quando o cliphist armazenou:
-//  - tag HTML: <img src="file:///.../img.jpg"/>
-//  - URI list / x-special/gnome-copied-files: [copy\n]file:///.../img.jpg
-//  - caminho local puro: /home/.../img.jpg ou ~/.../img.jpg
-static std::string extractLocalImagePath(const std::string& rawText) {
+static std::string extractSingleLocalPath(const std::string& rawText) {
     std::string s = trimClip(rawText);
     if (s.empty()) return "";
 
@@ -344,7 +364,7 @@ static std::string extractLocalImagePath(const std::string& rawText) {
                 if (endPos != std::string::npos) {
                     std::string val = s.substr(qPos + 1, endPos - qPos - 1);
                     std::string local = uriToLocalPath(val);
-                    if (isSupportedImagePath(local)) return local;
+                    if (!local.empty()) return local;
                 }
             }
         }
@@ -365,15 +385,37 @@ static std::string extractLocalImagePath(const std::string& rawText) {
 
     std::string cand = candidates[0];
     if (cand.rfind("file://", 0) == 0) {
-        std::string local = uriToLocalPath(cand);
-        if (isSupportedImagePath(local)) return local;
-        return "";
+        return uriToLocalPath(cand);
     }
     if (cand.size() > 2 && cand[0] == '~' && cand[1] == '/') {
         cand = homeDir() + cand.substr(1);
     }
-    if (isSupportedImagePath(cand)) return cand;
-    return "";
+    return cand;
+}
+
+// Extrai o caminho local de uma única imagem quando o cliphist armazenou:
+//  - tag HTML: <img src="file:///.../img.jpg"/>
+//  - URI list / x-special/gnome-copied-files: [copy\n]file:///.../img.jpg
+//  - caminho local puro: /home/.../img.jpg ou ~/.../img.jpg
+static std::string extractLocalImagePath(const std::string& rawText) {
+    std::string local = extractSingleLocalPath(rawText);
+    return isSupportedImagePath(local) ? local : "";
+}
+
+static std::string extractLocalVideoPath(const std::string& rawText) {
+    std::string local = extractSingleLocalPath(rawText);
+    return isSupportedVideoPath(local) ? local : "";
+}
+
+static bool copyFileUriToClipboard(const std::string& path) {
+    gchar* uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
+    if (!uri) return false;
+    std::string payload = std::string(uri) + "\r\n";
+    g_free(uri);
+    FILE* fp = popen("wl-copy --type text/uri-list", "w");
+    if (!fp) return false;
+    std::fwrite(payload.data(), 1, payload.size(), fp);
+    return pclose(fp) == 0;
 }
 
 static bool pipeFileToWlCopy(const std::string& path, const std::string& mime) {
@@ -476,7 +518,8 @@ static ClipItem makeClipItem(const std::string& line, bool pinned) {
         it.preview = "🖼  Imagem (" + meta + ")";
     } else {
         std::string imgPath = extractLocalImagePath(prev);
-        if (imgPath.empty()) {
+        std::string vidPath = imgPath.empty() ? extractLocalVideoPath(prev) : "";
+        if (imgPath.empty() && vidPath.empty()) {
             // Caso o preview do cliphist tenha sido truncado ou contenha copy/file://<img
             std::string lowPrev = toLowerAscii(prev);
             if (lowPrev.find("<img") != std::string::npos ||
@@ -485,12 +528,19 @@ static ClipItem makeClipItem(const std::string& line, bool pinned) {
                 std::string decoded = runCapture(
                     "printf '%s\\n' " + shellQuote(line) + " | cliphist decode 2>/dev/null");
                 imgPath = extractLocalImagePath(decoded);
+                if (imgPath.empty()) {
+                    vidPath = extractLocalVideoPath(decoded);
+                }
             }
         }
         if (!imgPath.empty()) {
             it.isImage = true;
             it.imagePath = imgPath;
             it.preview = "🖼  Imagem (" + fs::path(imgPath).filename().string() + ")";
+        } else if (!vidPath.empty()) {
+            it.isVideo = true;
+            it.videoPath = vidPath;
+            it.preview = "🎬  Vídeo (" + fs::path(vidPath).filename().string() + ")";
         } else {
             it.preview = prev;
         }
@@ -554,6 +604,11 @@ static void togglePinItem(ClipState* st, const ClipItem& item) {
 static void selectAndPasteItem(ClipState* st, const ClipItem& item) {
     if (item.isImage && !item.imagePath.empty() && isSupportedImagePath(item.imagePath)) {
         if (!copyImageFileToClipboard(item.imagePath)) {
+            std::string payload = item.rawLine + "\n";
+            pipeToCmd("cliphist decode | wl-copy", payload);
+        }
+    } else if (item.isVideo && !item.videoPath.empty() && isSupportedVideoPath(item.videoPath)) {
+        if (!copyFileUriToClipboard(item.videoPath)) {
             std::string payload = item.rawLine + "\n";
             pipeToCmd("cliphist decode | wl-copy", payload);
         }
