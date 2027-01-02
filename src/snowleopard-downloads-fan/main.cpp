@@ -579,9 +579,23 @@ static void startAnim(FanState* st, double toVal, double durMs, bool closing) {
     st->tickId = gtk_widget_add_tick_callback(GTK_WIDGET(st->canvas), onAnimTick, st, nullptr);
 }
 
+static void setFanInputPassthrough(FanState* st, bool passthrough) {
+    if (!st || !st->window) return;
+    GdkSurface* surf = gtk_native_get_surface(GTK_NATIVE(st->window));
+    if (!surf) return;
+    if (passthrough) {
+        cairo_region_t* empty = cairo_region_create();
+        gdk_surface_set_input_region(surf, empty);
+        cairo_region_destroy(empty);
+    } else {
+        gdk_surface_set_input_region(surf, nullptr);
+    }
+}
+
 static void closeFan(FanState* st) {
     if (!st->isOpen || st->closing) return;
     unlink((getRuntimeDir() + "/snowleopard-overlay-open").c_str());
+    setFanInputPassthrough(st, false);
     startAnim(st, 0.0, 120.0, true);
 }
 
@@ -589,6 +603,7 @@ static void openFan(FanState* st) {
     refreshTheme(st);
     loadRecentDownloads(st);
     st->hoverIdx = -1;
+    st->dragActive = false;
     { std::ofstream f(getRuntimeDir() + "/snowleopard-overlay-open"); f << "fan\n"; }
     int leftMargin = std::clamp(st->anchorX - 58, 20, 1460);
     gtk_widget_set_margin_start(GTK_WIDGET(st->canvas), leftMargin);
@@ -597,6 +612,7 @@ static void openFan(FanState* st) {
     st->animT = 0.0;
     gtk_layer_set_keyboard_mode(st->window, GTK_LAYER_SHELL_KEYBOARD_MODE_EXCLUSIVE);
     gtk_widget_set_visible(GTK_WIDGET(st->window), TRUE);
+    setFanInputPassthrough(st, false);
     gtk_window_present(st->window);
     startAnim(st, 1.0, 190.0, false);
 }
@@ -699,9 +715,8 @@ static GdkContentProvider* onFanDragPrepare(GtkDragSource* src, double x, double
         GdkContentProvider* cpUri = gdk_content_provider_new_for_bytes("text/uri-list", uriBytes);
         g_bytes_unref(uriBytes);
         GdkContentProvider* providers[2] = {cpUri, cpFile};
+        // gdk_content_provider_new_union assume posse (transfer full) de cpUri e cpFile — não dar unref!
         cp = gdk_content_provider_new_union(providers, 2);
-        g_object_unref(cpUri);
-        g_object_unref(cpFile);
     }
     g_object_unref(gf);
 
@@ -717,13 +732,16 @@ static GdkContentProvider* onFanDragPrepare(GtkDragSource* src, double x, double
 static void onFanDragBegin(GtkDragSource*, GdkDrag*, gpointer userData) {
     auto* st = static_cast<FanState*>(userData);
     st->dragActive = true;
+    // Libera a input_region da janela overlay fullscreen para que o cursor/drop atinja janelas abaixo (ex.: Discord)
+    gtk_layer_set_keyboard_mode(st->window, GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
+    setFanInputPassthrough(st, true);
 }
 
 static void onFanDragEnd(GtkDragSource*, GdkDrag*, gboolean, gpointer userData) {
     auto* st = static_cast<FanState*>(userData);
     st->dragActive = false;
-    // Aguarda um breve instante antes de ocultar a superfície para o destino (XWayland/Electron) concluir a leitura
-    g_timeout_add(150, +[](gpointer d) -> gboolean {
+    // Aguarda um breve instante antes de ocultar a superfície para o destino (XWayland/Electron/Flatpak) concluir a leitura
+    g_timeout_add(250, +[](gpointer d) -> gboolean {
         auto* s = static_cast<FanState*>(d);
         if (!s->dragActive) closeFan(s);
         return G_SOURCE_REMOVE;
@@ -732,6 +750,7 @@ static void onFanDragEnd(GtkDragSource*, GdkDrag*, gboolean, gpointer userData) 
 
 static void onBackdropClick(GtkGestureClick*, int, double x, double y, gpointer userData) {
     auto* st = static_cast<FanState*>(userData);
+    if (st->dragActive) return;
     GtkWidget* picked = gtk_widget_pick(GTK_WIDGET(st->window), x, y, GTK_PICK_DEFAULT);
     if (picked != GTK_WIDGET(st->canvas)) {
         closeFan(st);

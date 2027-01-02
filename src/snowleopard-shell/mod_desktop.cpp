@@ -110,11 +110,13 @@ struct DesktopState {
     std::unordered_map<std::string, SavedPos> savedPos;
 
     // Interaction / Drag / Marquee state (global coordinates across all monitors!)
-    bool            dragActive   = false;
-    bool            dragMoved    = false;
-    bool            isMarquee    = false;
-    bool            dragCtrlHeld = false;
-    DeskMonitor*    dragSrcMon   = nullptr;
+    bool            dragActive     = false;
+    bool            dragMoved      = false;
+    bool            isMarquee      = false;
+    bool            dragCtrlHeld   = false;
+    bool            extDragActive  = false;
+    bool            extDropOnDesk  = false;
+    DeskMonitor*    dragSrcMon     = nullptr;
     double          dragStartGX  = 0.0;
     double          dragStartGY  = 0.0;
     double          marqueeX0    = 0.0;
@@ -1591,6 +1593,68 @@ static void destroyDeskMonitor(DesktopState* st, DeskMonitor* dm) {
     delete dm;
 }
 
+static void moveDragOriginsTo(DesktopState* s, double dx, double dy) {
+    if (!s || s->monitors.empty()) return;
+    for (auto& [it, ogx, ogy] : s->dragOrigins) {
+        if (!it) continue;
+        int ngx = ogx + static_cast<int>(std::lround(dx));
+        int ngy = ogy + static_cast<int>(std::lround(dy));
+        DeskMonitor* dst = findMonitorAtGlobal(s, ngx + ICON_W * 0.5, ngy + ICON_H * 0.5);
+        if (!dst) continue;
+        int cw = 1920, ch = 982;
+        getMonitorCanvasSize(dst, cw, ch);
+        int lx = std::clamp(ngx - dst->gx, 0, std::max(0, cw - ICON_W));
+        int ly = std::clamp(ngy - (dst->gy + dst->topMargin), 0, std::max(0, ch - ICON_H));
+        reparentItemToMonitor(it, dst, lx, ly);
+    }
+}
+
+static void finishItemMoveAndSave(DesktopState* s) {
+    if (!s) return;
+    for (auto& [it, ogx, ogy] : s->dragOrigins) {
+        if (it && it->widget) gtk_widget_remove_css_class(it->widget, "dragging");
+    }
+    if (s->snapToGrid) {
+        DeskMonitor* prim = getPrimaryDeskMonitor(s);
+        std::set<DeskItem*> movedSet;
+        std::unordered_map<DeskMonitor*, std::vector<DeskItem*>> movedByMon;
+        for (auto& [it, ogx, ogy] : s->dragOrigins) {
+            if (!it) continue;
+            movedSet.insert(it);
+            DeskMonitor* owner = it->owner ? it->owner : prim;
+            if (owner) movedByMon[owner].push_back(it);
+        }
+        std::vector<DesktopState::AnimMove> moves;
+        for (auto& [dst, movedList] : movedByMon) {
+            int cols = 1, rows = 1, cw = 1920, ch = 982;
+            getGridDimsForMonitor(dst, cols, rows, cw, ch);
+            std::set<std::pair<int, int>> used;
+            // Reserve cells of non-moved items on this monitor
+            for (auto* it : s->items) {
+                if (movedSet.count(it)) continue;
+                DeskMonitor* owner = it->owner ? it->owner : prim;
+                if (owner != dst) continue;
+                int c = 0, r = 0;
+                nearestGridCell(s, it->x, it->y, cols, rows, cw, ch, c, r);
+                used.insert({c, r});
+            }
+            for (auto* it : movedList) {
+                int sx = it->x, sy = it->y;
+                int c = 0, r = 0;
+                nearestGridCell(s, it->x, it->y, cols, rows, cw, ch, c, r);
+                auto [fc, fr] = findNearestFreeCell(c, r, cols, rows, used);
+                used.insert({fc, fr});
+                cellToPixel(s, fc, fr, cw, ch, it->x, it->y);
+                it->monitorName = dst->connector;
+                it->hasSavedPos = true;
+                moves.push_back({it, sx, sy, it->x, it->y});
+            }
+        }
+        startGridAnim(s, std::move(moves));
+    }
+    savePositions(s);
+}
+
 static DeskMonitor* createDeskMonitorWindow(DesktopState* st, GdkMonitor* mon, int idx) {
     auto* dm = new DeskMonitor();
     dm->mon = GDK_MONITOR(g_object_ref(mon));
@@ -1696,6 +1760,11 @@ static DeskMonitor* createDeskMonitorWindow(DesktopState* st, GdkMonitor* mon, i
         s->marqueeBaseSel.clear();
 
         DeskItem* hit = findItemAt(s, m, sx, sy);
+        // Arquivos usam GtkDragSource (arraste nativo Wayland p/ apps externos + drop interno no desktop)
+        if (hit && hit->kind == DeskKind::File) {
+            s->dragActive = false;
+            return;
+        }
         s->dragHitItem = hit;
         if (hit) {
             cancelGridAnim(s);
@@ -1756,17 +1825,7 @@ static DeskMonitor* createDeskMonitorWindow(DesktopState* st, GdkMonitor* mon, i
             }
             queueDrawAllMarquees(s);
         } else {
-            for (auto& [it, ogx, ogy] : s->dragOrigins) {
-                int ngx = ogx + static_cast<int>(std::lround(dx));
-                int ngy = ogy + static_cast<int>(std::lround(dy));
-                DeskMonitor* dst = findMonitorAtGlobal(s, ngx + ICON_W * 0.5, ngy + ICON_H * 0.5);
-                if (!dst) continue;
-                int cw = 1920, ch = 982;
-                getMonitorCanvasSize(dst, cw, ch);
-                int lx = std::clamp(ngx - dst->gx, 0, std::max(0, cw - ICON_W));
-                int ly = std::clamp(ngy - (dst->gy + dst->topMargin), 0, std::max(0, ch - ICON_H));
-                reparentItemToMonitor(it, dst, lx, ly);
-            }
+            moveDragOriginsTo(s, dx, dy);
         }
     };
     g_signal_connect(gDrag, "drag-update", G_CALLBACK(onDragUpdate), dm);
@@ -1783,47 +1842,7 @@ static DeskMonitor* createDeskMonitorWindow(DesktopState* st, GdkMonitor* mon, i
         }
 
         if (s->dragMoved) {
-            for (auto& [it, ogx, ogy] : s->dragOrigins) {
-                if (it->widget) gtk_widget_remove_css_class(it->widget, "dragging");
-            }
-            if (s->snapToGrid) {
-                DeskMonitor* prim = getPrimaryDeskMonitor(s);
-                std::set<DeskItem*> movedSet;
-                std::unordered_map<DeskMonitor*, std::vector<DeskItem*>> movedByMon;
-                for (auto& [it, ogx, ogy] : s->dragOrigins) {
-                    movedSet.insert(it);
-                    DeskMonitor* owner = it->owner ? it->owner : prim;
-                    if (owner) movedByMon[owner].push_back(it);
-                }
-                std::vector<DesktopState::AnimMove> moves;
-                for (auto& [dst, movedList] : movedByMon) {
-                    int cols = 1, rows = 1, cw = 1920, ch = 982;
-                    getGridDimsForMonitor(dst, cols, rows, cw, ch);
-                    std::set<std::pair<int, int>> used;
-                    // Reserve cells of non-moved items on this monitor
-                    for (auto* it : s->items) {
-                        if (movedSet.count(it)) continue;
-                        DeskMonitor* owner = it->owner ? it->owner : prim;
-                        if (owner != dst) continue;
-                        int c = 0, r = 0;
-                        nearestGridCell(s, it->x, it->y, cols, rows, cw, ch, c, r);
-                        used.insert({c, r});
-                    }
-                    for (auto* it : movedList) {
-                        int sx = it->x, sy = it->y;
-                        int c = 0, r = 0;
-                        nearestGridCell(s, it->x, it->y, cols, rows, cw, ch, c, r);
-                        auto [fc, fr] = findNearestFreeCell(c, r, cols, rows, used);
-                        used.insert({fc, fr});
-                        cellToPixel(s, fc, fr, cw, ch, it->x, it->y);
-                        it->monitorName = dst->connector;
-                        it->hasSavedPos = true;
-                        moves.push_back({it, sx, sy, it->x, it->y});
-                    }
-                }
-                startGridAnim(s, std::move(moves));
-            }
-            savePositions(s);
+            finishItemMoveAndSave(s);
         }
         s->dragOrigins.clear();
         s->dragHitItem = nullptr;
@@ -1832,6 +1851,145 @@ static DeskMonitor* createDeskMonitorWindow(DesktopState* st, GdkMonitor* mon, i
     };
     g_signal_connect(gDrag, "drag-end", G_CALLBACK(onDragEnd), dm);
     gtk_widget_add_controller(dm->overlay, GTK_EVENT_CONTROLLER(gDrag));
+
+    // 2b. External DnD drag source for real desktop files (works with Nemo, Discord, Ardia/Chromium Wayland, etc. + internal reposition)
+    GtkDragSource* dragSrc = gtk_drag_source_new();
+    // GDK_ACTION_COPY + fase bubble + soltar keyboard_mode durante o drag garante compatibilidade com Chromium Ozone Wayland (ex.: Ardia/WhatsApp Web)
+    gtk_drag_source_set_actions(dragSrc, GDK_ACTION_COPY);
+
+    auto onExtDragPrepare = +[](GtkDragSource* src, double x, double y, gpointer d) -> GdkContentProvider* {
+        auto* s = g_desk;
+        auto* m = static_cast<DeskMonitor*>(d);
+        if (!s || !m || s->activePopover) return nullptr;
+
+        DeskItem* hit = findItemAt(s, m, x, y);
+        if (!hit || hit->kind != DeskKind::File) return nullptr;
+
+        if (!hit->selected) {
+            clearSelection(s);
+            setItemSelected(hit, true);
+        }
+
+        std::vector<GFile*> gfiles;
+        std::string uriList;
+        std::error_code ec;
+        for (auto* it : s->items) {
+            if (!it->selected || it->kind != DeskKind::File) continue;
+            if (!fs::exists(it->path, ec)) continue;
+            GFile* gf = g_file_new_for_path(it->path.c_str());
+            if (!gf) continue;
+            gfiles.push_back(gf);
+            if (gchar* uri = g_file_get_uri(gf)) {
+                uriList += uri;
+                uriList += "\r\n";
+                g_free(uri);
+            }
+        }
+        if (gfiles.empty()) return nullptr;
+
+        GdkFileList* fl = gdk_file_list_new_from_array(gfiles.data(), gfiles.size());
+        GdkContentProvider* cpFile = gdk_content_provider_new_typed(GDK_TYPE_FILE_LIST, fl);
+        g_boxed_free(GDK_TYPE_FILE_LIST, fl);
+        for (GFile* gf : gfiles) g_object_unref(gf);
+
+        GdkContentProvider* cp = cpFile;
+        if (!uriList.empty()) {
+            GBytes* uriBytes = g_bytes_new(uriList.data(), uriList.size());
+            GdkContentProvider* cpUri = gdk_content_provider_new_for_bytes("text/uri-list", uriBytes);
+            g_bytes_unref(uriBytes);
+            // text/uri-list antes de GdkFileList para compatibilidade com apps XWayland/Electron (ex.: Discord).
+            // gdk_content_provider_new_union assume posse (transfer full) dos providers — não dar unref!
+            GdkContentProvider* providers[2] = {cpUri, cpFile};
+            cp = gdk_content_provider_new_union(providers, 2);
+        }
+
+        cancelGridAnim(s);
+        s->dragSrcMon = m;
+        s->dragHitItem = hit;
+        s->dragStartGX = m->gx + x;
+        s->dragStartGY = m->gy + m->topMargin + y;
+        s->extDropOnDesk = false;
+        s->dragOrigins.clear();
+        DeskMonitor* prim = getPrimaryDeskMonitor(s);
+        for (auto* it : s->items) {
+            if (!it->selected) continue;
+            DeskMonitor* owner = it->owner ? it->owner : prim;
+            if (!owner) continue;
+            s->dragOrigins.emplace_back(it, owner->gx + it->x, owner->gy + owner->topMargin + it->y);
+        }
+
+        if (hit->widget) {
+            if (GdkPaintable* paint = gtk_widget_paintable_new(hit->widget)) {
+                int hx = std::clamp(static_cast<int>(std::lround(x - hit->x)), 0, ICON_W);
+                int hy = std::clamp(static_cast<int>(std::lround(y - hit->y)), 0, ICON_H);
+                gtk_drag_source_set_icon(src, paint, hx, hy);
+                g_object_unref(paint);
+            }
+        }
+        return cp;
+    };
+    g_signal_connect(dragSrc, "prepare", G_CALLBACK(onExtDragPrepare), dm);
+
+    auto onExtDragBegin = +[](GtkDragSource*, GdkDrag*, gpointer d) {
+        auto* s = g_desk;
+        auto* m = static_cast<DeskMonitor*>(d);
+        if (!s) return;
+        s->extDragActive = true;
+        s->extDropOnDesk = false;
+        if (m && m->window && gtk_layer_is_supported()) {
+            gtk_layer_set_keyboard_mode(m->window, GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
+        }
+        for (auto& [it, ogx, ogy] : s->dragOrigins) {
+            if (it && it->widget) gtk_widget_add_css_class(it->widget, "dragging");
+        }
+    };
+    g_signal_connect(dragSrc, "drag-begin", G_CALLBACK(onExtDragBegin), dm);
+
+    auto onExtDragEnd = +[](GtkDragSource*, GdkDrag*, gboolean, gpointer d) {
+        auto* s = g_desk;
+        auto* m = static_cast<DeskMonitor*>(d);
+        if (!s) return;
+        if (m && m->window && gtk_layer_is_supported()) {
+            gtk_layer_set_keyboard_mode(m->window, GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND);
+        }
+        for (auto& [it, ogx, ogy] : s->dragOrigins) {
+            if (it && it->widget) gtk_widget_remove_css_class(it->widget, "dragging");
+        }
+        if (s->extDragActive && !s->extDropOnDesk) {
+            // Garante que o ícone permaneça na posição original caso o drop tenha sido externo ou cancelado
+            moveDragOriginsTo(s, 0.0, 0.0);
+        }
+        s->extDragActive = false;
+        s->extDropOnDesk = false;
+        s->dragOrigins.clear();
+        s->dragHitItem = nullptr;
+        s->dragSrcMon = nullptr;
+    };
+    g_signal_connect(dragSrc, "drag-end", G_CALLBACK(onExtDragEnd), dm);
+    gtk_widget_add_controller(dm->overlay, GTK_EVENT_CONTROLLER(dragSrc));
+
+    // 2c. Internal drop target so dragging a file over empty desktop repositions/snaps it cleanly
+    // Não move o widget real durante motion para não duplicar visualmente com o ícone flutuante do drag;
+    // os originais ficam esmaecidos (.dragging) e são reposicionados somente ao soltar no desktop.
+    GtkDropTarget* dropTgt = gtk_drop_target_new(GDK_TYPE_FILE_LIST, GDK_ACTION_COPY);
+    g_signal_connect(dropTgt, "accept", G_CALLBACK(+[](GtkDropTarget*, GdkDrop*, gpointer) -> gboolean {
+        return (g_desk && g_desk->extDragActive) ? TRUE : FALSE;
+    }), dm);
+    g_signal_connect(dropTgt, "motion", G_CALLBACK(+[](GtkDropTarget*, double, double, gpointer) -> GdkDragAction {
+        return (g_desk && g_desk->extDragActive) ? GDK_ACTION_COPY : static_cast<GdkDragAction>(0);
+    }), dm);
+    g_signal_connect(dropTgt, "drop", G_CALLBACK(+[](GtkDropTarget*, const GValue*, double x, double y, gpointer d) -> gboolean {
+        auto* s = g_desk;
+        auto* m = static_cast<DeskMonitor*>(d);
+        if (!s || !m || !s->extDragActive) return FALSE;
+        double dx = (m->gx + x) - s->dragStartGX;
+        double dy = (m->gy + m->topMargin + y) - s->dragStartGY;
+        moveDragOriginsTo(s, dx, dy);
+        s->extDropOnDesk = true;
+        finishItemMoveAndSave(s);
+        return TRUE;
+    }), dm);
+    gtk_widget_add_controller(dm->overlay, GTK_EVENT_CONTROLLER(dropTgt));
 
     // 3. Right-click gesture (context menu on ANY monitor's desktop or item)
     GtkGesture* gRight = gtk_gesture_click_new();

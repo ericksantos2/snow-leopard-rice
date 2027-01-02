@@ -538,18 +538,77 @@ def _get_display_name() -> str:
         pass
     return os.environ.get("USER", "User")
 
-def sync_sddm_and_hyprlock(cfg: dict, dark: bool, pal: dict, lang_code: str) -> None:
-    import shutil
+def _resolve_login_wallpaper(cfg: dict) -> str:
+    eng = str(cfg.get("wallpaper_engine", "retina") or "retina")
+    mode = str(cfg.get("wallpaper_slideshow_mode", "") or "")
+    if mode not in ("off", "images", "folder"):
+        mode = "images" if cfg.get("wallpaper_slideshow_enabled", False) else "off"
+
+    if eng == "retina" and mode in ("folder", "images"):
+        state_file = Path.home() / ".cache" / "snowleopard-slide-state.txt"
+        try:
+            if state_file.is_file():
+                saved = state_file.read_text(encoding="utf-8", errors="ignore").strip().splitlines()
+                if saved and os.path.isfile(saved[0]):
+                    if mode != "folder":
+                        return saved[0]
+                    folder = str(cfg.get("wallpaper_slideshow_folder", "") or "").rstrip("/")
+                    if not folder or saved[0].startswith(folder + "/"):
+                        return saved[0]
+        except OSError:
+            pass
+
+        if mode == "folder":
+            folder = str(cfg.get("wallpaper_slideshow_folder", "") or "")
+            if folder and os.path.isdir(folder):
+                exts = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".avif"}
+                for root_d, _dirs, files in os.walk(folder):
+                    for fn in sorted(files):
+                        if fn.startswith("."):
+                            continue
+                        if os.path.splitext(fn)[1].lower() in exts:
+                            cand = os.path.join(root_d, fn)
+                            if os.path.isfile(cand):
+                                return cand
+        elif mode == "images":
+            for item in cfg.get("wallpaper_slideshow_list", []) or []:
+                if isinstance(item, str) and os.path.isfile(item):
+                    return item
 
     wp_path = str(cfg.get("wallpaper", "") or "")
-    if not wp_path or not os.path.isfile(wp_path):
-        wp_path = str(Path.home() / ".local" / "share" / "snowleopard-sddm" / "wallpaper.jpg")
+    if wp_path and os.path.isfile(wp_path):
+        return wp_path
+    return str(Path.home() / ".local" / "share" / "snowleopard-sddm" / "wallpaper.jpg")
+
+
+def sync_sddm_and_hyprlock(cfg: dict, dark: bool, pal: dict, lang_code: str) -> None:
+    import shutil
+    import tempfile
+
+    wp_path = _resolve_login_wallpaper(cfg)
     accent_hex = pal.get("base", "#2080eb")
     accent_rgb = accent_hex.lstrip("#")
     is_pt = lang_code.startswith("pt")
 
     face_path = Path.home() / ".face"
     has_face = face_path.is_file() and face_path.stat().st_size > 0
+
+    # Converte formatos não-JPEG (ex.: .avif/.webp/.png) para JPEG válido para o SDDM
+    sddm_wp_src = wp_path
+    tmp_jpg_path: str | None = None
+    if os.path.isfile(wp_path) and os.path.splitext(wp_path)[1].lower() not in (".jpg", ".jpeg"):
+        try:
+            fd, tmp_jpg_path = tempfile.mkstemp(prefix="snowleopard-sddm-wp-", suffix=".jpg")
+            os.close(fd)
+            rc = subprocess.run(
+                ["ffmpeg", "-y", "-loglevel", "error", "-i", wp_path, "-frames:v", "1", "-q:v", "2", tmp_jpg_path],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            ).returncode
+            if rc == 0 and os.path.isfile(tmp_jpg_path) and os.path.getsize(tmp_jpg_path) > 1024:
+                sddm_wp_src = tmp_jpg_path
+        except OSError:
+            pass
 
     # 1. Sync SDDM theme.conf + wallpaper.jpg + avatar.png (local staging + installed /usr/share/sddm/themes/snowleopard if writable)
     sddm_conf = (
@@ -576,8 +635,9 @@ def sync_sddm_and_hyprlock(cfg: dict, dark: bool, pal: dict, lang_code: str) -> 
         except OSError:
             pass
         try:
-            if os.path.isfile(wp_path) and (not wp_dst.exists() or os.access(wp_dst, os.W_OK)):
-                shutil.copyfile(wp_path, wp_dst)
+            if os.path.isfile(sddm_wp_src) and (not wp_dst.exists() or os.access(wp_dst, os.W_OK)):
+                if os.path.abspath(sddm_wp_src) != os.path.abspath(str(wp_dst)):
+                    shutil.copyfile(sddm_wp_src, wp_dst)
         except OSError:
             pass
         try:
@@ -587,6 +647,14 @@ def sync_sddm_and_hyprlock(cfg: dict, dark: bool, pal: dict, lang_code: str) -> 
                 av_dst.write_bytes(b"")
         except OSError:
             pass
+
+    if tmp_jpg_path:
+        try:
+            os.unlink(tmp_jpg_path)
+        except OSError:
+            pass
+        if os.path.splitext(wp_path)[1].lower() == ".avif":
+            wp_path = str(Path.home() / ".local" / "share" / "snowleopard-sddm" / "wallpaper.jpg")
 
     # 2. Generate matching Snow Leopard 10.6 Modernized ~/.config/hypr/hyprlock.conf
     hypr_dir = Path.home() / ".config" / "hypr"

@@ -794,7 +794,7 @@ pub fn build_displays_page(
                     let _ = Command::new("xrandr").args(["--output", sel, "--primary"]).spawn();
                 }
                 let _ = Command::new(home_dir().join(".local/bin/snowleopard-shell"))
-                    .arg("reload")
+                    .arg("--reload")
                     .spawn();
             }
         });

@@ -2407,7 +2407,7 @@ fn main() {
                     save_settings(&st.borrow());
                     // Notify shell & update Wayfire decoration border option dynamically
                     let _ = Command::new(home_dir().join(".local/bin/snowleopard-shell"))
-                        .arg("reload")
+                        .arg("--reload")
                         .spawn();
                 }),
             );

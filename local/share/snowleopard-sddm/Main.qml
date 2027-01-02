@@ -425,15 +425,13 @@ Item {
                             visible: avatarImg.status === Image.Ready
                         }
 
-                        // Subtle Aqua top gloss inside avatar
+                        // Subtle Aqua top gloss inside avatar (mesmo raio circular do avatar para não vazar nas bordas)
                         Rectangle {
-                            anchors.top: parent.top
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            height: parent.height * 0.45
+                            anchors.fill: parent
                             radius: 44
                             gradient: Gradient {
                                 GradientStop { position: 0.0; color: "#44ffffff" }
+                                GradientStop { position: 0.45; color: "#00ffffff" }
                                 GradientStop { position: 1.0; color: "#00ffffff" }
                             }
                         }

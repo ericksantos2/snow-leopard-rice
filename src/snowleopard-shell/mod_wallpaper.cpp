@@ -44,6 +44,9 @@ static size_t g_slideIndex = 0;
 static guint g_slideTimerId = 0;
 static std::atomic<uint64_t> g_folderPickGen{0};
 static std::atomic<bool> g_folderPickBusy{false};
+static std::atomic<uint64_t> g_loginSyncGen{0};
+static guint g_folderRetryTimerId = 0;
+static int g_folderRetryCount = 0;
 static std::deque<std::string> g_folderRecent;
 static int g_animFpsLimit = 0;
 static pid_t g_mpvPid = -1;
@@ -295,6 +298,95 @@ static void setWindowsVisible(bool visible) {
     }
 }
 
+static void copyFileInPlace(const std::string& src, const std::string& dst) {
+    std::ifstream in(src, std::ios::binary);
+    if (!in) return;
+    std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+    if (!out) return;
+    out << in.rdbuf();
+}
+
+static void syncLoginWallpaperAsync(const std::string& path) {
+    if (path.empty() || isVideoExt(path) || isGifExt(path)) return;
+    uint64_t gen = g_loginSyncGen.fetch_add(1) + 1;
+    std::string home = homeDir();
+    uid_t uid = getuid();
+
+    std::thread([gen, path, home, uid]() {
+        if (gen != g_loginSyncGen.load()) return;
+        std::error_code ec;
+        if (!fs::is_regular_file(path, ec)) return;
+
+        std::string ext = toLowerExt(path);
+        std::string jpgSrc = path;
+        std::string tmpJpg;
+        if (ext != ".jpg" && ext != ".jpeg") {
+            tmpJpg = "/tmp/snowleopard-sddm-wp-" + std::to_string(uid) + ".jpg";
+            std::string cmd = "ffmpeg -y -loglevel error -i " + shellQuote(path) +
+                              " -frames:v 1 -q:v 2 " + shellQuote(tmpJpg) + " 2>/dev/null";
+            if (std::system(cmd.c_str()) == 0 && fs::is_regular_file(tmpJpg, ec) && fs::file_size(tmpJpg, ec) > 1024) {
+                jpgSrc = tmpJpg;
+            }
+        }
+
+        if (gen != g_loginSyncGen.load()) {
+            if (!tmpJpg.empty()) unlink(tmpJpg.c_str());
+            return;
+        }
+
+        // Atualiza SDDM (staging local + tema instalado se gravável)
+        const std::string sddmDirs[2] = {
+            home + "/.local/share/snowleopard-sddm",
+            "/usr/share/sddm/themes/snowleopard"
+        };
+        for (const auto& dir : sddmDirs) {
+            if (!fs::is_directory(dir, ec)) continue;
+            std::string dst = dir + "/wallpaper.jpg";
+            bool writable = (access(dst.c_str(), W_OK) == 0) ||
+                            (!fs::exists(dst, ec) && access(dir.c_str(), W_OK) == 0);
+            if (writable) {
+                copyFileInPlace(jpgSrc, dst);
+            }
+        }
+
+        // Atualiza path do background em ~/.config/hypr/hyprlock.conf (se existir)
+        std::string hyprlockPath = home + "/.config/hypr/hyprlock.conf";
+        if (fs::is_regular_file(hyprlockPath, ec)) {
+            std::ifstream in(hyprlockPath);
+            if (in) {
+                std::string hyprWp = (ext == ".avif" && !tmpJpg.empty())
+                    ? (home + "/.local/share/snowleopard-sddm/wallpaper.jpg")
+                    : path;
+                std::ostringstream outBuf;
+                std::string line;
+                bool inBg = false;
+                bool replaced = false;
+                while (std::getline(in, line)) {
+                    std::string trimmed = line;
+                    size_t first = trimmed.find_first_not_of(" \t");
+                    if (first != std::string::npos) trimmed = trimmed.substr(first);
+                    if (trimmed.rfind("background", 0) == 0 && trimmed.find('{') != std::string::npos) {
+                        inBg = true;
+                    } else if (inBg && trimmed.rfind("}", 0) == 0) {
+                        inBg = false;
+                    } else if (inBg && !replaced && trimmed.rfind("path", 0) == 0 && trimmed.find('=') != std::string::npos) {
+                        line = "    path = " + hyprWp;
+                        replaced = true;
+                    }
+                    outBuf << line << "\n";
+                }
+                in.close();
+                if (replaced && gen == g_loginSyncGen.load()) {
+                    std::ofstream out(hyprlockPath, std::ios::trunc);
+                    if (out) out << outBuf.str();
+                }
+            }
+        }
+
+        if (!tmpJpg.empty()) unlink(tmpJpg.c_str());
+    }).detach();
+}
+
 static void applyActiveWallpaper(const std::string& path, bool fade) {
     if (path.empty() || !fs::exists(path)) return;
     g_imagePath = path;
@@ -326,6 +418,7 @@ static void applyActiveWallpaper(const std::string& path, bool fade) {
             }
         }
     }
+    syncLoginWallpaperAsync(path);
 }
 
 static void syncMonitors() {
@@ -456,7 +549,7 @@ static std::string slideStatePath() {
 }
 
 static void saveSlideState(const std::string& path) {
-    if (!g_slideEnabled || g_slideRandom || path.empty()) return;
+    if (!g_slideEnabled || path.empty()) return;
     fs::path p(slideStatePath());
     std::error_code ec;
     fs::create_directories(p.parent_path(), ec);
@@ -564,9 +657,8 @@ static void triggerAsyncFolderPick(bool fade) {
                     if (r->isRandom) {
                         g_folderRecent.push_back(r->path);
                         while (g_folderRecent.size() > 16) g_folderRecent.pop_front();
-                    } else {
-                        saveSlideState(r->path);
                     }
+                    saveSlideState(r->path);
                     applyActiveWallpaper(r->path, r->fade);
                 }
             }
@@ -584,7 +676,7 @@ static void advanceImagesSlide() {
         g_slideIndex = (g_slideIndex + 1) % g_slideList.size();
     }
     const std::string& nextWp = g_slideList[g_slideIndex];
-    if (!g_slideRandom) saveSlideState(nextWp);
+    saveSlideState(nextWp);
     applyActiveWallpaper(nextWp, true);
 }
 
@@ -623,6 +715,41 @@ static void loadWallpaperSettings() {
     }
 }
 
+static void stopFolderRetryTimer() {
+    if (g_folderRetryTimerId) {
+        g_source_remove(g_folderRetryTimerId);
+        g_folderRetryTimerId = 0;
+    }
+    g_folderRetryCount = 0;
+}
+
+static void scheduleFolderBootRetry() {
+    stopFolderRetryTimer();
+    if (!g_slideEnabled || g_slideMode != "folder" || g_slideFolder.empty()) return;
+    g_folderRetryTimerId = g_timeout_add_seconds(1, +[](gpointer) -> gboolean {
+        if (!g_slideEnabled || g_slideMode != "folder" || g_slideFolder.empty()) {
+            g_folderRetryTimerId = 0;
+            return G_SOURCE_REMOVE;
+        }
+        std::error_code ec;
+        if (fs::is_directory(g_slideFolder, ec)) {
+            g_folderRetryTimerId = 0;
+            std::string saved = loadSlideState();
+            if (pathIsInsideFolder(saved, g_slideFolder) && fs::exists(saved, ec)) {
+                applyActiveWallpaper(saved, false);
+            } else {
+                triggerAsyncFolderPick(false);
+            }
+            return G_SOURCE_REMOVE;
+        }
+        if (++g_folderRetryCount >= 20) {
+            g_folderRetryTimerId = 0;
+            return G_SOURCE_REMOVE;
+        }
+        return G_SOURCE_CONTINUE;
+    }, nullptr);
+}
+
 static void startSlideshowTimerIfNeeded() {
     stopSlideshowTimer();
     if (!g_slideEnabled) return;
@@ -637,13 +764,16 @@ static void startSlideshowTimerIfNeeded() {
             return G_SOURCE_CONTINUE;
         }, nullptr);
     } else if (g_slideMode == "folder") {
-        if (g_slideFolder.empty() || !fs::is_directory(g_slideFolder)) return;
+        if (g_slideFolder.empty()) return;
         g_slideTimerId = g_timeout_add_seconds(static_cast<guint>(std::max(30, g_slideInterval)), +[](gpointer) -> gboolean {
             if (!g_slideEnabled || g_slideMode != "folder" || g_slideFolder.empty()) {
                 g_slideTimerId = 0;
                 return G_SOURCE_REMOVE;
             }
-            triggerAsyncFolderPick(true);
+            std::error_code ec;
+            if (fs::is_directory(g_slideFolder, ec)) {
+                triggerAsyncFolderPick(true);
+            }
             return G_SOURCE_CONTINUE;
         }, nullptr);
     }
@@ -654,10 +784,6 @@ static std::string resolveInitialWallpaper(const char* initial_path) {
         return std::string(initial_path);
 
     if (g_slideEnabled && g_slideMode == "images" && !g_slideList.empty()) {
-        if (g_slideRandom) {
-            g_slideIndex = pickRandomIndex(g_slideList.size(), g_slideList.size());
-            return g_slideList[g_slideIndex];
-        }
         std::string saved = loadSlideState();
         if (!saved.empty()) {
             for (size_t i = 0; i < g_slideList.size(); ++i) {
@@ -667,11 +793,15 @@ static std::string resolveInitialWallpaper(const char* initial_path) {
                 }
             }
         }
+        if (g_slideRandom) {
+            g_slideIndex = pickRandomIndex(g_slideList.size(), g_slideList.size());
+            return g_slideList[g_slideIndex];
+        }
         g_slideIndex = 0;
         return g_slideList[0];
     }
 
-    if (g_slideEnabled && g_slideMode == "folder" && !g_slideRandom && !g_slideFolder.empty()) {
+    if (g_slideEnabled && g_slideMode == "folder" && !g_slideFolder.empty()) {
         std::string saved = loadSlideState();
         if (pathIsInsideFolder(saved, g_slideFolder) && fs::exists(saved)) {
             return saved;
@@ -713,10 +843,15 @@ extern "C" void sl_wallpaper_init(GtkApplication* app, const char* initial_path)
     }
     syncMonitors();
     applyActiveWallpaper(g_imagePath, false);
-    if (g_slideEnabled && g_slideMode == "folder" && !g_slideFolder.empty() && fs::is_directory(g_slideFolder)) {
-        bool resumed = !g_slideRandom && pathIsInsideFolder(g_imagePath, g_slideFolder) && fs::exists(g_imagePath);
+    if (g_slideEnabled && g_slideMode == "folder" && !g_slideFolder.empty()) {
+        std::error_code ec;
+        bool resumed = pathIsInsideFolder(g_imagePath, g_slideFolder) && fs::exists(g_imagePath, ec);
         if (!resumed) {
-            triggerAsyncFolderPick(false);
+            if (fs::is_directory(g_slideFolder, ec)) {
+                triggerAsyncFolderPick(false);
+            } else {
+                scheduleFolderBootRetry();
+            }
         }
     }
     startSlideshowTimerIfNeeded();
@@ -730,8 +865,9 @@ extern "C" void sl_wallpaper_set(const char* image_path) {
     for (size_t i = 0; i < g_slideList.size(); ++i) {
         if (g_slideList[i] == next) { g_slideIndex = i; break; }
     }
-    if (g_slideEnabled && !g_slideRandom) saveSlideState(next);
-    applyActiveWallpaper(next, true);
+    if (g_slideEnabled) saveSlideState(next);
+    // Só aplica crossfade quando o modo slide está ativo; troca manual fora do slide é instantânea
+    applyActiveWallpaper(next, g_slideEnabled);
     startSlideshowTimerIfNeeded();
 }
 
@@ -756,18 +892,22 @@ extern "C" void sl_wallpaper_reload() {
     std::string prevMode = g_slideMode;
     std::string prevFolder = g_slideFolder;
     loadWallpaperSettings();
+    stopFolderRetryTimer();
 
     if (g_slideEnabled && g_slideMode == "folder") {
-        if (!g_slideFolder.empty() && fs::is_directory(g_slideFolder)) {
+        std::error_code ec;
+        if (!g_slideFolder.empty() && fs::is_directory(g_slideFolder, ec)) {
             bool needPick = (!prevEnabled) || (prevMode != "folder") || (g_slideFolder != prevFolder) || !pathIsInsideFolder(prev, g_slideFolder);
             if (needPick) {
-                std::string saved = !g_slideRandom ? loadSlideState() : "";
-                if (pathIsInsideFolder(saved, g_slideFolder) && fs::exists(saved)) {
+                std::string saved = loadSlideState();
+                if (pathIsInsideFolder(saved, g_slideFolder) && fs::exists(saved, ec)) {
                     applyActiveWallpaper(saved, saved != prev);
                 } else {
                     triggerAsyncFolderPick(!prev.empty());
                 }
             }
+        } else if (!g_slideFolder.empty()) {
+            scheduleFolderBootRetry();
         }
         startSlideshowTimerIfNeeded();
         return;
@@ -776,7 +916,7 @@ extern "C" void sl_wallpaper_reload() {
     std::string target = prev;
     if (g_slideEnabled && g_slideMode == "images" && !g_slideList.empty()) {
         if (std::find(g_slideList.begin(), g_slideList.end(), target) == g_slideList.end()) {
-            std::string saved = !g_slideRandom ? loadSlideState() : "";
+            std::string saved = loadSlideState();
             auto it = std::find(g_slideList.begin(), g_slideList.end(), saved);
             if (it != g_slideList.end()) {
                 g_slideIndex = static_cast<size_t>(std::distance(g_slideList.begin(), it));
@@ -791,12 +931,14 @@ extern "C" void sl_wallpaper_reload() {
         std::string wp = cfg.value("wallpaper", "");
         if (!wp.empty() && fs::exists(wp)) target = wp;
     }
-    applyActiveWallpaper(target, target != prev);
+    applyActiveWallpaper(target, g_slideEnabled && (target != prev));
     startSlideshowTimerIfNeeded();
 }
 
 extern "C" void sl_wallpaper_shutdown() {
     g_folderPickGen.fetch_add(1);
+    g_loginSyncGen.fetch_add(1);
+    stopFolderRetryTimer();
     stopSlideshowTimer();
     stopMpvpaper();
     for (auto& [_, mw] : g_monitors) destroyMonitorWp(mw);

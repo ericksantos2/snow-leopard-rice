@@ -21,6 +21,7 @@ namespace {
 using namespace sl;
 
 static int g_shellSockFd = -1;
+static bool g_isPrimaryInstance = false;
 static std::string g_initialWallpaper;
 
 static std::string shellSockPath() {
@@ -120,8 +121,12 @@ static void onActivate(GtkApplication* app, gpointer) {
     static bool initialized = false;
     if (initialized) return;
     initialized = true;
+    g_isPrimaryInstance = true;
 
     g_application_hold(G_APPLICATION(app));
+    writePidFiles();
+    g_unix_signal_add(SIGUSR1, onSigusr1, nullptr);
+    g_unix_signal_add(SIGUSR2, onSigusr2, nullptr);
 
     // Bind shell control socket
     std::string sp = shellSockPath();
@@ -332,36 +337,34 @@ int main(int argc, char** argv) {
     json initCfg = loadSettingsJson();
     applyProcessLocale(initCfg);
 
-    writePidFiles();
-    g_unix_signal_add(SIGUSR1, onSigusr1, nullptr);
-    g_unix_signal_add(SIGUSR2, onSigusr2, nullptr);
-
     GtkApplication* app = gtk_application_new("com.snowleopard.shell", G_APPLICATION_DEFAULT_FLAGS);
     g_signal_connect(app, "activate", G_CALLBACK(onActivate), nullptr);
     int status = g_application_run(G_APPLICATION(app), 0, nullptr);
 
-    sl_audio_guard_stop();
-    sl_volume_shutdown();
-    sl_calendar_shutdown();
-    sl_bluetooth_shutdown();
-    sl_wifi_shutdown();
-    sl_spotlight_shutdown();
-    sl_battery_shutdown();
-    sl_clipboard_shutdown();
-    sl_barmenu_shutdown();
-    sl_osd_shutdown();
-    sl_notifications_shutdown();
-    sl_scale_spaces_shutdown();
-    sl_desktop_shutdown();
-    sl_mission_control_shutdown();
-    sl_downloads_fan_shutdown();
-    sl_launchpad_shutdown();
-    sl_dock_shutdown();
-    sl_wallpaper_shutdown();
+    if (g_isPrimaryInstance) {
+        sl_audio_guard_stop();
+        sl_volume_shutdown();
+        sl_calendar_shutdown();
+        sl_bluetooth_shutdown();
+        sl_wifi_shutdown();
+        sl_spotlight_shutdown();
+        sl_battery_shutdown();
+        sl_clipboard_shutdown();
+        sl_barmenu_shutdown();
+        sl_osd_shutdown();
+        sl_notifications_shutdown();
+        sl_scale_spaces_shutdown();
+        sl_desktop_shutdown();
+        sl_mission_control_shutdown();
+        sl_downloads_fan_shutdown();
+        sl_launchpad_shutdown();
+        sl_dock_shutdown();
+        sl_wallpaper_shutdown();
 
-    if (g_shellSockFd >= 0) close(g_shellSockFd);
-    unlink(shellSockPath().c_str());
-    removePidFiles();
+        if (g_shellSockFd >= 0) close(g_shellSockFd);
+        unlink(shellSockPath().c_str());
+        removePidFiles();
+    }
     g_object_unref(app);
     return status;
 }
