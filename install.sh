@@ -340,6 +340,7 @@ EOF
             python python-gobject python-cairo
             ffmpeg wlr-randr grim slurp swappy wl-clipboard cliphist
             xdg-desktop-portal polkit-gnome inter-font ttf-jetbrains-mono-nerd
+            noto-fonts noto-fonts-emoji noto-fonts-cjk noto-fonts-extra
         )
 
         # Áudio: respeita PulseAudio se já estiver instalado (evita conflito com pipewire-pulse/wireplumber)
