@@ -35,6 +35,17 @@ fn is_newer_version(latest: &str, current: &str) -> bool {
     false
 }
 
+fn run_update_installer() {
+    let cmd = format!(
+        "curl -fsSL '{INSTALL_SH_URL}' | bash; echo ''; read -r -p 'Pressione Enter para fechar...'"
+    );
+    let _ = Command::new("kitty")
+        .args(["-e", "bash", "-c", &cmd])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
 fn fetch_latest_release_tag() -> Result<String, String> {
     let out = Command::new("curl")
         .args([
@@ -398,6 +409,14 @@ pub fn build_about_page(loc: &HashMap<String, String>) -> gtk4::Box {
     btn_update.add_css_class("aqua-btn");
     btn_update.set_visible(false);
 
+    let btn_force_update = gtk4::Button::with_label(&tr_s(loc, "about.force_update", "Forçar Atualização"));
+    btn_force_update.add_css_class("sec-btn");
+    btn_force_update.set_tooltip_text(Some(&tr_s(
+        loc,
+        "about.force_update_tip",
+        "Executa o comando de atualização diretamente sem consultar o GitHub Releases.",
+    )));
+
     btn_row.append(&btn_repo);
     btn_row.append(&btn_rel);
     btn_row.append(&btn_iss);
@@ -407,6 +426,7 @@ pub fn build_about_page(loc: &HashMap<String, String>) -> gtk4::Box {
     let upd_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
     upd_row.set_margin_top(2);
     upd_row.append(&btn_check);
+    upd_row.append(&btn_force_update);
     upd_row.append(&btn_update);
     links_card.append(&upd_row);
 
@@ -460,16 +480,8 @@ pub fn build_about_page(loc: &HashMap<String, String>) -> gtk4::Box {
             });
         });
 
-        btn_update.connect_clicked(|_| {
-            let cmd = format!(
-                "curl -fsSL '{INSTALL_SH_URL}' | bash; echo ''; read -r -p 'Pressione Enter para fechar...'"
-            );
-            let _ = Command::new("kitty")
-                .args(["-e", "bash", "-c", &cmd])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
-        });
+        btn_update.connect_clicked(|_| run_update_installer());
+        btn_force_update.connect_clicked(|_| run_update_installer());
     }
 
     {
