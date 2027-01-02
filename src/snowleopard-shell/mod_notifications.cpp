@@ -193,6 +193,10 @@ window.nc-window button.action-pill {
     font-size: 11.5px;
     font-weight: 600;
 }
+window.nc-window button.action-pill.action-pill-icon {
+    padding: 2px 10px;
+    font-size: 16px;
+}
 window.nc-window button.action-pill:disabled {
     background-image: none;
     background-color: rgba(210, 216, 224, 0.42);
@@ -1688,8 +1692,23 @@ static void refreshExternalWidgets(NcState* st) {
                     std::string actExec  = act.value("exec", "");
                     if (actLabel.empty()) continue;
 
+                    int iconSize = 0;
+                    if (act.contains("icon_size") && act["icon_size"].is_number_integer()) {
+                        iconSize = act["icon_size"].get<int>();
+                    }
                     GtkWidget* btn = gtk_button_new_with_label(actLabel.c_str());
                     gtk_widget_add_css_class(btn, "action-pill");
+                    if (iconSize >= 8 && iconSize <= 36) {
+                        gtk_widget_add_css_class(btn, "action-pill-icon");
+                        GtkWidget* child = gtk_button_get_child(GTK_BUTTON(btn));
+                        if (child && GTK_IS_LABEL(child)) {
+                            PangoAttrList* attrs = pango_attr_list_new();
+                            pango_attr_list_insert(
+                                attrs, pango_attr_size_new_absolute(iconSize * PANGO_SCALE));
+                            gtk_label_set_attributes(GTK_LABEL(child), attrs);
+                            pango_attr_list_unref(attrs);
+                        }
+                    }
                     if (!actExec.empty()) {
                         struct ActionClickCtx {
                             std::shared_ptr<ExtWidgetUi> ui;
